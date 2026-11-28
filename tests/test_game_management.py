@@ -4,6 +4,7 @@ test_nexus_cli); btrfs is a stand-in that copies folders, unless
 NEXUS_TEST_BTRFS names a writable folder on a real btrfs volume."""
 
 import errno
+import io
 import json
 import os
 import shutil
@@ -374,6 +375,96 @@ class TryProton(unittest.TestCase):
         started, code = self._launch('"/x/proton" run game.exe\n')
         self.assertEqual((started, code), ([], 1))
 
+
+
+@linux_only
+class TryLaunchOverrides(unittest.TestCase):
+    """--launch with --try-env/--try-unset/--try-wrapper: the run goes through
+    a temporary launcher built from the profile plus the overrides; games.json
+    and the game's own launch.sh are left alone."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        d = Path(self.tmp.name)
+        self.launcher = d / 'launch.sh'
+        self.launcher.write_text('#!/bin/bash\nexec wine game.exe\n')
+        exe = d / 'pfx/drive_c/Game/game.exe'
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b'MZ')
+        self.entry = {'slug': 'g', 'display_name': 'G', 'launcher': str(self.launcher),
+                      'exe': str(exe), 'wine_prefix': str(d / 'pfx'),
+                      'launch_via': 'steam', 'steam_appid': 0x80000001,
+                      'launch': {'proton': None, 'env': [['DXVK_HUD', 'fps']],
+                                 'wrappers': ['mangohud'], 'args': []}}
+        self.cache = d / 'cache'
+
+    def _launch(self, wait=False, game_rc=0, **kw):
+        started, saved = [], []
+        tracker = mock.Mock()
+        tracker.wait = mock.Mock(side_effect=[cli.sunshine.subprocess.TimeoutExpired('x', 3),
+                                              game_rc])
+        out = io.StringIO()
+        with patch_cli('registry_get', return_value=self.entry), \
+                patch_cli('prefix_processes', return_value=[]), \
+                patch_cli('update_registry_entry', side_effect=lambda *a, **k: saved.append(a)), \
+                patch_cli('resolve_game_proton', return_value=None), \
+                patch_cli('load_config', return_value={'runner': 'wine'}), \
+                mock.patch.object(cli.sunshine, 'TRY_LAUNCH_DIR', self.cache), \
+                mock.patch('nexus.steamlib.running', return_value={'slugs': set()}), \
+                mock.patch('nexus.steamlib.open_url') as steam_open, \
+                mock.patch.object(cli.sunshine.subprocess, 'Popen',
+                                  side_effect=lambda cmd, **k: started.append(cmd) or tracker), \
+                mock.patch('sys.stdout', out), mock.patch('sys.stderr'):
+            try:
+                cli.cmd_launch(Path(self.tmp.name), 'g', wait=wait, **kw)
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        self.assertFalse(steam_open.called, 'a try run never goes through Steam')
+        return started, code, out.getvalue(), saved
+
+    def test_the_run_uses_a_temporary_launcher_with_the_overrides(self):
+        before = self.launcher.read_text()
+        started, code, _, saved = self._launch(try_env=['PROTON_LOG=1'],
+                                               try_unset=['DXVK_HUD'],
+                                               try_wrapper=['gamemoderun'])
+        self.assertEqual(code, 0)
+        script = Path(started[0][-1])
+        self.assertEqual(script.parent, self.cache)
+        text = script.read_text()
+        self.assertIn('export PROTON_LOG=1', text)
+        self.assertNotIn('DXVK_HUD', text)
+        self.assertIn('exec gamemoderun mangohud wine', text)
+        self.assertEqual(self.launcher.read_text(), before)        # real launcher untouched
+        self.assertEqual(self.entry['launch']['env'], [['DXVK_HUD', 'fps']])
+        self.assertEqual(saved, [])                                  # nothing written
+
+    def test_wait_json_reports_exit_duration_and_log(self):
+        started, code, out, _ = self._launch(wait=True, game_rc=3, as_json=True,
+                                             try_env=['PROTON_LOG=1'])
+        self.assertEqual(code, 3)
+        res = json.loads(out.strip().splitlines()[-1])
+        self.assertEqual((res['slug'], res['exit']), ('g', 3))
+        self.assertTrue(res['log'].endswith('g-last-launch.log'))
+        self.assertIsInstance(res['duration_s'], (int, float))
+        self.assertEqual(res['try']['env'], [['PROTON_LOG', '1']])
+        self.assertEqual(res['profile']['env'], [['DXVK_HUD', 'fps'], ['PROTON_LOG', '1']])
+        self.assertEqual(Path(res['launcher']).parent, self.cache)
+
+    def test_a_reserved_name_is_refused_before_anything_starts(self):
+        started, code, _, _ = self._launch(try_env=['WINEPREFIX=/elsewhere'])
+        self.assertEqual((started, code), ([], 2))
+
+    def test_without_overrides_launch_through_steam_is_unchanged(self):
+        with mock.patch('nexus.steamlib.open_url', return_value=True) as steam_open, \
+                patch_cli('registry_get', return_value=self.entry), \
+                patch_cli('prefix_processes', return_value=[]), \
+                patch_cli('touch_last_played'), \
+                mock.patch('nexus.steamlib.running', return_value={'slugs': set()}), \
+                mock.patch('sys.stdout'):
+            cli.cmd_launch(Path(self.tmp.name), 'g')
+        self.assertTrue(steam_open.called)
 
 class RunningStoreGames(unittest.TestCase):
     def test_a_running_epic_game_is_playing(self):

@@ -307,11 +307,36 @@ def _launch_through_steam(slug: str, entry: dict, wait: bool) -> None:
             time.sleep(5)
 
 
+# One-run launchers (`--launch --try-env` and friends): written here, never
+# into the game's folder, and overwritten by the next try run of that game.
+TRY_LAUNCH_DIR = NX.CACHE_DIR / 'try-launch'
+
+
+def _try_launcher(slug: str, entry: dict, prof: dict) -> str:
+    """Write a launcher for this one run: the game's own launch.sh, built from
+    `prof` instead of its saved profile. Nothing in the registry changes."""
+    config = load_config()
+    proton = resolve_game_proton(entry, config)
+    path = regen_launch_sh(entry, config, proton, launch=prof,
+                           path=TRY_LAUNCH_DIR / f'{slug}.sh')
+    if not path:
+        raise ValueError(f"'{slug}' has no launcher to vary (see --apply-launch {slug})")
+    return str(path)
+
+
 def cmd_launch(install_base: Path, slug: str, force: bool = False, wait: bool = False,
-               try_proton: str | None = None) -> None:
+               try_proton: str | None = None, try_env=(), try_unset=(), try_wrapper=(),
+               as_json: bool = False) -> None:
     """Start a game through its launch tracker. `try_proton`: this one run
     with another installed Proton (umu launchers read PROTONPATH from the
-    environment), nothing saved — the crash helper's "Try another Proton"."""
+    environment), nothing saved — the crash helper's "Try another Proton".
+    `try_env` (KEY=VALUE), `try_unset` (KEY) and `try_wrapper` (one program,
+    shell-quoted) vary the launch profile for this one run the same way: the
+    run goes through a temporary launcher and nothing is saved (protongen's
+    debug runs). `as_json`: stdout carries one JSON result (with `wait`, once
+    the game has exited: exit code, duration, log path)."""
+    say = (lambda m: print(m, file=sys.stderr)) if as_json else print
+    trying = bool(try_env or try_unset or try_wrapper)
     entry = registry_get(slug) or {}
     if not force:
         from nexus import steamlib
@@ -320,7 +345,8 @@ def cmd_launch(install_base: Path, slug: str, force: bool = False, wait: bool = 
                   file=sys.stderr)
             sys.exit(3)
     if entry.get('launch_via') == 'steam' and steam_shortcut_url(entry) \
-            and not os.environ.get('NEXUS_MANGOHUD_EXTRA'):      # a benchmark runs here
+            and not os.environ.get('NEXUS_MANGOHUD_EXTRA') \
+            and not trying:              # a benchmark or a try run runs here
         _launch_through_steam(slug, entry, wait)
         return
     launcher = entry.get('launcher')
@@ -342,6 +368,17 @@ def cmd_launch(install_base: Path, slug: str, force: bool = False, wait: bool = 
                             or Path(launcher).exists()):
         print(f"No launcher found for '{slug}'", file=sys.stderr)
         sys.exit(1)
+    if trying:
+        if not features.has('launch_profiles'):
+            print("Varying the launch for one run is a Linux thing.", file=sys.stderr)
+            sys.exit(1)
+        try:
+            prof = try_profile(entry.get('launch'), try_env, try_unset, try_wrapper)
+            launcher = _try_launcher(slug, {**entry, 'launcher': launcher}, prof)
+        except ValueError as e:
+            print(str(e), file=sys.stderr)
+            sys.exit(2)
+        say(f"This run only: {format_launch_options(prof)}")
     env = None
     if try_proton and not features.has('proton'):
         print("Trying another Proton is a Linux thing.", file=sys.stderr)
@@ -362,11 +399,28 @@ def cmd_launch(install_base: Path, slug: str, force: bool = False, wait: bool = 
                   file=sys.stderr)
             sys.exit(1)
         env = {**os.environ, 'PROTONPATH': str(hit.parent)}
-        print(f"This run only: {hit.parent.name}.")
+        say(f"This run only: {hit.parent.name}.")
     # A detached tracker runs the game and times the session (play time), and
     # keeps its output where the GUI's log viewer finds it.
     out = launch_log_path(slug)
     launched = datetime.now()
+    t0 = time.monotonic()
+
+    def result(code: int | None) -> None:
+        if not as_json:
+            return
+        res = {'slug': slug, 'exit': code, 'log': str(out), 'launcher': launcher,
+               'started_at': launched.isoformat(timespec='seconds'),
+               'duration_s': round(time.monotonic() - t0, 1)}
+        if trying:                     # what was varied, and what actually ran
+            res['try'] = {'env': [list(i.partition('=')[::2]) for i in try_env],
+                          'unset': list(try_unset), 'wrappers': list(try_wrapper)}
+            res['profile'] = {k: prof[k] for k in ('env', 'wrappers', 'args')}
+        if try_proton:
+            res['try_proton'] = try_proton
+        print(json.dumps(res))
+        sys.stdout.flush()
+
     tracker = platform.spawn_detached(
         [*NX.cli_command(same_python=True), '--track-session', slug, launcher], env=env)
     try:
@@ -383,11 +437,15 @@ def cmd_launch(install_base: Path, slug: str, force: bool = False, wait: bool = 
                 print(f"  {line}", file=sys.stderr)
         except OSError:
             pass
+        result(rc)
         sys.exit(1)
-    print(f"Launched '{slug}' (output: {out}).")
+    say(f"Launched '{slug}' (output: {out}).")
     if wait and rc is None:             # Sunshine: the stream lasts as long as the game
         sys.stdout.flush()
-        sys.exit(tracker.wait())
+        code = tracker.wait()
+        result(code)
+        sys.exit(code)
+    result(rc if wait else None)
 
 
 def cmd_track_session(slug: str, launcher: str) -> None:
@@ -593,7 +651,9 @@ def _run_session(slug: str, launcher: str, out: Path, started: datetime,
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
-from .apply import _require_entry  # noqa: E402
+from .apply import _require_entry, regen_launch_sh  # noqa: E402
+from .launchprofile import format_launch_options, try_profile  # noqa: E402
+from .runner import resolve_game_proton  # noqa: E402
 from .config import load_config  # noqa: E402
 from .manage import _cover_path, _game_by_id, _read_shortcuts  # noqa: E402
 from .registry import (load_registry, registry_get, registry_lock, save_registry,

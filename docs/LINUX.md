@@ -916,6 +916,14 @@ the rare game that needs one. `--doctor` flags any prefix still carrying a winet
   code, **Show log** and **Try another Proton…**: pick an installed build and the game runs with
   it once (`nexus-cli --launch <slug> --try-proton <build>`; umu launchers), nothing saved. If it
   then plays for a minute, Nexus offers to keep that Proton.
+- **One-run launch tweaks (debugging).** `nexus-cli --launch <slug>` also takes
+  `--try-env KEY=VALUE`, `--try-unset KEY` and `--try-wrapper "<program and its options>"`
+  (each repeatable). The game runs once with its launch profile plus those changes, from a
+  temporary launcher under Nexus's cache; the profile, `games.json` and the game's own
+  `launch.sh` stay as they are, and a game set to launch through Steam runs from Nexus for
+  that run. With `--wait --json` the command waits for the game and prints one JSON line:
+  exit code, duration, log path, what was varied and the profile that ran. This is what
+  protongen's debug runs call.
 - **Several games at once.** Ctrl+click adds games to the selection, Shift+click a range (in
   the Library). The panel offers what applies to all of them — re-apply settings, set Proton,
   add to a collection, Steam / Heroic, protongen defaults, artwork, snapshot, move, uninstall (saves

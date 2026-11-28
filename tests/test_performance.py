@@ -160,6 +160,41 @@ class Session(unittest.TestCase):
         run.assert_not_called()
 
 
+
+class TryProfile(unittest.TestCase):
+    """`nexus-cli --launch --try-env/--try-unset/--try-wrapper`: one run's
+    profile, built over the saved one and never stored."""
+
+    def test_env_is_set_replaced_and_unset_over_the_saved_profile(self):
+        p = cli.try_profile(PG_PROFILE, env=['PROTON_LOG=1', 'PROTON_FSR4_UPGRADE=0'],
+                            unset=['MANGOHUD_CONFIG'])
+        env = dict(p['env'])
+        self.assertEqual(env['PROTON_LOG'], '1')
+        self.assertEqual(env['PROTON_FSR4_UPGRADE'], '0')
+        self.assertNotIn('MANGOHUD_CONFIG', env)
+        self.assertEqual(env['PROTON_USE_OPTISCALER'], '1')         # untouched
+        self.assertEqual(p['proton'], 'proton-cachyos-slr')
+        # The saved profile itself is never changed.
+        self.assertIn(['MANGOHUD_CONFIG', 'fps'], PG_PROFILE['env'])
+
+    def test_a_value_may_hold_an_equals_sign_or_be_empty(self):
+        p = cli.try_profile(None, env=['WINEDLLOVERRIDES=dxgi=n,b', 'DXVK_HUD='])
+        self.assertEqual(p['env'], [['WINEDLLOVERRIDES', 'dxgi=n,b'], ['DXVK_HUD', '']])
+
+    def test_wrappers_join_in_rank_order_and_replace_the_same_program(self):
+        p = cli.try_profile(PG_PROFILE, wrappers=['gamescope -W 1920 -H 1080',
+                                                  'mangohud --dlsym'])
+        self.assertEqual(p['wrappers'], ['gamescope', '-W', '1920', '-H', '1080', '--',
+                                         'game-performance', 'mangohud', '--dlsym'])
+
+    def test_reserved_and_malformed_names_are_refused(self):
+        for bad in (dict(env=['WINEPREFIX=/x']), dict(env=['PROTONPATH=/p']),
+                    dict(env=['NO_EQUALS']), dict(env=['1BAD=x']),
+                    dict(unset=['STEAM_COMPAT_DATA_PATH']), dict(wrappers=['  '])):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                cli.try_profile(PG_PROFILE, **bad)
+
+
 @linux_only
 class Pause(unittest.TestCase):
     def test_pause_and_resume_everything_in_the_prefix(self):

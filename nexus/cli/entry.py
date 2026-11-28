@@ -126,7 +126,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--list', action='store_true',
                         help='List managed games (with Steam/desktop status) and exit')
     parser.add_argument('--json', action='store_true',
-                        help='With --list or --scan, emit machine-readable JSON')
+                        help='With --list or --scan, emit machine-readable JSON; with '
+                             '--launch, one JSON result (with --wait: exit code, duration, '
+                             'log) on stdout')
     parser.add_argument('--sizes', action='store_true',
                         help='With --list, (re)compute and cache each managed game\'s '
                              'on-disk size (stats only, but slow for a large library)')
@@ -196,6 +198,20 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--try-proton', metavar='BUILD', dest='try_proton',
                         help='With --launch: this one run with another installed Proton '
                              '(umu launchers; nothing is saved)')
+    parser.add_argument('--try-env', metavar='KEY=VALUE', dest='try_env', action='append',
+                        default=[],
+                        help='With --launch: set an environment variable for this one run, '
+                             'over the launch profile (repeatable; nothing is saved)')
+    parser.add_argument('--try-unset', metavar='KEY', dest='try_unset', action='append',
+                        default=[],
+                        help="With --launch: leave one of the launch profile's environment "
+                             'variables out of this one run (repeatable)')
+    parser.add_argument('--try-wrapper', metavar='PROGRAM', dest='try_wrapper',
+                        action='append', default=[],
+                        help='With --launch: run this one run inside a wrapper program, '
+                             'one shell-quoted program per flag, e.g. "gamemoderun" or '
+                             '"gamescope -W 1920 -H 1080"; replaces a profile wrapper of '
+                             'the same program (repeatable)')
     parser.add_argument('--pause', metavar='SLUG',
                         help='Freeze a running repack (SIGSTOP everything in its prefix)')
     parser.add_argument('--resume', metavar='SLUG', help='Thaw a paused repack')
@@ -631,7 +647,7 @@ GATED = {
     'proton': ('try_proton', 'set_proton', 'list_protons', 'protons', 'proton_releases',
                'proton_install', 'proton_remove', 'proton_migrate', 'protondb', 'prefix_tool',
                'check_integrity'),
-    'launch_profiles': ('set_launch', 'apply_launch'),
+    'launch_profiles': ('set_launch', 'apply_launch', 'try_env', 'try_unset', 'try_wrapper'),
     'perf': ('perf', 'benchmark', 'bench_results'),
     'protongen': ('from_protongen', 'protongen_default', 'use_protongen_default',
                   'apply_recipe'),
@@ -925,7 +941,9 @@ COMMANDS = (
     (lambda a: a.sunshine or a.remove_sunshine,
      lambda a, base: cmd_sunshine(a.sunshine or a.remove_sunshine, remove=bool(a.remove_sunshine))),
     ('launch', lambda a, base: cmd_launch(base, a.launch, force=a.force, wait=a.wait,
-                                          try_proton=a.try_proton)),
+                                          try_proton=a.try_proton, try_env=a.try_env,
+                                          try_unset=a.try_unset, try_wrapper=a.try_wrapper,
+                                          as_json=a.json)),
     ('move', lambda a, base: sys.exit(cmd_move(base, a.move[0], a.move[1], a.json))),
     ('move_targets', _cmd_move_targets),
     ('import_path', lambda a, base: cmd_import(a, base)),

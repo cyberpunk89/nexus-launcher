@@ -220,6 +220,47 @@ def _rank(seg: list[str]) -> int:
     return WRAPPER_RANK.get(os.path.basename(seg[0]), _DEFAULT_WRAPPER_RANK)
 
 
+def _check_try_key(key: str) -> None:
+    if not _ENV_KEY_RE.match(key):
+        raise ValueError(f"'{key}' isn't an environment variable name")
+    if key == 'PROTONPATH':
+        raise ValueError("PROTONPATH is set by the launcher; use --try-proton BUILD instead")
+    if key in _RESERVED_ENV:
+        raise ValueError(f"{key} is set by the launcher itself and can't be changed")
+
+
+def try_profile(prof: dict | None, env=(), unset=(), wrappers=()) -> dict:
+    """A copy of `prof` for one run (`--launch --try-env/--try-unset/
+    --try-wrapper`), never stored. `env` items are `KEY=VALUE` (set or
+    replace), `unset` items are names to drop, `wrappers` items are one
+    shell-quoted program each: it replaces a wrapper of the same program and
+    the list stays in protongen's outer-to-inner order. Raises ValueError for
+    a malformed item or a name the launcher owns (`_RESERVED_ENV`)."""
+    prof = {**empty_profile(), **(prof or {})}
+    out = [list(e) for e in prof.get('env', [])]
+    for key in unset:
+        _check_try_key(key)
+        out = _env_set(out, key, None)
+    for item in env:
+        key, sep, value = item.partition('=')
+        if not sep:
+            raise ValueError(f"--try-env wants KEY=VALUE, got '{item}'")
+        _check_try_key(key)
+        out = _env_set(out, key, value)
+    segs = split_wrappers(prof.get('wrappers', []))
+    for w in wrappers:
+        seg = shlex.split(w)
+        if not seg:
+            raise ValueError("--try-wrapper got an empty program")
+        name = os.path.basename(seg[0])
+        if name == 'gamescope' and seg[-1] != '--':
+            seg.append('--')                      # gamescope's own options end here
+        segs = [x for x in segs if os.path.basename(x[0]) != name]
+        segs.append(seg)
+    segs.sort(key=_rank)
+    return {**prof, 'env': out, 'wrappers': [t for x in segs for t in x]}
+
+
 def apply_perf(prof: dict | None, changes: dict) -> dict:
     """A copy of `prof` with the given switches set (keys as perf_state);
     everything else in it is kept. Wrappers stay in protongen's outer→inner

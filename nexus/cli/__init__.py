@@ -62,7 +62,8 @@ from .launchprofile import (
     parse_launch_options, parse_perf_args, PERF_MODES, perf_state,
     profile_from_protongen_config, profile_is_empty, protongen_bin, PROTONGEN_CODE_PREFIX,
     protongen_default_config, protongen_default_profile, protongen_heroic_id,
-    protongen_memory_for, PROTONGEN_STATE, split_wrappers, UPSCALERS, WRAPPER_RANK)  # noqa: F401
+    protongen_memory_for, PROTONGEN_STATE, split_wrappers, try_profile, UPSCALERS,
+    WRAPPER_RANK)  # noqa: F401
 from .steam import (
     _appid_signed, _ci_key, _copy_grid_art, _count_shortcuts, _ensure_tracked_files,
     _load_vdf_text, _read_compat_mapping, _redirect_compatdata, _shortcut_uid,

@@ -40,15 +40,18 @@ def _proton_is_explicit(entry: dict, config: dict) -> bool:
                 or config.get('proton') or config.get('heroic_proton'))
 
 
-def regen_launch_sh(entry: dict, config: dict, proton: Path | None) -> Path | None:
-    """Rewrite a game's launch.sh from its registry entry + launch profile."""
+def regen_launch_sh(entry: dict, config: dict, proton: Path | None, *,
+                    launch: dict | None = None, path: Path | None = None) -> Path | None:
+    """Rewrite a game's launch.sh from its registry entry + launch profile.
+    `launch` and `path` write a variant instead (a one-run profile, to a file
+    other than the game's own launcher): `--launch --try-env` and friends."""
     launcher = entry.get('launcher')
     if not launcher:
         return None
     wine_prefix = Path(entry['wine_prefix']) if entry.get('wine_prefix') else None
     compatdata = Path(entry['compatdata']) if entry.get('compatdata') else None
     game_exe = _entry_paths(entry)[0]
-    if game_exe and not entry.get('exe'):
+    if game_exe and not entry.get('exe') and path is None:
         # Older entries never recorded the exe; without this a regenerate would
         # replace a working launcher with the "no executable" stub.
         update_registry_entry(entry['slug'], exe=str(game_exe))
@@ -59,12 +62,14 @@ def regen_launch_sh(entry: dict, config: dict, proton: Path | None) -> Path | No
     gameid = entry.get('umu_gameid')
     if runner == 'umu' and gameid is None and entry.get('display_name'):
         gameid = resolve_umu_gameid(entry['display_name'])
-        if gameid:
+        if gameid and path is None:              # a variant never writes the registry
             update_registry_entry(entry['slug'], umu_gameid=gameid)
-    return write_launch_script(Path(launcher), compatdata,
+    return write_launch_script(Path(path or launcher), compatdata,
                                wine_prefix or Path(launcher).parent, game_exe,
                                entry['slug'], proton, entry.get('display_name'),
-                               runner=runner, launch=entry.get('launch'), gameid=gameid)
+                               runner=runner,
+                               launch=entry.get('launch') if launch is None else launch,
+                               gameid=gameid)
 
 
 def sync_steam(entry: dict, config: dict, proton: Path | None,
