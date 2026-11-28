@@ -187,10 +187,20 @@ class TryProfile(unittest.TestCase):
         self.assertEqual(p['wrappers'], ['gamescope', '-W', '1920', '-H', '1080', '--',
                                          'game-performance', 'mangohud', '--dlsym'])
 
+    def test_unset_also_drops_a_wrapper_by_program_name(self):
+        p = cli.try_profile(PG_PROFILE, unset=['mangohud', 'game-performance'])
+        self.assertEqual(p['wrappers'], [])
+        gs = {**PG_PROFILE, 'wrappers': ['gamescope', '-W', '1920', '--', 'mangohud']}
+        self.assertEqual(cli.try_profile(gs, unset=['gamescope'])['wrappers'], ['mangohud'])
+        # A name that is neither in the profile's env nor its wrappers is a no-op.
+        self.assertEqual(cli.try_profile(PG_PROFILE, unset=['strangle'])['wrappers'],
+                         PG_PROFILE['wrappers'])
+
     def test_reserved_and_malformed_names_are_refused(self):
         for bad in (dict(env=['WINEPREFIX=/x']), dict(env=['PROTONPATH=/p']),
                     dict(env=['NO_EQUALS']), dict(env=['1BAD=x']),
-                    dict(unset=['STEAM_COMPAT_DATA_PATH']), dict(wrappers=['  '])):
+                    dict(unset=['STEAM_COMPAT_DATA_PATH']), dict(unset=['/usr/bin/x']),
+                    dict(unset=['a b']), dict(wrappers=['  '])):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 cli.try_profile(PG_PROFILE, **bad)
 

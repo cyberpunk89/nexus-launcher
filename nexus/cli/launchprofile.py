@@ -220,6 +220,10 @@ def _rank(seg: list[str]) -> int:
     return WRAPPER_RANK.get(os.path.basename(seg[0]), _DEFAULT_WRAPPER_RANK)
 
 
+# A wrapper program named bare, as `--try-unset` takes it (no path, no spaces).
+_PROGRAM_RE = re.compile(r'^[A-Za-z0-9._+-]+$')
+
+
 def _check_try_key(key: str) -> None:
     if not _ENV_KEY_RE.match(key):
         raise ValueError(f"'{key}' isn't an environment variable name")
@@ -232,22 +236,28 @@ def _check_try_key(key: str) -> None:
 def try_profile(prof: dict | None, env=(), unset=(), wrappers=()) -> dict:
     """A copy of `prof` for one run (`--launch --try-env/--try-unset/
     --try-wrapper`), never stored. `env` items are `KEY=VALUE` (set or
-    replace), `unset` items are names to drop, `wrappers` items are one
+    replace), `unset` items are names to drop (an env var, and/or a wrapper
+    program by its name), `wrappers` items are one
     shell-quoted program each: it replaces a wrapper of the same program and
     the list stays in protongen's outer-to-inner order. Raises ValueError for
     a malformed item or a name the launcher owns (`_RESERVED_ENV`)."""
     prof = {**empty_profile(), **(prof or {})}
     out = [list(e) for e in prof.get('env', [])]
+    segs = split_wrappers(prof.get('wrappers', []))
     for key in unset:
-        _check_try_key(key)
-        out = _env_set(out, key, None)
+        if _ENV_KEY_RE.match(key):
+            _check_try_key(key)
+            out = _env_set(out, key, None)
+        elif not _PROGRAM_RE.match(key):
+            raise ValueError(f"--try-unset wants a variable or a wrapper program name, got '{key}'")
+        # A wrapper program of that name (mangohud, game-performance) goes too.
+        segs = [x for x in segs if os.path.basename(x[0]) != key]
     for item in env:
         key, sep, value = item.partition('=')
         if not sep:
             raise ValueError(f"--try-env wants KEY=VALUE, got '{item}'")
         _check_try_key(key)
         out = _env_set(out, key, value)
-    segs = split_wrappers(prof.get('wrappers', []))
     for w in wrappers:
         seg = shlex.split(w)
         if not seg:

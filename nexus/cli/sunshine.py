@@ -334,7 +334,8 @@ def cmd_launch(install_base: Path, slug: str, force: bool = False, wait: bool = 
     shell-quoted) vary the launch profile for this one run the same way: the
     run goes through a temporary launcher and nothing is saved (protongen's
     debug runs). `as_json`: stdout carries one JSON result (with `wait`, once
-    the game has exited: exit code, duration, log path)."""
+    the game has exited: exit code, duration, log path); `wait` + `as_json`
+    always launches from Nexus, since a Steam launch has no result to give."""
     say = (lambda m: print(m, file=sys.stderr)) if as_json else print
     trying = bool(try_env or try_unset or try_wrapper)
     entry = registry_get(slug) or {}
@@ -346,7 +347,9 @@ def cmd_launch(install_base: Path, slug: str, force: bool = False, wait: bool = 
             sys.exit(3)
     if entry.get('launch_via') == 'steam' and steam_shortcut_url(entry) \
             and not os.environ.get('NEXUS_MANGOHUD_EXTRA') \
-            and not trying:              # a benchmark or a try run runs here
+            and not trying and not (wait and as_json):
+        # A benchmark, a try run or a scripted run that needs its result
+        # (--wait --json, protongen's debug runs) runs here instead.
         _launch_through_steam(slug, entry, wait)
         return
     launcher = entry.get('launcher')

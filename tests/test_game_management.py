@@ -456,6 +456,12 @@ class TryLaunchOverrides(unittest.TestCase):
         started, code, _, _ = self._launch(try_env=['WINEPREFIX=/elsewhere'])
         self.assertEqual((started, code), ([], 2))
 
+    def test_wait_json_without_overrides_runs_from_nexus_not_steam(self):
+        started, code, out, _ = self._launch(wait=True, game_rc=0, as_json=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(started[0][-1], str(self.launcher))      # the real launch.sh
+        self.assertEqual(json.loads(out.strip().splitlines()[-1])['exit'], 0)
+
     def test_without_overrides_launch_through_steam_is_unchanged(self):
         with mock.patch('nexus.steamlib.open_url', return_value=True) as steam_open, \
                 patch_cli('registry_get', return_value=self.entry), \

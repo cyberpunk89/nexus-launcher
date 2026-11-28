@@ -205,7 +205,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--try-unset', metavar='KEY', dest='try_unset', action='append',
                         default=[],
                         help="With --launch: leave one of the launch profile's environment "
-                             'variables out of this one run (repeatable)')
+                             'variables, or a wrapper program by name (e.g. mangohud), out of '
+                             'this one run (repeatable)')
     parser.add_argument('--try-wrapper', metavar='PROGRAM', dest='try_wrapper',
                         action='append', default=[],
                         help='With --launch: run this one run inside a wrapper program, '
