@@ -105,7 +105,8 @@ from .uninstall import (
     _owned_artwork_dir, _owned_game_dir, _rmtree_collect, cmd_uninstall)  # noqa: F401
 from .apply import (
     _entry_paths, _proton_is_explicit, _require_entry, _save_profile, cmd_apply,
-    cmd_from_protongen, cmd_perf, cmd_protongen_default, cmd_set_launch, cmd_set_proton,
+    cmd_from_protongen, cmd_keep_try, cmd_perf, cmd_protongen_default, cmd_set_launch,
+    cmd_set_proton,
     cmd_show_launch, latest_install_log, profile_owns_options, regen_launch_sh, sync_heroic,
     sync_steam)  # noqa: F401
 from .protoncmds import (

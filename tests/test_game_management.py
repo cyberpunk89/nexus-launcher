@@ -472,6 +472,46 @@ class TryLaunchOverrides(unittest.TestCase):
             cli.cmd_launch(Path(self.tmp.name), 'g')
         self.assertTrue(steam_open.called)
 
+
+class KeepTry(unittest.TestCase):
+    """--keep-try SLUG --try-…: the same merge a try run uses, saved as the
+    game's profile (protongen's Keep), with the Proton pin kept."""
+
+    def _keep(self, launch, **kw):
+        saved, applied = [], []
+        entry = {'slug': 'g', 'launch': launch}
+        with patch_cli('registry_get', return_value=entry), \
+                patch_cli('update_registry_entry', side_effect=lambda slug, **k: saved.append(k)), \
+                patch_cli('cmd_apply', side_effect=lambda slug, cfg: applied.append(slug)), \
+                mock.patch('sys.stdout'), mock.patch('sys.stderr'):
+            try:
+                cli.cmd_keep_try('g', {}, **kw)
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        return saved, applied, code
+
+    def test_the_merged_profile_is_saved_and_applied(self):
+        launch = {'proton': 'GE-Proton11-9', 'env': [['DXVK_HUD', 'fps'], ['A', '1']],
+                  'wrappers': ['game-performance', 'mangohud'], 'args': ['-dx12']}
+        saved, applied, code = self._keep(launch, try_env=['PROTON_LOG=1'],
+                                          try_unset=['DXVK_HUD', 'mangohud'],
+                                          try_wrapper=['gamemoderun'])
+        self.assertEqual((code, applied), (0, ['g']))
+        prof = saved[0]['launch']
+        self.assertEqual(prof['env'], [['A', '1'], ['PROTON_LOG', '1']])
+        self.assertEqual(prof['wrappers'], ['game-performance', 'gamemoderun'])
+        self.assertEqual((prof['args'], prof['proton']), (['-dx12'], 'GE-Proton11-9'))
+        self.assertEqual(prof['source'], 'protongen bench')
+
+    def test_a_refused_name_saves_nothing(self):
+        saved, applied, code = self._keep({'env': []}, try_env=['WINEPREFIX=/x'])
+        self.assertEqual((saved, applied, code), ([], [], 2))
+
+    def test_nothing_to_keep_is_refused(self):
+        saved, applied, code = self._keep({'env': []})
+        self.assertEqual((saved, applied, code), ([], [], 2))
+
 class RunningStoreGames(unittest.TestCase):
     def test_a_running_epic_game_is_playing(self):
         from contextlib import redirect_stdout

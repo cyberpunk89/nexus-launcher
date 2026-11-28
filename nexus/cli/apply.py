@@ -178,6 +178,28 @@ def cmd_set_launch(slug: str, text: str, config: dict) -> None:
     cmd_apply(slug, config)
 
 
+def cmd_keep_try(slug: str, config: dict, try_env=(), try_unset=(), try_wrapper=()) -> None:
+    """Keep one-run changes for good: the game's profile with `--try-env`,
+    `--try-unset` and `--try-wrapper` merged in exactly as a try run merges
+    them (`try_profile`), saved and applied everywhere. What protongen's Bench
+    calls Keep, so what was tested is what is kept. The Proton pin stays."""
+    entry = _require_entry(slug)
+    if not (try_env or try_unset or try_wrapper):
+        print("--keep-try needs at least one --try-env, --try-unset or --try-wrapper",
+              file=sys.stderr)
+        sys.exit(2)
+    try:
+        prof = try_profile(entry.get('launch'), try_env, try_unset, try_wrapper)
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        sys.exit(2)
+    prof = _save_profile(slug, {k: prof[k] for k in ('proton', 'env', 'wrappers', 'args')},
+                         'protongen bench')
+    print(f"Launch profile for '{slug}' (protongen bench):")
+    print(f"  {format_launch_options(prof) or '(no options)'}")
+    cmd_apply(slug, config)
+
+
 def cmd_perf(slug: str, items: list[str], config: dict) -> None:
     """Set performance switches on a game's launch profile and apply it
     everywhere (no items: just show them)."""
@@ -374,7 +396,8 @@ from .heroic import add_heroic_entry  # noqa: E402
 from .launchprofile import (apply_perf, decode_protongen_code, format_launch_options,
     LaunchParseError, lsfg_set, lsfg_state, parse_launch_options, parse_perf_args, PERF_MODES,
     perf_state, profile_from_protongen_config, protongen_bin, PROTONGEN_CODE_PREFIX,
-    protongen_default_config, protongen_default_profile, protongen_memory_for)  # noqa: E402
+    protongen_default_config, protongen_default_profile, protongen_memory_for,
+    try_profile)  # noqa: E402
 from .registry import (load_registry, registry_get, set_registry_steam_appid,
     update_registry_entry)  # noqa: E402
 from .repack import find_exe_in_dir, find_game_exe  # noqa: E402

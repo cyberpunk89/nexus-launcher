@@ -55,7 +55,7 @@ _SLUG_OPTS = {
     'launch': '--launch', 'stop': '--stop', 'steam': '--steam', 'remove_steam': '--remove-steam',
     'heroic': '--heroic', 'remove_heroic': '--remove-heroic',
     'refetch_art': '--refetch-art', 'repair_launchers': '--repair-launchers',
-    'show_launch': '--show-launch', 'set_launch': '--set-launch',
+    'show_launch': '--show-launch', 'set_launch': '--set-launch', 'keep_try': '--keep-try',
     'set_proton': '--proton', 'from_protongen': '--from-protongen',
     'protongen_default': '--protongen-default', 'apply_launch': '--apply-launch',
     'set_exe': '--set-exe', 'rename': '--rename', 'prefix_tool': '--prefix-tool',
@@ -315,6 +315,11 @@ def build_parser() -> argparse.ArgumentParser:
                         '(e.g. "PROTON_ENABLE_WAYLAND=1 mangohud %%command%%"), a umu '
                         'command line, or a protongen preset code (protongen:v1:...). '
                         'An empty string clears them.')
+    g.add_argument('--keep-try', metavar='SLUG', dest='keep_try',
+                   help='Keep one-run changes for good: merge the --try-env, --try-unset '
+                        'and --try-wrapper given with it into the game\'s launch profile '
+                        'exactly as a --launch try run does, save it and apply it to '
+                        'launch.sh, Steam and Heroic (protongen\'s Keep)')
     g.add_argument('--proton', nargs=2, metavar=('SLUG', 'BUILD'), dest='set_proton',
                    help="Play a game with a specific installed Proton build ('default' to "
                         "unpin), applied to launch.sh, Steam and Heroic")
@@ -648,7 +653,8 @@ GATED = {
     'proton': ('try_proton', 'set_proton', 'list_protons', 'protons', 'proton_releases',
                'proton_install', 'proton_remove', 'proton_migrate', 'protondb', 'prefix_tool',
                'check_integrity'),
-    'launch_profiles': ('set_launch', 'apply_launch', 'try_env', 'try_unset', 'try_wrapper'),
+    'launch_profiles': ('set_launch', 'apply_launch', 'try_env', 'try_unset', 'try_wrapper',
+                        'keep_try'),
     'perf': ('perf', 'benchmark', 'bench_results'),
     'protongen': ('from_protongen', 'protongen_default', 'use_protongen_default',
                   'apply_recipe'),
@@ -1027,6 +1033,9 @@ COMMANDS = (
     ('show_launch', lambda a, base: cmd_show_launch(a.show_launch, load_config(), as_json=a.json)),
     ('set_launch',
      lambda a, base: cmd_set_launch(a.set_launch[0], a.set_launch[1], load_config())),
+    ('keep_try',
+     lambda a, base: cmd_keep_try(a.keep_try, load_config(), a.try_env, a.try_unset,
+                                  a.try_wrapper)),
     ('set_proton',
      lambda a, base: cmd_set_proton(a.set_proton[0], a.set_proton[1], load_config())),
     ('from_protongen', lambda a, base: cmd_from_protongen(a.from_protongen, load_config())),
@@ -1086,8 +1095,8 @@ def _main() -> None:
 # below is inside a function, so the cycle resolves at call time.
 from .agent import (cmd_agent, cmd_agent_enable, cmd_agent_status,
     cmd_check_alerts)  # noqa: E402
-from .apply import (cmd_apply, cmd_from_protongen, cmd_perf, cmd_protongen_default,
-    cmd_set_launch, cmd_set_proton, cmd_show_launch)  # noqa: E402
+from .apply import (cmd_apply, cmd_from_protongen, cmd_keep_try, cmd_perf,
+    cmd_protongen_default, cmd_set_launch, cmd_set_proton, cmd_show_launch)  # noqa: E402
 from .config import load_config, resolve_install_base, resolve_scan_dirs  # noqa: E402
 from .setupfacts import cmd_setup_facts  # noqa: E402
 from .doctor import (cmd_clean_orphan_compatdata, cmd_cleanup, cmd_cleanup_scan, cmd_doctor,

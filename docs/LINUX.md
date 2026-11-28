@@ -924,6 +924,9 @@ the rare game that needs one. `--doctor` flags any prefix still carrying a winet
   that run. With `--wait --json` the command waits for the game and prints one JSON line:
   exit code, duration, log path, what was varied and the profile that ran. This is what
   protongen's debug runs call.
+  `nexus-cli --keep-try <slug>` with the same `--try-…` flags keeps those changes for good:
+  it merges them into the launch profile exactly as a try run does (Proton pin kept), saves
+  it and applies it to launch.sh, Steam and Heroic. This is protongen's Keep.
 - **Several games at once.** Ctrl+click adds games to the selection, Shift+click a range (in
   the Library). The panel offers what applies to all of them — re-apply settings, set Proton,
   add to a collection, Steam / Heroic, protongen defaults, artwork, snapshot, move, uninstall (saves
