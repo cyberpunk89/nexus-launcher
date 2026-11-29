@@ -70,7 +70,10 @@ once. Games you own but haven't installed are there too, with an Install button.
 ### Install and manage games
 
 - **Install from a setup file:** point Nexus at a repack's `setup.exe` and it installs the
-  game, finds the launcher, adds it to your library and fetches its artwork.
+  game, finds the launcher, adds it to your library and fetches its artwork. Drop a repack
+  folder, a `.torrent` or a magnet link on the window (or paste one on the Install page); the
+  page shows ready repacks as covers and, for the one you pick, its size, free space, safety
+  check and where it will show up.
 - **Storage cleanup:** one bar per drive, a clean-up list (stray prefixes, caches, old
   installers, old logs) that goes to the Trash first, and nothing that may hold saves is
   ever pre-selected.

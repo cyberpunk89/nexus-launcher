@@ -3196,6 +3196,8 @@ class Window(unittest.TestCase):
             w.resize(1300, 850)
             w.show()
             w._on_library({'games': fake_games(), 'disks': []}, '')
+            w.set_appearance({**w.prefs.appearance, **nx.PRESETS['festive'][1]}, save=False)
+            QApplication.processEvents()                       # snowfall on (w-177)
             QApplication.processEvents()
             w.on_game_action('favorite', w._games[0])
             w._tile_activated(w._games[0])
@@ -3225,6 +3227,8 @@ class Window(unittest.TestCase):
             w.theatre_modal.cancel()
             w._new_shelf()
             w.theatre_modal.cancel()
+            w.set_appearance({**w.prefs.appearance, 'snow': False}, save=False)
+            w.set_appearance({**w.prefs.appearance, 'snow': True}, save=False)
             w.set_theatre(False)
             QApplication.processEvents()
             with patch_gui('cli_json', fake_report_cli()):      # w-77: checkboxes, rows

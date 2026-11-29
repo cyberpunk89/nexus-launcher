@@ -349,6 +349,17 @@ def cmd_torrent(args, base: Path | None = None) -> None:
             did = slowplay.sync(playing() if when == 'sync' else when == 'start')
             print(json.dumps({'did': did}) if args.json else f"Slow while playing: {did}.")
             return
+        if args.torrent_auto_install:
+            h, want = args.torrent_auto_install
+            if want not in ('on', 'off'):
+                print("--torrent-auto-install takes HASH on|off", file=sys.stderr)
+                sys.exit(2)
+            if not T.set_auto_install(h, want == 'on'):
+                print(f"Not a torrent Nexus added: {h}", file=sys.stderr)
+                sys.exit(1)
+            print(json.dumps({'ok': True, 'auto_install': want == 'on'}) if args.json else
+                  f"Install when it finishes: {want}.")
+            return
         if args.torrent_queue:
             T.queue_move(args.torrent_queue[1], args.torrent_queue[0])
             print(json.dumps({'ok': True}) if args.json else

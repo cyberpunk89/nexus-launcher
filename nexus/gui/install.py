@@ -1,26 +1,42 @@
 """The Install page and the watcher that offers finished downloads.
 
-Two tabs: "Install a repack" (repacks found in the download folders as
-cards, a torrent box, a folder picker, then the safety look and options,
-with a step strip saying where you are) and "Add a game" (an installer, a
-game folder, or the .exe of a game another launcher installed). With
-Settings > Repack features off only "Add a game" is there."""
+One page, two lanes (one when narrow): on the left a drop zone (a repack
+folder, a .torrent, a magnet link, an .exe or a game folder, or paste), the
+downloads Nexus started, the repacks ready to install as cards, and the
+ways to add a game that isn't a repack; on the right the picked game's
+checks and options with the Install button. With Settings > Repack
+features off only the ways to add a game are there."""
 
 import html
+from datetime import datetime
 from pathlib import Path
 
-from PyQt6.QtCore import pyqtSignal, QFileSystemWatcher, QObject, Qt, QTimer
-from PyQt6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
-    QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
+from PyQt6.QtCore import pyqtSignal, QFileSystemWatcher, QObject, QSize, Qt, QTimer
+from PyQt6.QtGui import QFont, QIcon, QKeySequence, QShortcut
+from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup,
+    QCheckBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
+    QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStyle, QTextEdit, QVBoxLayout, QWidget)
 
 from nexus import paths as NX, platform, watch
 from nexus.features import has
 
+from . import drops
 from .common import CLI, HOME, INSTALL_BASE_DEFAULT
-from .fmt import fmt_bytes, fmt_size
-from .theme import G, P, SP
+from .fmt import fmt_bytes, fmt_home, fmt_size
+from .theme import G, P, scaled, SP
 
-REPACK_STEPS = ("Pick a repack", "Safety check", "Options", "Install")
+REPACK_STEPS = ("Picked", "Looks safe", "Options", "Install")
+COVER_W, COVER_H = 48, 64   # the picked game's cover in the panel
+FINDINGS_SHOWN = 3           # findings listed before "Show all"
+FOLD_ITEMS = 4              # switches inside "Checks, saves and winetricks"
+
+WIDE = 1040              # two lanes from this page width, stacked below it
+PANEL_W = 400            # the right lane
+CARD_GAP = SP['3']       # between ready cards
+READY_COLS_MIN = 900     # lane width for three ready cards a row (else two)
+OTHER_ROW_MIN = 720      # lane width for the "not a repack" rows side by side
+BROWSE_WRAP = 560        # drop zone width under which Browse sits below the text
+QWIDGETSIZE_MAX = 16777215
 
 
 def wine_prefix_of(path: str) -> str | None:
@@ -29,34 +45,97 @@ def wine_prefix_of(path: str) -> str | None:
     return next((str(d.parent) for d in p.parents if d.name == 'drive_c'), None)
 
 
-class StepStrip(QWidget):
-    """Numbered steps in a row: done ones ticked, the current one in the
-    accent, the rest muted. Plain labels, coloured from the palette."""
+class StepRail(QWidget):
+    """Four segments over their names: picked, looks safe, options, install.
+    Each segment has a state (off, done, busy, current, ok, warn, danger)
+    that the stylesheet colours; the words under them say it too, so the
+    rail is never colour only."""
 
     def __init__(self, names):
         super().__init__()
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(SP['3'])
-        self.labels = []
-        for _n in names:
-            lb = QLabel()
-            lb.setTextFormat(Qt.TextFormat.RichText)
-            lay.addWidget(lb)
-            self.labels.append(lb)
-        lay.addStretch()
+        grid = QGridLayout(self)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(SP['2'])
+        grid.setVerticalSpacing(SP['1_5'])
         self.names = list(names)
+        self.bars, self.labels = [], []
+        for i, name in enumerate(names):
+            bar = QFrame()
+            bar.setObjectName("RailBar")
+            bar.setFixedHeight(scaled(3))
+            lb = QLabel(name)
+            lb.setObjectName("RailLabel")
+            lb.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            grid.addWidget(bar, 0, i)
+            grid.addWidget(lb, 1, i)
+            grid.setColumnStretch(i, 2 if i == 1 else 1)
+            self.bars.append(bar)
+            self.labels.append(lb)
+        self._states = ['off'] * len(names)
         self.current = -1
         self.set_current(0)
 
+    def set_state(self, i: int, state: str, text: str | None = None):
+        """Segment i in `state`, its words `text` (None: its own name)."""
+        text = self.names[i] if text is None else text
+        if self._states[i] == state and self.labels[i].text() == text:
+            return
+        self._states[i] = state
+        self.labels[i].setText(text)
+        for w in (self.bars[i], self.labels[i]):
+            w.setProperty('state', state)
+            w.style().unpolish(w)
+            w.style().polish(w)
+
+    def state(self, i: int) -> str:
+        return self._states[i]
+
     def set_current(self, i: int):
+        """Done up to i, i the current one, the rest off."""
         self.current = i
-        for k, (lb, name) in enumerate(zip(self.labels, self.names)):
-            mark = "✓" if k < i else str(k + 1)
-            role = 'success' if k < i else 'accent' if k == i else 'muted'
-            weight = 600 if k == i else 400
-            lb.setText(f'<span style="color:{P[role]}; font-weight:{weight}">'
-                       f'{mark}&nbsp;&nbsp;{html.escape(name)}</span>')
+        for k in range(len(self.names)):
+            self.set_state(k, 'done' if k < i else 'current' if k == i else 'off')
+
+
+def _gb(n) -> str:
+    """'18.4 GB', '31 GB': one decimal, none when it is a whole number."""
+    return f"{n / 1e9:.1f}".removesuffix('.0') + " GB"
+
+
+def facts_line(info: dict) -> tuple[str, str]:
+    """The line under the game's name from `--detect`: the repack's size,
+    what it needs once installed (Original Size, when known) and the free
+    space where it goes, with the role to colour it. What isn't known is
+    left out; too little room says so (danger below the repack's own size,
+    a warning when it may not fit the installed game)."""
+    size, orig, free = (info.get(k) for k in ('size_bytes', 'original_bytes', 'free_bytes'))
+    parts = [_gb(size) if size else ""]
+    if orig:
+        parts.append(f"needs about {_gb(orig)}")
+    role = 'muted'
+    if free is not None:
+        note = ""
+        if size and free < size:
+            role, note = 'danger', ", won't fit"
+        elif (orig and free < orig) or (not orig and size and free < 1.5 * size):
+            role, note = 'warning', ", may not fit"
+        parts.append(f"{_gb(free)} free{note}")
+    return " · ".join(p for p in parts if p), role
+
+
+def footer_line(info: dict, admin: bool) -> str:
+    """Under the Install button: where it goes, about how long it takes
+    (only once Nexus has learned it) and, on Windows, that setup asks for
+    admin (`admin`)."""
+    parts = []
+    if info.get('install_dir'):
+        parts.append(f"Goes to {fmt_home(str(info['install_dir']))}")
+    if info.get('eta_s'):
+        m = max(1, round(info['eta_s'] / 60))
+        parts.append(f"about {m} minute{'' if m == 1 else 's'}")
+    if admin:
+        parts.append("Windows asks for admin once")
+    return " · ".join(parts)
 
 
 def import_name_guess(path: str) -> str:
@@ -174,273 +253,815 @@ class RepackWatcher(QObject):
             self.poll.stop()
 
 
-class InstallPage(QWidget):
-    submit = pyqtSignal(list, str, str)     # (argv, game name, slug or '')
-    back = pyqtSignal()
-    reindex = pyqtSignal()
-    torrent = pyqtSignal(str, bool)         # (magnet or .torrent path, install when done)
+class DropZone(QFrame):
+    """The page's front door: a dashed target for a repack folder, a .torrent,
+    a magnet link, an .exe or a game folder, with Browse and a paste hint.
+    The window owns the drag events (it accepts the drops); it lights this
+    up with set_hover() while a drag with something usable is over the page."""
+    browse = pyqtSignal()
 
     def __init__(self):
         super().__init__()
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(SP['5'], SP['4'], SP['5'], SP['4'])
-        outer.setSpacing(SP['3'])
+        self.setObjectName("DropZone")
+        self.setProperty('hover', False)
+        self.lay = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
+        self.lay.setContentsMargins(SP['5'], SP['5'], SP['5'], SP['5'])
+        self.lay.setSpacing(SP['4'])
         head = QHBoxLayout()
-        b = QPushButton("← Back")
-        b.setObjectName("Ghost")
-        b.clicked.connect(self.back)
-        head.addWidget(b)
-        self.title = label("Install a repack", "PageTitle")
-        head.addWidget(self.title)
-        head.addStretch()
-        found = QPushButton("Already installed? Add existing games")
-        found.setToolTip("Adds games that are in the install folder but missing from the "
-                         "library (e.g. after moving machines)")
-        found.clicked.connect(self.reindex)
-        self.found_btn = found
-        head.addWidget(found)
-        outer.addLayout(head)
-        self.tabs = SegmentedControl('pill', 36)
-        self.tabs.add('repack', "Install a repack", G['download'])
-        self.tabs.add('game', "Add a game", G['plus'])
-        self.tabs.changed.connect(self.set_mode)
-        outer.addWidget(self.tabs)
-        self.steps = StepStrip(REPACK_STEPS)
-        outer.addWidget(self.steps)
+        head.setSpacing(SP['4'])
+        head.addWidget(icon_tile(G['download'], 56, 26), 0, Qt.AlignmentFlag.AlignVCenter)
+        text = QVBoxLayout()
+        text.setSpacing(SP['1'])
+        self.title = label("", "ChoiceTitle", wrap=True)
+        self.sub = label("", "Muted", wrap=True)
+        text.addWidget(self.title)
+        text.addWidget(self.sub)
+        head.addLayout(text, 1)
+        self.lay.addLayout(head, 1)
+        self.browse_btn = QPushButton("Browse…")
+        self.browse_btn.clicked.connect(self.browse)
+        self.lay.addWidget(self.browse_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+
+    def set_text(self, title: str, sub: str):
+        self.title.setText(title)
+        self.sub.setText(sub)
+
+    def set_hover(self, on: bool):
+        if self.property('hover') == on:
+            return
+        self.setProperty('hover', on)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        narrow = self.width() < BROWSE_WRAP
+        d = QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight
+        if self.lay.direction() != d:
+            self.lay.setDirection(d)
+            self.lay.setAlignment(self.browse_btn, Qt.AlignmentFlag.AlignLeft if narrow
+                                  else Qt.AlignmentFlag.AlignVCenter)
+
+
+def icon_tile(glyph: str, size: int, px: int) -> QFrame:
+    """A glyph in an accent colour on a small rounded tile (#IconTile)."""
+    tile = QFrame()
+    tile.setObjectName("IconTile")
+    tile.setFixedSize(size, size)
+    lay = QVBoxLayout(tile)
+    lay.setContentsMargins(0, 0, 0, 0)
+    lay.addWidget(icon_label(glyph, px, P['accent']), 0, Qt.AlignmentFlag.AlignCenter)
+    return tile
+
+
+def fmt_day(ts) -> str:
+    """'12 Nov' from an epoch time ('' when there is none)."""
+    try:
+        d = datetime.fromtimestamp(float(ts))
+    except (TypeError, ValueError, OSError, OverflowError):
+        return ""
+    return f"{d.day} {d:%b}"
+
+
+class DownloadRow(QFrame):
+    """One Downloading row: cover, name, the pipeline card's line, a thin
+    bar, and "Installs when done" on the right. Kept between polls; `set`
+    only changes text, so nothing is rebuilt or fetched again."""
+    COVER = (40, 56)
+
+    def __init__(self, h: str, chip: QPushButton):
+        super().__init__()
+        self.hash, self.title, self.appid = h, '', None
+        self.auto = False                    # what the poll last said
+        self.syncing = False                 # setting the chip from code
+        self.setObjectName("Card")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(SP['3'], SP['2'], SP['3'], SP['2'])
+        row.setSpacing(SP['3'])
+        self.cover = QLabel()
+        self.cover.setFixedSize(scaled(self.COVER[0]), scaled(self.COVER[1]))
+        row.addWidget(self.cover)
+        col = QVBoxLayout()
+        col.setSpacing(SP['1'])
+        self.name = ElideLabel('', "ChoiceTitle")
+        self.state = ElideLabel('', "Muted")
+        self.bar = QProgressBar()
+        self.bar.setObjectName("CardProgress")
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(4)
+        self.bar.setRange(0, 1000)
+        for w in (self.name, self.state, self.bar):
+            col.addWidget(w)
+        row.addLayout(col, 1)
+        self.chip = chip
+        row.addWidget(chip, 0, Qt.AlignmentFlag.AlignVCenter)
+
+    def set(self, r: dict, card: dict | None, want: bool | None):
+        self.title = (card or {}).get('title') or r.get('title') or r.get('name') or r['hash'][:12]
+        self.appid = r.get('appid') or (card or {}).get('appid')
+        self.name.setText(self.title)
+        if card:                                   # what the Downloads page says
+            from .pipeline_view import state_text
+            self.state.setText(state_text(card))
+            frac = card.get('overall')
+            self.bar.setValue(int(1000 * frac) if frac is not None else
+                              int(10 * (r.get('percent') or 0)))
+        else:
+            self.state.setText("Error: " + r['error'] if r.get('error') else
+                               "Downloaded" if r.get('done') else "Paused" if r.get('paused')
+                               else f"{r.get('percent', 0):.0f}%"
+                               + (f" · {fmt_bytes(r['rate'])}/s" if r.get('rate') else ''))
+            self.bar.setValue(int(10 * (r.get('percent') or 0)))
+        self.auto = bool(r.get('auto_install'))
+        self.show_auto(self.auto if want is None else want)
+        self.chip.setVisible(not r.get('install_started'))
+
+    def show_auto(self, on: bool):
+        self.syncing = True
+        self.chip.setChecked(on)
+        self.chip.setText("Installs when done" if on else "Won't install")
+        self.syncing = False
+
+    def paint(self, set_cover):
+        set_cover(self.cover, self.title or "?", self.appid, scaled(self.COVER[0]),
+                  scaled(self.COVER[1]))
+
+
+class InstallPage(QWidget):
+    """What are we playing next? Two lanes (one below WIDE): on the left the
+    drop zone, what's downloading, the repacks ready to install and the
+    ways to add a game that isn't a repack; on the right the card with
+    the picked game's name, checks and options, and the Install button."""
+    submit = pyqtSignal(list, str, str)     # (argv, game name, slug or '')
+    reindex = pyqtSignal()
+    pasted = pyqtSignal(list)               # Ctrl+V: drops.classify() of the clipboard
+    auto_install = pyqtSignal(str, bool)    # (torrent hash, on): "Installs when done" flipped
+
+    def __init__(self):
+        super().__init__()
         self._mode = 'repack'
         self._repacks = True
         self._kind = None                  # 'exe' | 'import' for "Add a game", else None
+        self._detected = {}
+        self._fresh = []
+        self._narrow = None
+        self._card_w = 0
+        self._dl_rows: dict[str, DownloadRow] = {}   # Downloading rows, by torrent hash
+        self._auto_want: dict[str, bool] = {}        # a flipped toggle until a poll shows it
+        self.covers = CoverSource(self)
+        self.covers.ready.connect(self._paint_covers)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        outer.addWidget(self.scroll)
+        body = QWidget()
+        bl = QVBoxLayout(body)
+        bl.setContentsMargins(SP['5'], SP['5'], SP['5'], SP['5'])
+        bl.setSpacing(SP['4'])
+        self.eyebrow = label("INSTALL", "Eyebrow")
+        spaced = self.eyebrow.font()
+        spaced.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.5)
+        self.eyebrow.setFont(spaced)
+        self.title = label("", "PageHeading")
+        bl.addWidget(self.eyebrow)
+        bl.addWidget(self.title)
+        bl.addSpacing(SP['2'])
+        self.lanes = QGridLayout()
+        self.lanes.setContentsMargins(0, 0, 0, 0)
+        self.lanes.setHorizontalSpacing(SP['4'])
+        self.lanes.setVerticalSpacing(SP['4'])
+        bl.addLayout(self.lanes)
+        bl.addStretch(1)
+        self.scroll.setWidget(body)
+        # Ctrl+V on this page adds what the clipboard holds (a magnet, a
+        # .torrent, a folder); a text field with focus pastes as usual.
+        paste = QShortcut(QKeySequence(QKeySequence.StandardKey.Paste), self)
+        paste.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        paste.activated.connect(self.paste)
 
-        card = QFrame()
-        card.setObjectName("Card")
-        card.setMaximumWidth(720)
-        lay = QVBoxLayout(card)
-        lay.setContentsMargins(SP['4'], SP['4'], SP['4'], SP['4'])
-        lay.setSpacing(SP['2'])
+        # ---- the left lane ----
+        self.left = QWidget()
+        ll = QVBoxLayout(self.left)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.setSpacing(SP['4'])
+        self.drop_zone = DropZone()
+        self.drop_zone.browse.connect(self._browse_click)
+        ll.addWidget(self.drop_zone)
         # Everything repack-only, hidden with Settings > Repack features off.
         self.repack_box = QWidget()
-        outer_lay, lay = lay, QVBoxLayout(self.repack_box)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(SP['2'])
-        srow = QHBoxLayout()
-        self.scan_label = label("Found in your repack folders", "StatLabel")
-        srow.addWidget(self.scan_label, 1)
-        self.btn_all = QPushButton("Install all")
-        self.btn_all.setToolTip("Queue every finished download that isn't installed yet, "
-                                "with the options below; they install one after another")
-        self.btn_all.clicked.connect(self._install_all)
-        self.btn_all.setVisible(False)
-        srow.addWidget(self.btn_all)
-        lay.addLayout(srow)
-        self.scan_list = QVBoxLayout()
-        self.scan_list.setSpacing(SP['1'])
-        lay.addLayout(self.scan_list)
-        self.scan_cards = QWidget()            # what was found, as game cards
-        self.scan_flow = FlowLayout(self.scan_cards, 0, SP['2'])
-        lay.addWidget(self.scan_cards)
-        # Downloads handed to the torrent client from here.
-        lay.addWidget(label("Download with your torrent client", "StatLabel"))
-        trow = QHBoxLayout()
-        self.magnet = QLineEdit()
-        self.magnet.setPlaceholderText("Paste a magnet link, or pick a .torrent file")
-        self.magnet.returnPressed.connect(self._send_torrent)
-        tfile = QPushButton("File…")
-        tfile.clicked.connect(self._pick_torrent)
-        tgo = QPushButton("Download")
-        tgo.clicked.connect(self._send_torrent)
-        trow.addWidget(self.magnet, 1)
-        trow.addWidget(tfile)
-        trow.addWidget(tgo)
-        lay.addLayout(trow)
-        self.auto_install = QCheckBox("Install it when the download finishes")
-        self.auto_install.setChecked(True)
-        lay.addWidget(self.auto_install)
+        rl = QVBoxLayout(self.repack_box)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(SP['4'])
+        self.dl_box = QWidget()                # downloads handed to the torrent client
+        dl = QVBoxLayout(self.dl_box)
+        dl.setContentsMargins(0, 0, 0, 0)
+        dl.setSpacing(SP['2'])
+        dl.addWidget(label("DOWNLOADING", "StatLabel"))
         self.dl_list = QVBoxLayout()
-        self.dl_list.setSpacing(SP['1'])
-        lay.addLayout(self.dl_list)
-        lay.addWidget(label("Repack folder", "StatLabel"))
-        frow = QHBoxLayout()
-        self.folder = QLineEdit()
-        self.folder.setPlaceholderText("Pick the folder that contains setup.exe")
+        self.dl_list.setSpacing(SP['2'])
+        dl.addLayout(self.dl_list)
+        rl.addWidget(self.dl_box)
+        self.ready_head = QWidget()
+        hr = QHBoxLayout(self.ready_head)
+        hr.setContentsMargins(0, 0, 0, 0)
+        hr.setSpacing(SP['3'])
+        self.scan_label = label("READY TO INSTALL", "StatLabel")
+        self.ready_count = label("", "Muted")
+        hr.addWidget(self.scan_label)
+        hr.addWidget(self.ready_count)
+        hr.addStretch(1)
+        self.btn_all = QPushButton("Install all")
+        self.btn_all.setObjectName("Ghost")
+        self.btn_all.setToolTip("Queue every finished download that isn't installed yet, "
+                                "with the options on the right; they install one after another")
+        self.btn_all.clicked.connect(self._install_all)
+        hr.addWidget(self.btn_all)
+        rl.addWidget(self.ready_head)
+        self.scan_list = QVBoxLayout()         # messages: scanning, nothing, failed
+        self.scan_list.setSpacing(SP['1'])
+        rl.addLayout(self.scan_list)
+        self.scan_cards = QWidget()            # what is ready, as game cards
+        self.scan_flow = FlowLayout(self.scan_cards, 0, CARD_GAP)
+        rl.addWidget(self.scan_cards)
+        self.ready_group = QButtonGroup(self)
+        self.ready_group.setExclusive(True)
+        ll.addWidget(self.repack_box)
+        self.ready_head.setVisible(False)
+        self.btn_all.setVisible(False)
+        self.dl_box.setVisible(False)
+
+        # ---- "Not a repack?": the other ways in ----
+        self.other = QWidget()
+        ol = QVBoxLayout(self.other)
+        ol.setContentsMargins(0, 0, 0, 0)
+        ol.setSpacing(SP['2'])
+        self.other_head = QWidget()
+        oh = QHBoxLayout(self.other_head)
+        oh.setContentsMargins(0, 0, 0, 0)
+        self.other_label = label("NOT A REPACK?", "StatLabel")
+        oh.addWidget(self.other_label)
+        oh.addStretch(1)
+        self.found_btn = QPushButton("Find games already in the install folder")
+        self.found_btn.setObjectName("Ghost")
+        self.found_btn.setToolTip("Adds games that are in the install folder but missing from "
+                                  "the library (e.g. after moving machines)")
+        self.found_btn.clicked.connect(self.reindex)
+        oh.addWidget(self.found_btn)
+        ol.addWidget(self.other_head)
+        self.other_row = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self.other_row.setSpacing(SP['2'])
+        self.add_cards = {}
+        for key, glyph, title, note, fn in (
+                ('exe', G['lock'], "Already installed", "Pick its .exe, it stays put",
+                 self._browse_exe),
+                ('installer', G['package'], "From an installer",
+                 ".exe or .msi, e.g. from GOG", self._browse_installer),
+                ('folder', G['folder'], "From a game folder",
+                 "Copied into its own prefix" if has('proton') else "Added where it is",
+                 self._browse_game_folder)):
+            c = ChoiceCard(title)
+            c.setCheckable(False)
+            c.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            row = QWidget()
+            rh = QHBoxLayout(row)
+            rh.setContentsMargins(0, 0, 0, 0)
+            rh.setSpacing(SP['3'])
+            rh.addWidget(icon_tile(glyph, 36, 16), 0, Qt.AlignmentFlag.AlignVCenter)
+            txt = QVBoxLayout()
+            txt.setSpacing(0)
+            txt.addWidget(ElideLabel(title, "ChoiceTitle"))
+            c.note = ElideLabel(note, "ChoiceNote")
+            txt.addWidget(c.note)
+            rh.addLayout(txt, 1)
+            c.add(row)
+            c.clicked.connect(fn)
+            self.other_row.addWidget(c, 1)
+            self.add_cards[key] = c
+        ol.addLayout(self.other_row)
+
+        # ---- the right lane: the picked game and how to install it ----
+        self._verdict = None               # the safety look: None until it answers
+        self._hv = False                   # a hypervisor repack here (Proton only)
+        self._checking = False             # a safety look is running
+        self._safety_info = None           # what to show under the rail
+        self._show_all = False             # every finding, not the first three
+        self._prefill = None
+        self._ending_name = False
+        self._from_panel = False           # True while the Install button's submit goes out
+        self.panel = QFrame()
+        self.panel.setObjectName("Card")
+        lay = QVBoxLayout(self.panel)
+        lay.setContentsMargins(SP['4'], SP['4'], SP['4'], SP['4'])
+        lay.setSpacing(SP['3'])
+        # the game: cover, name (click to rename), facts
+        head = QHBoxLayout()
+        head.setSpacing(SP['3'])
+        self.cover = QLabel()
+        self.cover.setFixedSize(scaled(COVER_W), scaled(COVER_H))
+        head.addWidget(self.cover, 0, Qt.AlignmentFlag.AlignTop)
+        col = QVBoxLayout()
+        col.setSpacing(SP['0_5'])
+        self.title_btn = QPushButton()
+        self.title_btn.setObjectName("PanelTitle")
+        self.title_btn.setFlat(True)
+        self.title_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.title_btn.clicked.connect(self._edit_name)
+        col.addWidget(self.title_btn)
+        self.hint = label("", "RowTitle", wrap=True)    # in the title's place: nothing picked
+        col.addWidget(self.hint)
+        self.name = QLineEdit()
+        self.name.textChanged.connect(lambda _: (self._check(), self._sync_panel()))
+        self.name.editingFinished.connect(self._end_name)
+        col.addWidget(self.name)
+        self.facts = label("", "Muted", wrap=True)
+        col.addWidget(self.facts)
+        col.addStretch(1)
+        head.addLayout(col, 1)
+        lay.addLayout(head)
+        self.name.setVisible(False)
+        self.folder = QLineEdit()          # what is picked (state; never shown)
         self.folder.setReadOnly(True)
-        browse = QPushButton("Browse…")
-        browse.clicked.connect(self._browse)
-        frow.addWidget(self.folder, 1)
-        frow.addWidget(browse)
-        lay.addLayout(frow)
-        outer_lay.addWidget(self.repack_box)
-        lay = outer_lay
-        # "Add a game": anything that isn't a repack.
+        lay.addWidget(self.folder)
+        self.folder.setVisible(False)
+        # "Add a game": what was picked, and the prefix choice for an .exe.
         self.add_box = QWidget()
         al = QVBoxLayout(self.add_box)
         al.setContentsMargins(0, 0, 0, 0)
         al.setSpacing(SP['2'])
-        cards = QWidget()
-        cf = FlowLayout(cards, 0, SP['2'])
-        self.add_cards = {}
-        for key, title, note, fn in (
-                ('exe', "Already installed", "A game from a launcher Nexus doesn't support: "
-                 "pick its .exe. It stays where it is.", self._browse_exe),
-                ('installer', "From an installer", "An offline installer (.exe or .msi), e.g. "
-                 "from GOG. Inno Setup ones run without their window.", self._browse_installer),
-                ('folder', "From a game folder", "A folder that already holds the game. "
-                 + ("It's copied into the game's own prefix." if has('proton') else
-                    "It's added where it is; nothing is copied."), self._browse_game_folder)):
-            c = ChoiceCard(title)
-            c.setCheckable(False)
-            c.setFixedWidth(212)
-            c.add(label(title, "ChoiceTitle"))
-            lb = label(note, "ChoiceNote", wrap=True)
-            lb.setFixedWidth(212 - 2 * SP['2_5'])   # a wrapped label needs its width to size
-            lb.setFixedHeight(lb.heightForWidth(lb.width()))
-            c.add(lb)
-            c.clicked.connect(fn)
-            cf.addWidget(c)
-            self.add_cards[key] = c
-        al.addWidget(cards)
         self.picked = label("", "Muted", wrap=True)
-        self.picked.setVisible(False)
         al.addWidget(self.picked)
         self.in_prefix = QCheckBox("Run it in the Wine prefix it's in")
         self.in_prefix.setToolTip("Use the other launcher's prefix (needed when the game "
                                   "wants that launcher running). Proton may update the prefix.")
-        self.in_prefix.setVisible(False)
         al.addWidget(self.in_prefix)
         lay.addWidget(self.add_box)
-        lay.addWidget(label("Name", "StatLabel"))
-        self.name = QLineEdit()
-        self.name.textChanged.connect(lambda _: self._check())
-        lay.addWidget(self.name)
         self.warning = label("", None, wrap=True)
         self.warning.setStyleSheet(f"color: {P['warning']};")
-        self.warning.setVisible(False)
         lay.addWidget(self.warning)
-        # The safety look at the folder (`--check-repack`).
+        # the rail: picked, looks safe, options, install
+        self.steps = StepRail(REPACK_STEPS)
+        lay.addWidget(self.steps)
+        # The safety look at the folder (`--check-repack`): findings, at most three.
         self.safety = label("", None, wrap=True)
-        self.safety.setVisible(False)
         lay.addWidget(self.safety)
+        self.show_all = QPushButton()
+        self.show_all.setObjectName("Ghost")
+        self.show_all.clicked.connect(self._expand_findings)
+        lay.addWidget(self.show_all, 0, Qt.AlignmentFlag.AlignLeft)
         srow = QHBoxLayout()
         self.safety_ok = QCheckBox("I've looked at it — install anyway")
-        self.safety_ok.setVisible(False)
-        self.safety_ok.toggled.connect(lambda on: self.btn_go.setEnabled(on))
+        self.safety_ok.toggled.connect(lambda _on: self._sync_panel())
         srow.addWidget(self.safety_ok)
         srow.addStretch()
         self.btn_clam = QPushButton("Scan with ClamAV")
-        self.btn_clam.setVisible(False)
         self.btn_clam.clicked.connect(lambda: self._safety_check(clamav=True))
         srow.addWidget(self.btn_clam)
         lay.addLayout(srow)
-
-        opts = QHBoxLayout()
-        col1, col2 = QVBoxLayout(), QVBoxLayout()
-        self.steam = QCheckBox("Add to Steam")
-        self.heroic = QCheckBox("Add to Heroic")
-        self.desktop = QCheckBox("App-menu entry")
-        self.artwork = QCheckBox("Fetch artwork")
+        # where it shows up: chips
+        self.shows_label = label("SHOWS UP IN", "StatLabel")
+        lay.addWidget(self.shows_label)
+        chips = QWidget()
+        flow = FlowLayout(chips, 0, SP['2'])
+        self.artwork = self._chip("Fetch artwork", "Fetch artwork",
+                                  "Download cover art for the library")
+        self.desktop = self._chip("App menu", "Add to the app menu")
+        self.steam = self._chip("Steam", "Add to Steam")
+        self.heroic = self._chip("Heroic", "Add to Heroic")
         self.artwork.setChecked(True)
-        self.verify = QCheckBox("Verify checksums first (slow)")
-        self.import_save = QCheckBox("Import a previous save backup")
-        self.pg_default = QCheckBox("Use my protongen defaults")
-        self.skipmem = QCheckBox("Skip memory check")
-        self.skipdisk = QCheckBox("Skip disk-space check")
-        self.silent = QCheckBox("Install without the setup window")
+        for c in (self.artwork, self.desktop, self.steam, self.heroic):
+            if c is self.heroic and not has('heroic'):
+                c.setParent(chips)          # Windows: no Heroic, no chip in the row
+                continue
+            flow.addWidget(c)
+        lay.addWidget(chips)
+        # how it installs: switch rows
+        self.how_label = label("HOW IT INSTALLS", "StatLabel")
+        lay.addWidget(self.how_label)
+        self.silent = Switch("Quiet install")
+        self.silent_row = self._row("Quiet install", "No setup window, default languages",
+                                    self.silent)
         self.silent.setToolTip("FitGirl's installer runs silently with its default choices "
                                "(languages, optional parts) into the game's own folder. "
                                "Untick to click through the setup window yourself.")
-        col1.addWidget(self.silent)
-        for c in (self.steam, self.heroic, self.desktop, self.artwork, self.pg_default):
-            col1.addWidget(c)
-        for c in (self.verify, self.import_save, self.skipmem, self.skipdisk):
-            col2.addWidget(c)
-        opts.addLayout(col1)
-        opts.addLayout(col2)
-        lay.addLayout(opts)
+        self.pg_default = Switch("My protongen defaults")
+        self.pg_row = self._row("My protongen defaults", "", self.pg_default)
+        how = QVBoxLayout()
+        how.setSpacing(0)
+        how.addWidget(self.silent_row)
+        how.addWidget(self.pg_row)
+        lay.addLayout(how)
+        # the fold: checks, saves and winetricks
+        body = QWidget()
+        bl2 = QVBoxLayout(body)
+        bl2.setContentsMargins(SP['3'], 0, SP['3'], 0)
+        bl2.setSpacing(0)
+        self.verify = Switch("Verify checksums first")
+        self.import_save = Switch("Import a previous save backup")
+        self.skipmem = Switch("Skip the memory check")
+        self.skipdisk = Switch("Skip the disk-space check")
+        self._fold_rows = []
+        for sw, title, desc in (
+                (self.verify, "Verify checksums first", "Slow, catches a damaged download"),
+                (self.import_save, "Import a previous save backup",
+                 "Restores saves from an earlier install"),
+                (self.skipmem, "Skip the memory check", "For when the check is wrong"),
+                (self.skipdisk, "Skip the disk-space check", "Install even if space looks short")):
+            row = self._row(title, desc, sw)
+            bl2.addWidget(row)
+            self._fold_rows.append(row)
+        self.deps_row = QWidget()
+        dl2 = QVBoxLayout(self.deps_row)
+        dl2.setContentsMargins(0, SP['2'], 0, SP['2'])
+        dl2.setSpacing(SP['1'])
+        dl2.addWidget(label("Extra winetricks verbs", "RowTitle"))
         self.deps = QLineEdit()
-        self.deps.setPlaceholderText("Extra winetricks verbs, usually none (e.g. vcrun2019)")
-        lay.addWidget(self.deps)
+        self.deps.setPlaceholderText("Usually none (e.g. vcrun2019)")
+        dl2.addWidget(self.deps)
+        bl2.addWidget(self.deps_row)
+        self.more = Disclosure('install_more', "Checks, saves and winetricks", G['shield'], body)
+        lay.addWidget(self.more)
+        for sw in (self.silent, self.pg_default, self.verify, self.import_save, self.skipmem,
+                   self.skipdisk, self.steam, self.heroic, self.desktop, self.artwork):
+            sw.toggled.connect(lambda _on: self._sync_panel())
+        self.deps.textChanged.connect(lambda _t: self._sync_panel())
         # Why the install folder is a poor place for games (Windows: OneDrive,
         # Program Files, a network drive, a long path); hidden when it's fine.
         self.base_note = plain_label("", None, wrap=True)
         self.base_note.setStyleSheet(f"color: {P['warning']};")
-        self.base_note.setVisible(False)
         lay.addWidget(self.base_note)
-        outer.addWidget(card)
-        row = QHBoxLayout()
-        row.addStretch()
         self.btn_go = QPushButton("Install")
         self.btn_go.setObjectName("Primary")
+        self.btn_go.setIcon(QIcon(glyph_pixmap(G['download'], P['on_accent'], scaled(16))))
+        self.btn_go.setIconSize(QSize(scaled(16), scaled(16)))
+        self.btn_go.setMinimumHeight(SP['8'] + SP['3'])
         self.btn_go.clicked.connect(self._go)
-        row.addWidget(self.btn_go)
-        w = QWidget()
-        w.setMaximumWidth(720)
-        w.setLayout(row)
-        outer.addWidget(w)
-        outer.addStretch()
-        self._detected = {}
-        self._repack_only = (self.silent, self.verify, self.import_save, self.skipmem,
-                             self.skipdisk)
+        lay.addWidget(self.btn_go)
+        self._go_text = "Install"
+        self.footer = label("", "Muted", wrap=True)
+        self.footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(self.footer)
+        for w in (self.warning, self.safety, self.show_all, self.safety_ok, self.btn_clam,
+                  self.picked, self.in_prefix, self.base_note, self.facts, self.footer):
+            w.setVisible(False)
         # Windows: setup.exe runs as itself, no prefix, no Proton, no Heroic
-        # (hide only: these were never shown, and a parentless show() is a window).
+        # (hide the widget and its row: these were never shown, and a
+        # parentless show() is a window).
         if not has('protongen'):
             self.pg_default.setVisible(False)
+            self.pg_row.setVisible(False)
         if not has('proton'):
             self.deps.setVisible(False)
+            self.deps_row.setVisible(False)
         if not has('heroic'):
             self.heroic.setVisible(False)
         if not has('desktop_entry'):
-            self.desktop.setText("Start Menu shortcut")
+            self.desktop.setText("Start Menu")
+            self.desktop.setAccessibleName("Start Menu shortcut")
+        self._look()
         self.set_mode('repack')
+        self._fit()
+
+    # ---- the shell: two lanes, or one ----
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self._fit()
+
+    def _fit(self):
+        narrow = self.width() < WIDE
+        if narrow != self._narrow:
+            self._place(narrow)
+        self._size_lane()
+        self._sync_panel()                       # the title and button text follow the width
+
+    def _place(self, narrow: bool):
+        """Wide: left lane (drop zone, downloads, ready) over "not a repack",
+        the panel beside both. Narrow: drop zone .. ready, the panel, then
+        "not a repack"."""
+        self._narrow = narrow
+        g = self.lanes
+        for w in (self.left, self.panel, self.other):
+            g.removeWidget(w)
+        top = Qt.AlignmentFlag.AlignTop
+        if narrow:
+            g.addWidget(self.left, 0, 0)
+            g.addWidget(self.panel, 1, 0, top)
+            g.addWidget(self.other, 2, 0)
+            self.panel.setMinimumWidth(0)
+            self.panel.setMaximumWidth(QWIDGETSIZE_MAX)
+            g.setRowStretch(2, 0)
+        else:
+            g.addWidget(self.left, 0, 0)
+            g.addWidget(self.other, 1, 0)
+            g.addWidget(self.panel, 0, 1, 3, 1, top)
+            g.setRowStretch(2, 1)              # spare height goes below both lanes
+            self.panel.setFixedWidth(PANEL_W)
+        g.setColumnStretch(0, 1)
+        g.setColumnStretch(1, 0)
+
+    def lane_width(self) -> int:
+        """How wide the left lane is (the whole width when stacked)."""
+        bar = self.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent)
+        w = self.width() - 2 * SP['5'] - bar
+        return w if self._narrow else w - PANEL_W - SP['4']
+
+    def _size_lane(self):
+        lane = self.lane_width()
+        self.other_row.setDirection(QBoxLayout.Direction.TopToBottom if lane < OTHER_ROW_MIN
+                                    else QBoxLayout.Direction.LeftToRight)
+        cols = 3 if lane >= READY_COLS_MIN else 2
+        w = max(140, (lane - (cols - 1) * CARD_GAP) // cols)
+        if w != self._card_w:
+            self._card_w = w
+            for i in range(self.scan_flow.count()):
+                self._fit_card(self.scan_flow.itemAt(i).widget())
+
+    def _fit_card(self, card):
+        inner = self._card_w - 2 * SP['2_5']
+        h = inner * 9 // 16
+        card.setFixedWidth(self._card_w)
+        art = getattr(card, 'art', None)
+        if art is not None:
+            art.setFixedSize(inner, h)
+            self._set_cover(art, card.title_text, getattr(card, 'appid', None), inner, h)
+        else:                                  # a skeleton card: its spacer takes the art's size
+            card.spacer.setFixedSize(inner, h)
+
+    def _look(self):
+        """The heading and the drop zone's words, for repacks on or off."""
+        on = self._repacks
+        self.title.setText("What are we playing next?" if on else "Add a game")
+        self.drop_zone.set_text(
+            "Drop a repack folder, a .torrent or a magnet link" if on else
+            "Drop a game folder, an installer or an .exe",
+            "Or paste with Ctrl+V. Downloads go to your torrent client and install when "
+            "they finish." if on else "Or paste with Ctrl+V.")
+        self.repack_box.setVisible(on)
+        self.other_head.setVisible(on)
+
+    def _browse_click(self):
+        (self._browse if self._repacks else self._browse_game_folder)()
+
+    def paste(self):
+        if isinstance(QApplication.focusWidget(),
+                      (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox)):
+            return
+        self.pasted.emit(drops.from_mime(QApplication.clipboard().mimeData()))
 
     def set_repacks(self, on: bool):
         """Settings > Repack features: off leaves only "Add a game"."""
         self._repacks = on
-        self.tabs.setVisible(on)
+        self._look()
         if not on:
             self.set_mode('game')
         elif self._mode != 'repack' and self._kind is None:
             self.set_mode('repack')
 
     def set_mode(self, mode: str):
-        """Switch tabs: what's shown, the title and the button."""
+        """What the right panel is for: a repack (checks, options) or a game
+        that isn't one (what was picked, the button)."""
         if mode == 'repack' and not self._repacks:
             mode = 'game'
         self._mode = mode
-        if self.tabs.current() != mode:
-            self.tabs.set_current(mode)
         repack = mode == 'repack'
-        self.title.setText("Install a repack" if repack else "Add a game")
-        self.repack_box.setVisible(repack)
         self.steps.setVisible(repack)
-        self.found_btn.setVisible(repack)
         self.add_box.setVisible(not repack)
-        for c in self._repack_only:
-            c.setVisible(repack)
+        self.silent_row.setVisible(repack)
+        self.more.setVisible(repack)
+        self.how_label.setVisible(repack or has('protongen'))
         self._clear_pick()
 
     def _clear_pick(self):
         self._import, self._kind = None, None
         self.folder.clear()
+        self._end_name(keep=False)
         self.name.clear()
         self.name.setPlaceholderText("")
-        for w in (self.warning, self.safety, self.safety_ok, self.btn_clam, self.picked,
-                  self.in_prefix):
+        self._detected = {}
+        self._reset_look()
+        for w in (self.warning, self.safety_ok, self.btn_clam, self.picked, self.in_prefix):
             w.setVisible(False)
         self.in_prefix.setChecked(False)
-        self.btn_go.setEnabled(True)
-        self.btn_go.setText("Install" if self._mode == 'repack' else "Add game")
-        self._sync_steps()
+        self._uncheck_ready()
+        self._sync_panel()
 
-    def _sync_steps(self):
-        """Where the repack install stands: picking, being checked, options."""
+    def _uncheck_ready(self):
+        """No ready card marked (an exclusive group can't uncheck its last one)."""
+        self.ready_group.setExclusive(False)
+        for b in self.ready_group.buttons():
+            b.setChecked(False)
+        self.ready_group.setExclusive(True)
+
+    def _chip(self, text: str, accessible: str, tip: str = "") -> QPushButton:
+        """A toggle in the "Shows up in" row; ticked ones carry a check, so
+        the state is not colour only."""
+        b = QPushButton(text)
+        b.setObjectName("Chip")
+        b.setCheckable(True)
+        b.setAccessibleName(accessible)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setToolTip(tip)
+        b.toggled.connect(lambda on, c=b: c.setIcon(
+            QIcon(glyph_pixmap(G['check'], P['accent'], scaled(12))) if on else QIcon()))
+        return b
+
+    def _row(self, title: str, desc: str, switch) -> "SettingRow":
+        row = SettingRow(title, desc, switch)
+        row.rule.setVisible(False)
+        return row
+
+    def _reset_look(self):
+        """No safety answer yet (a new pick, or the mode changed)."""
+        self._verdict, self._hv, self._checking = None, False, False
+        self._safety_info, self._show_all = None, False
+        self.safety.setVisible(False)
+        self.show_all.setVisible(False)
+        self.safety_ok.setVisible(False)
+        self.safety_ok.setChecked(False)
+
+    def _edit_name(self):
+        """The title becomes the name field (empty it means "as detected")."""
         if not self.folder.text().strip():
-            i = 0
-        elif self.safety.isVisible() and self.safety.text().startswith(("Looking", "Scanning")):
-            i = 1
+            return
+        shown = self.name.text() or self.name.placeholderText()
+        self._prefill = shown if not self.name.text() else None
+        self.name.blockSignals(True)
+        self.name.setText(shown)
+        self.name.blockSignals(False)
+        self.name.setVisible(True)
+        self.title_btn.setVisible(False)
+        self.name.setFocus()
+        self.name.selectAll()
+
+    def _end_name(self, keep: bool = True):
+        """Back to the title. Focus leaves the field before it hides (a hidden
+        focused field hands focus to anything)."""
+        if self._ending_name or self.name.isHidden():
+            return
+        self._ending_name = True
+        try:
+            self.title_btn.setVisible(bool(self.folder.text().strip()))
+            self.title_btn.setFocus()
+            self.name.setVisible(False)
+            if self._prefill is not None and self.name.text() == self._prefill:
+                self.name.blockSignals(True)
+                self.name.clear()                  # untouched: still "as detected"
+                self.name.blockSignals(False)
+            self._prefill = None
+        finally:
+            self._ending_name = False
+        if keep:
+            self._check()
+            self._sync_panel()
+
+    def _expand_findings(self):
+        self._show_all = True
+        self._render_safety()
+
+    def _render_safety(self):
+        """The findings under the rail: the heading, at most three of them
+        (Show all N for the rest), ClamAV's word."""
+        info = self._safety_info
+        if not info or self._mode != 'repack':
+            self.safety.setVisible(False)
+            self.show_all.setVisible(False)
+            return
+        items = info['items']
+        shown = items if self._show_all else items[:FINDINGS_SHOWN]
+        self.safety.setText(info['head'] + "".join(shown) + info['tail'])
+        self.safety.setStyleSheet(f"color: {P[info['role']]};")
+        self.safety.setVisible(True)
+        more = len(items) > len(shown)
+        self.show_all.setText(f"Show all {len(items)}")
+        self.show_all.setVisible(more)
+
+    def _set_elided(self, btn: QPushButton, text: str, avail: int):
+        """`text` on a button, cut to `avail` px with … (the Install button
+        keeps the whole text as its tooltip)."""
+        cut = btn.fontMetrics().elidedText(text, Qt.TextElideMode.ElideRight, avail) \
+            if avail > 0 else text
+        btn.setText(cut)
+        if btn is self.btn_go:
+            btn.setToolTip(text if cut != text else "")
+
+    def _sync_panel(self):
+        """Everything the panel shows that follows from the pick, the mode,
+        the safety look and what `--detect` said: title, cover, facts, rail,
+        the Install button and its footer."""
+        folder = self.folder.text().strip()
+        picked = bool(folder)
+        repack = self._mode == 'repack'
+        name = self.name.text().strip() or self.name.placeholderText().strip()
+        shown = name or (Path(folder).name if picked else "")
+        # the game
+        hint = ("Pick a repack, drop one, or paste a link" if repack
+                else "Pick what to add on the left")
+        self.hint.setText(hint)
+        self.hint.setVisible(not picked)
+        editing = not self.name.isHidden()
+        self.title_btn.setText(shown or hint)
+        self.title_btn.setToolTip("Rename" + (f"\n{folder}" if picked else ""))
+        self.title_btn.setVisible(picked and not editing)
+        avail = max(0, self.panel.width() - 2 * SP['4'] - scaled(COVER_W) - SP['3'])
+        if picked:
+            self._set_elided(self.title_btn, shown, avail)
+        key = (shown if picked else "", self._pick_appid(folder) if picked else None)
+        if key != getattr(self, '_cover_key', None):
+            self._cover_key = key
+            self._set_cover(self.cover, key[0] or "?", key[1], scaled(COVER_W), scaled(COVER_H))
+        # the facts under the name
+        text, role = facts_line(self._detected) if picked and repack else ("", 'muted')
+        self.facts.setText(text)
+        self.facts.setStyleSheet("" if role == 'muted' else f"color: {P[role]};")
+        self.facts.setVisible(bool(text))
+        # the rail
+        rail = self.steps
+        if not picked:
+            for i in range(4):
+                rail.set_state(i, 'off')
+            rail.current = 0
         else:
-            i = 2
-        self.steps.set_current(i)
+            rail.set_state(0, 'done')
+            if self._checking:
+                rail.set_state(1, 'busy', "Looking it over…")
+                rail.set_state(2, 'off')
+                rail.current = 1
+            else:
+                if self._hv and self._verdict != 'danger':
+                    rail.set_state(1, 'danger', "Won't run on Proton")
+                elif self._verdict in ('ok', 'warn', 'danger'):
+                    rail.set_state(1, self._verdict, {'ok': "Looks safe", 'warn': "Check this",
+                                                      'danger': "Looks tampered"}[self._verdict])
+                else:
+                    rail.set_state(1, 'off')
+                rail.set_state(2, 'current')
+                rail.current = 2
+            rail.set_state(3, 'off')
+        # the button
+        blocked = (self._verdict == 'danger' or self._hv) and not self.safety_ok.isChecked()
+        if not repack:
+            go = "Add game"
+        elif self._detected.get('update'):
+            go = "Install update"
+        elif self._detected.get('installed'):
+            go = "Install on top"
+        else:
+            go = f"Install {name}" if picked and name else "Install"
+        self._go_text = go
+        self._set_elided(self.btn_go, go, max(0, self.panel.width() - 2 * SP['4'] - scaled(48)))
+        self.btn_go.setEnabled(picked and not blocked)
+        # the footer
+        admin = not has('proton') and not (self._kind == 'import' and Path(folder).is_dir())
+        foot = footer_line(self._detected if repack else {}, admin and picked)
+        self.footer.setText(foot)
+        self.footer.setVisible(picked and bool(foot))
+        # the fold's count
+        n = FOLD_ITEMS + (1 if has('proton') else 0)
+        on = sum(sw.isChecked() for sw in (self.verify, self.import_save, self.skipmem,
+                                           self.skipdisk)) + (1 if self.deps.text().strip() else 0)
+        self.more.set_summary(f"{n} more" + (f" · {on} on" if on else ""))
+
+    def _pick_appid(self, folder: str):
+        """The Steam appid of the picked repack: what `--detect` said, else its
+        card's (a download grabbed from Deals)."""
+        if self._detected.get('appid'):
+            return self._detected['appid']
+        card = next((b for b in self.ready_group.buttons() if b.path == folder), None)
+        return getattr(card, 'appid', None)
+
+    def _set_cover(self, lab: QLabel, name: str, appid, w: int, h: int):
+        """The cover on `lab` if it's in the cache (decoded off the GUI
+        thread), else the placeholder; asking for it starts getting it."""
+        path = self.covers.get(name, appid)
+        pm = None
+        if path:
+            pm = ART.peek(path, w, h)
+            if pm is None:
+                ART.request(path, w, h, self.covers.decoded)
+        lab.setPixmap(pm or placeholder_pixmap(name, w, h))
+
+    def _paint_covers(self):
+        """A cover arrived or was decoded: paint every cover still on the page
+        (never a widget kept from before, the page asks again)."""
+        if self._card_w:
+            for i in range(self.scan_flow.count()):
+                card = self.scan_flow.itemAt(i).widget()
+                if getattr(card, 'art', None) is not None:
+                    self._fit_card(card)
+        for row in self._dl_rows.values():
+            row.paint(self._set_cover)
+        key = getattr(self, '_cover_key', None)
+        if key:
+            self._set_cover(self.cover, key[0] or "?", key[1], scaled(COVER_W), scaled(COVER_H))
 
     def open(self, config, mode: str | None = None):
+        sgdb = bool(config.get('api_key'))
+        if sgdb != self.covers.sgdb:
+            self.covers.sgdb = sgdb
+            self._paint_covers()
         self.set_repacks(config.get('repacks', True))
         self.set_mode(mode or ('repack' if self._repacks else 'game'))
         self.steam.setChecked(config.get('steam', True))
@@ -450,17 +1071,33 @@ class InstallPage(QWidget):
         has_pg = has('protongen') and protongen_has_default()
         self.pg_default.setEnabled(has_pg)
         self.pg_default.setChecked(has_pg)
-        self.pg_default.setToolTip(
-            "Launch options and Proton from protongen's default profile, so the game is "
-            "tuned from its first launch" if has_pg else
-            "No default profile in protongen yet (Settings → Save as default profile)")
+        tip = ("Launch options and Proton from protongen's default profile, so the game is "
+               "tuned from its first launch" if has_pg else
+               "No default profile in protongen yet (Settings → Save as default profile)")
+        self.pg_default.setToolTip(tip)
+        self.pg_row.setToolTip(tip)
+        self.pg_row.set_description("Tuned from its first launch" if has_pg else
+                                 "No default profile saved yet")
         self.show_base_warnings(config.get('install_base') or INSTALL_BASE_DEFAULT)
         if not self._repacks:
             return
         clear_layout(self.scan_list)
         clear_layout(self.scan_flow)
-        self.scan_list.addWidget(label("Scanning…", "Muted"))
-        self.scan_label.setVisible(True)
+        for _ in range(3):                     # stand-ins until the scan answers
+            sk = QFrame()
+            sk.setObjectName("SkeletonCard")
+            sl = QVBoxLayout(sk)               # the pieces of a real card, so it is as tall
+            sl.setContentsMargins(*[SP['2_5']] * 4)
+            sl.setSpacing(SP['1'])
+            sk.spacer = QWidget()
+            sl.addWidget(sk.spacer)
+            sl.addWidget(label(" ", "ChoiceTitle"))
+            sl.addWidget(label(" ", "ChoiceNote"))
+            self.scan_flow.addWidget(sk)
+            self._fit_card(sk)
+        self.ready_count.setText("")
+        self.btn_all.setVisible(False)
+        self.ready_head.setVisible(True)
         cli_json(['--scan', '--json'], self._scanned, 120000)
 
     def show_base_warnings(self, base: str):
@@ -473,93 +1110,114 @@ class InstallPage(QWidget):
     def _scanned(self, data, err):
         try:
             clear_layout(self.scan_list)
+            clear_layout(self.scan_flow)
         except RuntimeError:
             return
         if data is None:                       # say why the list is empty
-            self.scan_label.setVisible(False)
+            self.ready_head.setVisible(False)
+            self._fresh = []
             self.scan_list.addWidget(label(f"Couldn't look for repacks — {err or 'unknown error'}. "
                                            "Pick a folder with Browse instead.", "Muted",
                                            wrap=True))
             return
-        cands = (data or {}).get('candidates', [])
         dirs = (data or {}).get('scan_dirs') or []
-        self.scan_label.setVisible(bool(cands))
-        self.scan_label.setToolTip("\n".join(dirs))
-        self._fresh = [c for c in cands if c.get('complete', True)
+        # Only what can be installed now: finished, and not installed yet
+        # (or a different release of an installed game).
+        self._fresh = [c for c in (data or {}).get('candidates', []) if c.get('complete', True)
                        and (not c.get('installed') or c.get('update_for'))]
+        self.ready_head.setVisible(bool(self._fresh))
+        self.ready_head.setToolTip("\n".join(dirs))
+        self.ready_count.setText(f"{len(self._fresh)} in your repack folders")
         self.btn_all.setText(f"Install all {len(self._fresh)}")
         self.btn_all.setVisible(len(self._fresh) > 1)
-        clear_layout(self.scan_flow)
-        for c in cands:
-            self.scan_flow.addWidget(self._repack_card(c))
-        if not cands:
-            self.scan_list.addWidget(label("No repacks in your download folders yet. "
-                                           "Pick one with Browse, or download one below.",
-                                           "Muted", wrap=True))
+        for c in self._fresh:
+            card = self._repack_card(c)
+            self.scan_flow.addWidget(card)
+            self._fit_card(card)
+        if not self._fresh:
+            self.scan_list.addWidget(label("Nothing ready yet. Finished downloads show up "
+                                           "here.", "Muted", wrap=True))
+            return
+        if self._mode == 'repack' and self._repacks and not self.folder.text().strip() \
+                and not self.name.text().strip() and self._kind is None:        # the newest one is ready to go
+            newest = max(self._fresh, key=lambda c: c.get('mtime') or 0)
+            self._pick(newest['path'], newest['name'])
 
-    def _repack_card(self, c: dict) -> QPushButton:
-        """A found repack as a small game card: stand-in art, name, size and
-        what it is (new, an update, installed, still downloading)."""
-        state = ("Update for an installed game" if c.get('update_for') else
-                 "Already installed" if c.get('installed') else
-                 "Still downloading" if not c.get('complete', True) else "Ready to install")
+    def _repack_card(self, c: dict) -> "ChoiceCard":
+        """A ready repack as a game card: stand-in art (marked while it's the
+        pick), its name, its size and age, and a note when it's an update."""
         card = ChoiceCard(c['name'])
-        card.setCheckable(False)
-        card.setFixedWidth(200)
-        art = QLabel()
-        art.setPixmap(placeholder_pixmap(c['name'], 176, 82))
-        card.add(art)
+        card.path = c['path']
+        card.title_text = c['name']
+        card.appid = c.get('appid')
+        card.setFixedWidth(self._card_w or 200)
+        card.art = QLabel()
+        pill = QLabel("Selected", card.art)
+        pill.setObjectName("OvPill")
+        pill.setProperty('state', 'on')
+        pill.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        al = QVBoxLayout(card.art)
+        al.setContentsMargins(SP['2'], SP['2'], SP['2'], SP['2'])
+        al.addStretch(1)
+        al.addWidget(pill, 0, Qt.AlignmentFlag.AlignLeft)
+        pill.setVisible(False)
+        card.toggled.connect(pill.setVisible)
+        card.add(card.art)
         card.add(ElideLabel(c['name'], "ChoiceTitle"))
-        card.add(label(f"{fmt_size(c.get('size_bytes')) or '?'}  ·  {state}", "ChoiceNote"))
+        when = fmt_day(c.get('mtime'))
+        line = f"{fmt_size(c.get('size_bytes')) or '?'}  ·  repack" + (f" from {when}" if when
+                                                                      else "")
+        card.add(label(line, "ChoiceNote"))
+        if c.get('update_for'):
+            warn = label("Update for an installed game", "ChoiceWarn")
+            card.add(warn)
         card.setToolTip(c['path'])
-        card.clicked.connect(lambda _=False, c=c: self._pick(c['path'], c['name']))
+        card.clicked.connect(lambda _=False, p=c['path'], n=c['name']: self._pick(p, n))
+        self.ready_group.addButton(card)
         return card
 
-    def _pick_torrent(self):
-        f, _ = QFileDialog.getOpenFileName(self, "Pick a .torrent file", str(HOME / 'Downloads'),
-                                           "Torrent files (*.torrent)")
-        if f:
-            self.magnet.setText(f)
-            self._send_torrent()
+    def set_downloads(self, rows: list[dict], cards: list[dict] | None = None):
+        """The torrents added from Nexus, as compact rows. `cards` are the
+        poll's pipeline cards: a row says what the Downloads page says for
+        its card. Rows are kept between polls (by hash), so a poll only
+        changes their text, and the covers aren't asked for again."""
+        by_hash = {c.get('hash'): c for c in cards or ()}
+        shown = [r for r in rows if r.get('hash') and not r.get('installed') and not r.get('gone')]
+        for h in [h for h in self._dl_rows if h not in {r['hash'] for r in shown}]:
+            row = self._dl_rows.pop(h)
+            self.dl_list.removeWidget(row)
+            row.hide()
+            row.deleteLater()
+        for h, want in list(self._auto_want.items()):     # the poll caught up
+            if any(r['hash'] == h and bool(r.get('auto_install')) == want for r in shown):
+                del self._auto_want[h]
+        for i, r in enumerate(shown):
+            h = r['hash']
+            row = self._dl_rows.get(h)
+            if row is None:
+                row = self._dl_rows[h] = DownloadRow(h, self._chip(
+                    "Installs when done", "Install when it finishes",
+                    "Install this when it has downloaded"))
+                row.chip.toggled.connect(lambda on, hh=h: self._flip_auto(hh, on))
+                self.dl_list.insertWidget(i, row)
+            row.set(r, by_hash.get(h), self._auto_want.get(h))
+            row.paint(self._set_cover)
+        self.dl_box.setVisible(bool(shown))
 
-    def _send_torrent(self):
-        src = self.magnet.text().strip()
-        if not src:
+    def _flip_auto(self, h: str, on: bool):
+        row = self._dl_rows.get(h)
+        if row is None or row.syncing:                    # a poll set it, not the user
             return
-        if not (src.lower().startswith('magnet:?') or src.lower().endswith('.torrent')):
-            self.warning.setText("That isn't a magnet link or a .torrent file.")
-            self.warning.setVisible(True)
-            return
-        self.torrent.emit(src, self.auto_install.isChecked())
-        self.magnet.clear()
+        self._auto_want[h] = on
+        row.show_auto(on)
+        self.auto_install.emit(h, on)
 
-    def set_downloads(self, rows: list[dict]):
-        """The torrents added from Nexus, with their progress."""
-        try:
-            clear_layout(self.dl_list)
-        except RuntimeError:
-            return
-        for r in rows:
-            if r.get('installed') or r.get('gone'):
-                continue
-            row = QHBoxLayout()
-            name = plain_label(r.get('name') or r['hash'][:12], None)
-            name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-            row.addWidget(name, 1)
-            state = ("Error: " + r['error'] if r.get('error') else
-                     "Downloaded" + (" — installing" if r.get('auto_install') else "")
-                     if r.get('done') else "Paused" if r.get('paused') else
-                     f"{r.get('percent', 0):.0f}%" + (f" · {fmt_bytes(r['rate'])}/s"
-                                                       if r.get('rate') else ''))
-            row.addWidget(label(state, "Muted"))
-            self.dl_list.addLayout(row)
-            bar = QProgressBar()
-            bar.setObjectName("CardProgress")
-            bar.setTextVisible(False)
-            bar.setFixedHeight(4)
-            bar.setRange(0, 1000)
-            bar.setValue(int(10 * (r.get('percent') or 0)))
-            self.dl_list.addWidget(bar)
+    def auto_install_failed(self, h: str):
+        """The CLI said no: the toggle goes back to what the poll last said."""
+        self._auto_want.pop(h, None)
+        row = self._dl_rows.get(h)
+        if row is not None:
+            row.show_auto(row.auto)
 
     def _pick(self, path, name=None):
         if not self._repacks:                  # a dropped folder: just a game folder then
@@ -567,25 +1225,34 @@ class InstallPage(QWidget):
         if self._mode != 'repack':
             self.set_mode('repack')
         self._import, self._kind = None, None
-        self.btn_go.setText("Install")
+        self._reset_look()
         self.folder.setText(path)
+        card = next((b for b in self.ready_group.buttons() if b.path == path), None)
+        if card is None:
+            self._uncheck_ready()              # a folder Browse found: no card is it
+        else:
+            card.setChecked(True)
         self._detected = {}
+        self._end_name(keep=False)
         self.name.clear()
         self.name.setPlaceholderText(name or '')
+        self._sync_panel()
         self._check_now()
         self._safety_check()
 
     def _safety_check(self, clamav: bool = False):
         folder = self.folder.text().strip()
-        self.safety_ok.setVisible(False)
-        self.btn_go.setEnabled(True)
+        self._reset_look()
+        self.btn_clam.setVisible(False)
         if not folder:
-            self.safety.setVisible(False)
+            self._sync_panel()
             return
-        self.safety.setText("Scanning with ClamAV…" if clamav else "Looking the repack over…")
-        self.safety.setStyleSheet(f"color: {P['muted']};")
-        self.safety.setVisible(True)
-        self._sync_steps()
+        self._checking = True
+        if clamav:                               # the findings stay; ClamAV is slow
+            self.safety.setText("Scanning with ClamAV…")
+            self.safety.setStyleSheet(f"color: {P['muted']};")
+            self.safety.setVisible(True)
+        self._sync_panel()
         cli_json(['--check-repack', folder, '--json'] + (['--clamav'] if clamav else []),
                  lambda r, _e, f=folder: self._safety_done(f, r or {}), 900000)
 
@@ -595,36 +1262,46 @@ class InstallPage(QWidget):
                 return
         except RuntimeError:
             return
+        self._checking = False
         v = r.get('verdict')
         if not v:
-            self.safety.setVisible(False)
-            self._sync_steps()
+            self._reset_look()
+            self._sync_panel()
             return
         head = {'ok': "Looks like a normal FitGirl repack.",
                 'warn': "Some things look unusual — check them before installing:",
                 'danger': "This repack looks tampered with. Don't install it unless you're "
                           "sure:"}[v]
-        items = "".join(f"<br>• <b>{html.escape(f['file'])}</b>: {html.escape(f['why'])}"
-                        for f in r.get('findings') or []
-                        if f['level'] != 'info' or v == 'ok' or f.get('hv'))
+        items = [f"<br>• <b>{html.escape(f['file'])}</b>: {html.escape(f['why'])}"
+                 for f in r.get('findings') or []
+                 if f['level'] != 'info' or v == 'ok' or f.get('hv')]
         clam = r.get('clamav') or {}
-        if clam.get('available') and not clam.get('infected') and not clam.get('error'):
-            items += "<br>ClamAV found nothing."
-        self.safety.setText(head + items)
-        self.safety.setVisible(True)
-        self.safety.setStyleSheet(f"color: {P[{'ok': 'success', 'warn': 'warning', 'danger': 'danger'}[v]]};")
-        self.btn_clam.setVisible(bool(r.get('clamav_available')) and not clam.get('available'))
+        clam_ok = bool(clam.get('available') and not clam.get('infected')
+                       and not clam.get('error'))
         # A hypervisor-bypass repack can't run under Proton: installing it
         # takes the same tick as a tampered one (both pass --ignore-safety).
         hv_here = bool(r.get('hypervisor')) and has('proton')
         danger = v == 'danger' or hv_here
+        self._verdict, self._hv = v, hv_here
+        self._safety_info = None
+        if v != 'ok' or clam_ok or hv_here:      # a clean look needs no words under the rail
+            if v == 'ok' and hv_here:
+                head = "This repack can't run under Proton:"
+            self._safety_info = {
+                'head': head if v != 'ok' or hv_here else "",
+                'items': items if v != 'ok' or hv_here else [],
+                'tail': "<br>ClamAV found nothing." if clam_ok else "",
+                'role': {'ok': 'success', 'warn': 'warning', 'danger': 'danger'}[v]
+                        if not (hv_here and v == 'ok') else 'danger'}
+        self._show_all = False
+        self._render_safety()
+        self.btn_clam.setVisible(bool(r.get('clamav_available')) and not clam.get('available'))
         self.safety_ok.setText("I know it won't run under Proton — install anyway"
                                if hv_here and v != 'danger' else
                                "I've looked at it — install anyway")
         self.safety_ok.setChecked(False)
-        self.safety_ok.setVisible(danger)
-        self.btn_go.setEnabled(not danger)
-        self._sync_steps()
+        self.safety_ok.setVisible(danger and self._mode == 'repack')
+        self._sync_panel()
 
     def _browse_installer(self):
         f, _ = QFileDialog.getOpenFileName(self, "Select a game installer", str(HOME / 'Downloads'),
@@ -655,25 +1332,25 @@ class InstallPage(QWidget):
         self.picked.setText(f"Adds {Path(path).name} where it is: nothing is copied, and "
                             "removing it from Nexus later leaves the game alone.")
         self.picked.setVisible(True)
+        self._sync_panel()
 
     def pick_import(self, path: str):
         """Any other game: no repack checks; the CLI names it (editable)."""
         if self._mode != 'game':
             self.set_mode('game')
+        self._reset_look()
         self.folder.setText(path)
         self._import, self._kind = path, 'import'
         self.picked.setText(f"Adds {Path(path).name}.")
         self.picked.setVisible(True)
         self.in_prefix.setVisible(False)
         self._detected = {}
+        self._end_name(keep=False)
         self.name.clear()
         self.name.setPlaceholderText(import_name_guess(path))
         self.warning.setVisible(False)
-        self.safety.setVisible(False)
-        self.safety_ok.setVisible(False)
         self.btn_clam.setVisible(False)
-        self.btn_go.setEnabled(True)
-        self.btn_go.setText("Add game")
+        self._sync_panel()
 
     def _browse(self):
         d = QFileDialog.getExistingDirectory(self, "Select repack folder", str(HOME / 'Downloads'))
@@ -713,16 +1390,26 @@ class InstallPage(QWidget):
         if info.get('update'):
             self.warning.setText(f"This is a new release of {info.get('name')}. Installing it "
                                  f"updates the game in place; saves and settings stay.")
-            self.btn_go.setText("Install update")
         elif info.get('installed'):
             self.warning.setText(f"{info.get('name')} is already installed. Installing again "
                                  f"reuses its prefix — useful for an update or DLC repack.")
-            self.btn_go.setText("Install on top")
-        else:
-            self.btn_go.setText("Install")
         self.warning.setVisible(bool(info.get('installed')))
+        self._sync_panel()
 
     def _go(self):
+        """The Install button: submit, with `_from_panel` set while it goes
+        out (the window skips the admin note then: the footer said it)."""
+        self._from_panel = True
+        try:
+            self._submit_pick()
+        finally:
+            self._from_panel = False
+        if self.folder.text().strip() and self._mode == 'repack':
+            self.steps.set_state(2, 'done')
+            self.steps.set_state(3, 'current')
+            self.steps.current = 3
+
+    def _submit_pick(self):
         folder = self.folder.text().strip()
         if not folder:
             self.warning.setText("Pick a repack folder first." if self._mode == 'repack' else
@@ -784,8 +1471,11 @@ class InstallPage(QWidget):
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
 from .jobs import cli_json  # noqa: E402
-from .art import placeholder_pixmap  # noqa: E402
+from .art import ART, placeholder_pixmap  # noqa: E402
+from .covers import CoverSource  # noqa: E402
 from .details import ElideLabel  # noqa: E402
 from .setup import ChoiceCard  # noqa: E402
-from .widgets import (clear_layout, FlowLayout, label, plain_label,
-    SegmentedControl)  # noqa: E402
+from .widgets import (clear_layout, FlowLayout, glyph_pixmap, label, plain_label,
+    icon_label)  # noqa: E402
+from .details import Disclosure  # noqa: E402
+from .settings import SettingRow, Switch  # noqa: E402

@@ -22,7 +22,7 @@ SWITCH = ((False, "Off"), (True, "On"))
 
 # The sheet's rows, top to bottom: (group, key, title, choices, help). The
 # choices are (value, text); SWITCH rows show a switch, 'volume' ten pills.
-# 'theme' and 'art_tint' are the appearance; the rest are prefs.controls.
+# 'theme', 'art_tint' and 'snow' are the appearance; the rest are prefs.controls.
 ROWS = (
     ("Controller", 'pad_a', "A on a game",
      (('details', "Opens its page"), ('play', "Plays it"))),
@@ -41,6 +41,7 @@ ROWS = (
     ("Sound", 'volume', "Volume", tuple((v, f"{v}%") for v in VOLUME_STEPS)),
     ("Look", 'theme', "Theme", tuple((k, t[0]) for k, t in THEMES.items())),
     ("Look", 'art_tint', "Colour from the game's art", SWITCH),
+    ("Look", 'snow', "Snowfall", SWITCH),
 )
 HELP = {
     'pad_a': "A busy, running or not installed game always opens its page.",
@@ -56,8 +57,9 @@ HELP = {
     'volume': "How loud the menu sounds are.",
     'theme': "Changing it restyles Nexus, which takes a moment.",
     'art_tint': "The background takes its colour from the game's art.",
+    'snow': "Off with Glow off or High contrast; still with reduced motion.",
 }
-APPEARANCE_KEYS = ('theme', 'art_tint')
+APPEARANCE_KEYS = ('theme', 'art_tint', 'snow')
 
 
 class VolumeMeter(QWidget):

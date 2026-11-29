@@ -21,7 +21,7 @@ SETTING_GLYPH = {'theatre_layout': 'grid', 'ribbon_motion': 'sparkles', 'ribbon_
                  'pad_a': 'gamepad',
                  'theatre_on_pad': 'gamepad', 'theatre_start': 'tv', 'attract': 'moon',
                  'week_home': 'calendar', 'insight_home': 'sparkles', 'sounds': 'bell', 'volume': 'activity',
-                 'theme': 'palette', 'art_tint': 'image'}
+                 'theme': 'palette', 'art_tint': 'image', 'snow': 'snowflake'}
 
 NO_GAMES = "No games yet"
 NO_GAMES_SUB = "Add a folder or sign in to a store in All settings."

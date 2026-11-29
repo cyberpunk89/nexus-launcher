@@ -12,6 +12,7 @@ from .moments import (clean_kinds_off, clean_kinds_on, is_snoozed, quiet_until_n
     snooze_until)
 from .common import (ATTRACT_MINUTES, MAX_COLLECTION_NAME, MAX_NOTE, MAX_TITLE, RIBBON_MOTIONS,
     THEATRE_LAYOUTS, THEATRE_STARTS, VOLUME_STEPS)
+from .seasons import clean_season
 from .theme import ACCENTS, normalize_appearance, TILE_W
 
 MAX_PINNED = 3                    # collections pinned to the top bar (w-52)
@@ -154,6 +155,8 @@ class LibraryPrefs:
         pre = opts.get('preset')
         self.preset = pre if isinstance(pre, str) and pre in PRESET_LABELS else None
         self.appearance = normalize_appearance(self._data.get('appearance'))
+        # The festive offer and the look to bring back (seasons.py, w-176).
+        self.season = clean_season(self._data.get('season'))
         # Games you own but haven't installed: shown at all (Settings), and
         # which of installed / not installed / all the Library lists.
         self.show_owned = bool(self._data.get('show_owned', True))
@@ -301,7 +304,8 @@ class LibraryPrefs:
                                   'layouts': self.layouts, 'active': self.active,
                                   'base': self.base, 'v1_taken': self.v1_taken,
                                   'preset': self.preset},
-                    'appearance': self.appearance, 'show_owned': self.show_owned,
+                    'appearance': self.appearance, 'season': self.season,
+                    'show_owned': self.show_owned,
                     'owned_view': self.owned_view,
                     # A newer version's controls keys are kept too.
                     'controls': {k: v for k, v in

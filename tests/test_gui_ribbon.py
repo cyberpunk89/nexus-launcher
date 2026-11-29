@@ -615,6 +615,9 @@ class Ribbon(_RibbonWindow):
         app.installEventFilter(spy)
         try:
             spy.main = self.win
+            self.win.set_appearance({**self.win.prefs.appearance, **nx.PRESETS['festive'][1]},
+                                    save=False)             # snowfall on (w-177)
+            QApplication.processEvents()
             rb = self._ribbon()
             rb.select('discover')
             self._press(Qt.Key.Key_Return, rb)
@@ -636,6 +639,14 @@ class Ribbon(_RibbonWindow):
             self._pump()
             self.win._apply_controls({'theatre_layout': 'ribbon'})
             self._pump()
+            with mock.patch.object(art, 'MOTION', True):            # falling, not just painted
+                self.win.set_appearance({**self.win.prefs.appearance, 'snow': False}, save=False)
+                self.win.set_appearance({**self.win.prefs.appearance, 'snow': True}, save=False)
+                self.assertTrue(self.win._snow_theatre._timer.isActive())
+                self.win._begin_launch({'slug': 'alpha', 'display_name': 'Alpha'})   # a game opens
+                self._pump()
+                self.assertFalse(self.win._snow_theatre._timer.isActive())
+                self.win._launching.clear()
             self.win.set_theatre(False)
             self._pump()
         finally:

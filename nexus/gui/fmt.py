@@ -2,6 +2,7 @@
 
 import time
 from datetime import datetime
+from pathlib import Path
 
 
 def fmt_hours(minutes) -> str | None:
@@ -68,10 +69,34 @@ def fmt_eta(seconds) -> str:
     return f"{s // 86400} days left"
 
 
+def steam_install_text(i: dict) -> str:
+    """One line for a Steam download (steamlib.download_progress), in the
+    Downloads page's wording: "Downloading 42% · 8.1 MB/s · about 12 min left",
+    "Installing files 60%", "Preallocating", "Verifying", "Paused"."""
+    phase = 'paused' if i.get('paused') else i.get('phase') or 'downloading'
+    if phase in ('preallocating', 'verifying', 'paused'):
+        return phase.capitalize()
+    what = "Installing files" if phase == 'installing' else "Downloading"
+    if not i.get('total'):
+        return what + "…"
+    bits = [f"{what} {int(min(1.0, i['done'] / i['total']) * 100)}%"]
+    if phase == 'downloading' and i.get('rate'):
+        bits.append(f"{fmt_bytes(i['rate'])}/s")
+        if i.get('eta'):
+            bits.append("about " + fmt_eta(i['eta']))
+    return " · ".join(bits)
+
+
 def fmt_size(disk_bytes) -> str | None:
     if not disk_bytes:
         return None
     return f"{disk_bytes / 1e9:.1f} GB"
+
+
+def fmt_home(path: str) -> str:
+    """A path with the home folder as ~ ('/home/u/Games' -> '~/Games')."""
+    home = str(Path.home())
+    return '~' + path[len(home):] if path == home or path.startswith(home + '/') else path
 
 
 def fmt_bytes(n) -> str:

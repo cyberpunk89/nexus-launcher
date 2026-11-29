@@ -581,6 +581,74 @@ class Followups(unittest.TestCase):
         self.assertEqual(sent[-1].slug, 'd')
 
 
+    def test_uac_note_skipped_from_the_install_button_only(self):
+        prefs = self.win.prefs
+        self.addCleanup(setattr, prefs, 'uac_note_shown', prefs.uac_note_shown)
+        self.addCleanup(self.win.modal.cancel)
+        prefs.uac_note_shown = False
+        sent = []
+        self.win.open_install()
+        page = self.win.install
+        with mock.patch.object(features, 'FEATURES', frozenset()), \
+                mock.patch.object(self.win.jobs, 'submit', sent.append):
+            page.folder.setText('/r/A')
+            page._go()                                            # the panel's own button
+            self.assertEqual(len(sent), 1)
+            self.assertFalse(self.win.modal.isVisible())
+            self.assertTrue(prefs.uac_note_shown)
+            prefs.uac_note_shown = False
+            self.win._start_install([*nx.CLI, '/r/B'], 'B', 'b')   # a toast, the tray, Install all
+            self.assertEqual(len(sent), 1)
+            self.assertTrue(self.win.modal.isVisible())
+
+
+@unittest.skipIf(nx is None, "PyQt6 not available")
+class InstallFacts(unittest.TestCase):
+    """The panel's one-line facts and footer (pure functions)."""
+    INFO = {'size_bytes': 18.4e9, 'original_bytes': 31e9, 'free_bytes': 212e9,
+            'install_dir': str(Path.home() / 'Games/FitGirl/hollow-pines'), 'eta_s': 540}
+
+    def facts(self, **kw):
+        from nexus.gui.install import facts_line
+        return facts_line({**self.INFO, **kw})
+
+    def test_known_original_size(self):
+        self.assertEqual(self.facts(), ("18.4 GB · needs about 31 GB · 212 GB free", 'muted'))
+
+    def test_unknown_original_warns_below_one_and_a_half(self):
+        self.assertEqual(self.facts(original_bytes=None)[1], 'muted')
+        text, role = self.facts(original_bytes=None, free_bytes=20e9)
+        self.assertEqual(role, 'warning')
+        self.assertIn("may not fit", text)
+        self.assertNotIn("needs about", text)
+        self.assertEqual(self.facts(free_bytes=25e9)[1], 'warning')     # under the original
+        self.assertEqual(self.facts(free_bytes=40e9)[1], 'muted')
+
+    def test_below_repack_size_wont_fit(self):
+        text, role = self.facts(free_bytes=9e9)
+        self.assertEqual(role, 'danger')
+        self.assertIn("won't fit", text)
+
+    def test_unknown_parts_are_left_out(self):
+        from nexus.gui.install import facts_line
+        self.assertEqual(facts_line({'size_bytes': 5e9}), ("5 GB", 'muted'))
+        self.assertEqual(facts_line({}), ("", 'muted'))
+
+    def test_footer_minutes_only_with_eta(self):
+        from nexus.gui.install import footer_line
+        self.assertEqual(footer_line(self.INFO, False), "Goes to ~/Games/FitGirl/hollow-pines"
+                         " · about 9 minutes")
+        self.assertEqual(footer_line(dict(self.INFO, eta_s=None), False),
+                         "Goes to ~/Games/FitGirl/hollow-pines")
+        self.assertEqual(footer_line({}, False), "")
+
+    def test_footer_admin_line_on_windows_only(self):
+        from nexus.gui.install import footer_line
+        self.assertTrue(footer_line(self.INFO, True).endswith("Windows asks for admin once"))
+        self.assertNotIn("admin", footer_line(self.INFO, False))
+        self.assertEqual(footer_line({}, True), "Windows asks for admin once")
+
+
 if __name__ == '__main__':
     unittest.main()
 

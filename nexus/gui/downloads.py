@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QFrame, QHBox
 
 from nexus import pipeline
 
-from .fmt import fmt_bytes, fmt_eta
+from .fmt import fmt_bytes, fmt_eta, fmt_home, steam_install_text
 from .theme import FS, G, P, scaled, SP
 
 
@@ -45,11 +45,6 @@ def torrent_state(r: dict) -> str:
     return " · ".join(bits)
 
 
-def _home(path: str) -> str:
-    home = str(Path.home())
-    return '~' + path[len(home):] if path == home or path.startswith(home + '/') else path
-
-
 def others_note(info: dict) -> str:
     """Why a download can look stuck here: another Transmission runs with its
     own torrents (torrent.other_transmissions), and Nexus follows only the
@@ -57,10 +52,10 @@ def others_note(info: dict) -> str:
     others = info.get('others') or []
     if not others:
         return ''
-    names = ", ".join(f"{o['name']} ({_home(o['config_dir'])})" for o in others)
+    names = ", ".join(f"{o['name']} ({fmt_home(o['config_dir'])})" for o in others)
     one = len(others) == 1
     return (f"Another Transmission is running: {names}. Nexus follows the one in "
-            f"{_home(info.get('config_dir') or '')}, so {'its' if one else 'their'} torrents "
+            f"{fmt_home(info.get('config_dir') or '')}, so {'its' if one else 'their'} torrents "
             f"and progress don't show here. Quit the one you don't use.")
 
 
@@ -99,10 +94,9 @@ PRIMARY_LABELS = {'install': "Install", 'play': "Play", 'pause': "Pause", 'resum
 
 def _card_row(c: dict, games_by_slug: dict) -> tuple:
     """(group, primary, big, state line, paused) for a pipeline card."""
-    from .pipeline_view import eta_line, state_line
+    from .pipeline_view import state_text
     st = c['state']
-    what, fig, _tag = state_line(c)
-    state = " · ".join(x for x in (what, fig, eta_line(c)) if x)
+    state = state_text(c)
     ov = c.get('overall')
     if st == 'ready':
         has_game = c.get('slug') in games_by_slug
@@ -214,8 +208,9 @@ def theatre_rows(torrents: list, jobs: list, games: list, ready_at: dict, now: f
             continue
         done, total = int(inst.get('done') or 0), int(inst.get('total') or 0)
         frac = done / total if total else None
+        text = steam_install_text(inst) if inst.get('phase') else "Downloading"
         row('progress', f"game:{g.get('slug')}", 'game', g.get('display_name') or g['slug'],
-            "Downloading", f"{int(frac * 100)}%" if frac is not None else "Downloading",
+            text, f"{int(frac * 100)}%" if frac is not None else text,
             frac, primary='show', slug=g['slug'], ref=g)
     rows.sort(key=lambda r: ('ready', 'progress', 'queue').index(r['group']))
     return rows

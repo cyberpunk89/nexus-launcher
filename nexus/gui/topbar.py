@@ -2,16 +2,16 @@
 page's tabs, Search and the icon buttons; the Library's collection chips and
 the collection sheet's colour and icon picker."""
 
-from PyQt6.QtCore import pyqtSignal, QPointF, QRectF, Qt, QTimer
+from PyQt6.QtCore import pyqtSignal, QPointF, QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QIcon, QImage, QLinearGradient,
     QPainter, QPainterPath, QPen)
 from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLineEdit, QPushButton,
     QToolButton, QVBoxLayout, QWidget)
 
-from nexus.icons import COLLECTION_ICONS
+from nexus.icons import COLLECTION_ICONS, ICONS
 from ..features import has
 from .common import WORDMARK_SVG
-from .theme import ACCENTS, collection_look, FONTS, FS, G, GRAD, P, pill, SP
+from .theme import ACCENTS, collection_look, FONTS, FS, G, GRAD, LOOK, P, pill, SP
 from .widgets import SegmentedControl
 
 
@@ -22,6 +22,7 @@ class Wordmark(QWidget):
     without QtSvg (or the file) it falls back to the text in the UI font."""
 
     LETTER_H = 0.72                 # the lettering's height, as a share of px
+    FLAKE_H = 0.65                  # the Festive snowflake, as a share of px (w-177)
 
     def __init__(self, text="Nexus", px=20):
         super().__init__()
@@ -30,25 +31,43 @@ class Wordmark(QWidget):
         self.font_.setPixelSize(px)
         self._svg = _wordmark_renderer() if text == "Nexus" else None
         self._mask: QImage | None = None
+        self.px = px
+        self.sync()
+
+    def _flake_px(self) -> int:
+        return round(self.px * self.FLAKE_H)
+
+    def _lettering_size(self) -> tuple[int, int]:
+        """The lettering's own box (without the snowflake)."""
         if self._svg is not None:
             vb = self._svg.viewBoxF()
-            h = round(px * self.LETTER_H)
-            w = round(h * vb.width() / (vb.height() or 1))
-            self.setFixedSize(w + 4, px + 4)
+            h = round(self.px * self.LETTER_H)
+            return round(h * vb.width() / (vb.height() or 1)) + 4, self.px + 4
+        fm = QFontMetrics(self.font_)
+        return fm.horizontalAdvance(self.text) + 4, fm.height() + 4
+
+    def sync(self):
+        """Size for the look: Festive and Frost (snowfall on) add a small
+        snowflake after the lettering (w-177), still, whatever the gate says."""
+        w, h = self._lettering_size()
+        if LOOK['snow']:
+            w += self._flake_px() - 2
+        if self.size() != QSize(w, h):
+            self.setFixedSize(w, h)
+        if self._svg is not None:
             self.setToolTip("Nexus")
-        else:
-            fm = QFontMetrics(self.font_)
-            self.setFixedSize(fm.horizontalAdvance(text) + 4, fm.height() + 4)
+        self.update()
 
     def _letters(self) -> QImage:
         """The lettering as an alpha mask, drawn once for this size."""
-        if self._mask is None or self._mask.size() != self.size():
-            img = QImage(self.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        size = QSize(*self._lettering_size())
+        if self._mask is None or self._mask.size() != size:
+            img = QImage(size, QImage.Format.Format_ARGB32_Premultiplied)
             img.fill(Qt.GlobalColor.transparent)
             pt = QPainter(img)
             pt.setRenderHint(QPainter.RenderHint.Antialiasing)
             vb = self._svg.viewBoxF()
-            w = self.width() - 4.0
+            w = size.width() - 4.0
             h = w * vb.height() / (vb.width() or 1)
             self._svg.render(pt, QRectF(2.0, (self.height() - h) / 2, w, h))
             pt.end()
@@ -56,7 +75,8 @@ class Wordmark(QWidget):
         return self._mask
 
     def paintEvent(self, ev):
-        g = QLinearGradient(0.0, 0.0, float(self.width()), 0.0)
+        lw = self._lettering_size()[0]
+        g = QLinearGradient(0.0, 0.0, float(lw), 0.0)
         a, b = (QColor(c) for c in GRAD['dusk'])
         g.setColorAt(0.0, a)
         g.setColorAt(1.0, b)
@@ -74,6 +94,13 @@ class Wordmark(QWidget):
             fm = QFontMetrics(self.font_)
             path.addText(QPointF(2.0, float(fm.ascent() + 2)), self.font_, self.text)
             pt.fillPath(path, QBrush(g))
+        if LOOK['snow']:
+            f = QFont(FONTS.icon)
+            f.setPixelSize(self._flake_px())
+            pt.setFont(f)
+            pt.setPen(QColor(GRAD['dusk'][1]))
+            pt.drawText(QRectF(lw - 2.0, 0.0, self._flake_px() + 2.0, self.height() * 0.6),
+                        Qt.AlignmentFlag.AlignCenter, ICONS['snowflake'])
         pt.end()
 
 

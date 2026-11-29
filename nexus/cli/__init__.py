@@ -50,7 +50,8 @@ from .sgdb import (
     _art_file, _cache_json, _cache_put, _cache_set, _download, _SGDB_CDN, _sgdb_get,
     cached_sgdb_id,
     _sgdb_json, _SGDB_LOCK, _variant, art_dir_for, ART_MAX_BYTES, art_variants,
-    cmd_art_variants, cmd_fill_art, cmd_set_art, cmd_set_sgdb, cmd_sgdb_search, fetch_artwork,
+    cmd_art_variants, cmd_fill_art, cmd_folder_cover, cmd_set_art, cmd_set_sgdb, cmd_sgdb_search,
+    fetch_artwork, folder_cover,
     MISS_TTL, overlay_art, read_picks, read_sgdb_match, save_art, SGDB_CACHE, sgdb_game_id,
     SGDB_KINDS, sgdb_search, VARIANTS_TTL)  # noqa: F401
 from .launchprofile import (

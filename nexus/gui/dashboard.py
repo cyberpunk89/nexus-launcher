@@ -2922,12 +2922,13 @@ from .foryou import ForYouWidget  # noqa: E402  (it builds on DashWidget)
 from .widget_gallery import DropSlot, MIME as GALLERY_MIME, parse_mime  # noqa: E402
 from .insight_widgets import INSIGHT_WIDGETS  # noqa: E402  (so does this)
 from .stats_widgets import STATS_WIDGETS  # noqa: E402
+from .advent import AdventWidget  # noqa: E402
 
 DASH_WIDGETS = {cls.KIND: cls for cls in (
     StageWidget, SaveWidget, ForYouWidget, FriendsWidget, PickWidget, SystemWidget, NewsWidget,
     InstalledWidget, SmartShelfWidget,
     DealsWidget,
-    WeekWidget, *INSIGHT_WIDGETS, *STATS_WIDGETS, FavouritesWidget, CollectionsWidget,
+    WeekWidget, *INSIGHT_WIDGETS, *STATS_WIDGETS, AdventWidget, FavouritesWidget, CollectionsWidget,
     UpdatesWidget)}
 
 

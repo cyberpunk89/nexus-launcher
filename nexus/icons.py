@@ -97,6 +97,10 @@ ICONS = {
     'restart':        '\ue149',  # rotate-cw
     'pin':            '\ue259',  # pin
     'pin_off':        '\ue2b6',  # pin-off
+    'lock':           '\ue10b',  # lock
+    'package':        '\ue129',  # package
+    'snowflake':      '\ue165',  # snowflake
+    'gift':           '\ue0e1',  # gift
 }
 
 # What a collection can wear (w-52), by Lucide name, which is what

@@ -262,6 +262,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--reset', action='store_true', help='With --set-art or --set-sgdb: back to the default')
     parser.add_argument('--sgdb-search', metavar='NAME', dest='sgdb_search',
                         help='Search SteamGridDB games by name (to pick the right match)')
+    parser.add_argument('--folder-cover', metavar='NAME', dest='folder_cover',
+                        help="Internal (the Install page): a cover image URL for a folder's "
+                             "name from SteamGridDB (needs the key; sends the name there)")
     parser.add_argument('--set-sgdb', metavar='GAME', dest='set_sgdb',
                         help='Pin the SteamGridDB game (--id, --sgdb-name) a game fetches art '
                              'from, or --reset to automatic matching')
@@ -475,6 +478,9 @@ def build_parser() -> argparse.ArgumentParser:
                          '(config [torrent]); --auto-install installs it once downloaded')
     g5.add_argument('--auto-install', action='store_true', dest='auto_install',
                     help='With --torrent-add: install the repack when the download finishes')
+    g5.add_argument('--torrent-auto-install', nargs=2, metavar=('HASH', 'on|off'),
+                    dest='torrent_auto_install',
+                    help="Turn \"install when it finishes\" on or off for a download Nexus added")
     g5.add_argument('--torrents', action='store_true',
                     help='Downloads added from Nexus, as your torrent client sees them')
     g5.add_argument('--all', action='store_true',
@@ -976,6 +982,7 @@ COMMANDS = (
     ('art_variants',
      lambda a, base: cmd_art_variants(a.art_variants, a.kind, max(0, a.page), a.json)),
     ('sgdb_search', lambda a, base: cmd_sgdb_search(a.sgdb_search, a.json)),
+    ('folder_cover', lambda a, base: cmd_folder_cover(a.folder_cover, a.json)),
     ('set_sgdb', lambda a, base: cmd_set_sgdb(a.set_sgdb, a.sgdb_gid, a.sgdb_name, a.reset)),
     ('set_art', lambda a, base: cmd_set_art(a.set_art, a.kind, a.url, a.reset)),
     ('fill_art', lambda a, base: cmd_fill_art(base, a.json, a.if_stale)),
@@ -1005,7 +1012,7 @@ COMMANDS = (
     ('repack_reject', lambda a, base: cmd_repack_reject(a.repack_reject)),
     (lambda a: a.torrent_add or a.torrents or a.torrent_done or
                 a.torrent_forget or a.torrent_clear_history or a.torrent_pause or a.torrent_resume or
-                a.torrent_remove or a.torrent_queue or a.torrent_while_playing or a.torrent_test or a.torrent_detect,
+                a.torrent_remove or a.torrent_queue or a.torrent_auto_install or a.torrent_while_playing or a.torrent_test or a.torrent_detect,
      lambda a, base: cmd_torrent(a, base)),
     ('check_repack', lambda a, base: cmd_check_repack(a.check_repack, a.json, a.clamav)),
     ('history', lambda a, base: cmd_history(a.json)),
@@ -1126,8 +1133,8 @@ from .protoncmds import (cmd_list_protons, cmd_proton_install, cmd_proton_migrat
 from .registry import load_registry, registry_get  # noqa: E402
 from .running import (cmd_bench_results, cmd_benchmark, cmd_open_url, cmd_pause,  # noqa: E402
     cmd_stop)
-from .sgdb import (cmd_art_variants, cmd_fill_art, cmd_set_art, cmd_set_sgdb, cmd_sgdb_search,
-    SGDB_KINDS)  # noqa: E402
+from .sgdb import (cmd_art_variants, cmd_fill_art, cmd_folder_cover, cmd_set_art, cmd_set_sgdb,
+    cmd_sgdb_search, SGDB_KINDS)  # noqa: E402
 from .steam import set_steam_account_pin  # noqa: E402
 from .integrity import cmd_check_integrity  # noqa: E402
 from .savedata import (_report_failed_copies, backup_manifest_saves, backup_prefix_saves,

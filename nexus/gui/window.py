@@ -5,7 +5,7 @@ settings and quitting. Everything else it does lives in its mixins
 import json
 import os
 import time
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 from PyQt6.QtCore import QEvent, QProcess, Qt, QTimer, QUrl
@@ -20,8 +20,10 @@ from .. import smart, updates
 from .common import alive, CONFIG_PATH, HOME
 from .fmt import fmt_size
 from .restyle import Restyler
-from .theme import apply_appearance, FS, G, LOOK, P, scaled, SP
-from .topbar import _TabHandle, TopBar
+from . import seasons
+from .theme import apply_appearance, FS, G, LOOK, normalize_appearance, P, scaled, SP
+from .topbar import _TabHandle, TopBar, Wordmark
+from .snow import SnowLayer
 from .win_library import LibraryMixin
 from .win_nav import NavigationMixin
 from .win_controller import ControllerMixin
@@ -200,6 +202,7 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self.strip = ActivityStrip(self.jobs)
         root.addWidget(self.strip)
         self.theatre = TheatreView()
+        self._snow_theatre = SnowLayer(self.theatre)     # over Theatre's content (w-177)
         self.attract = AttractOverlay(self.theatre)
         self.attract.open_game.connect(self.theatre.open_game)
         self.attract.running_changed.connect(self._sync_ribbon)
@@ -326,6 +329,7 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self._wire_view(self.homeview)
         self.homeview.see_all.connect(self._see_all)
         self.dashboard = Dashboard(self)
+        self._snow_stage = SnowLayer(self.dashboard.stage.art, fade=0.4, clip=True)
         self.homeview.extra.addWidget(self.dashboard)
         self.dashboard.ask.answered.connect(self._stats_answered)
         self.dashboard.ask.details.connect(self._stats_details)
@@ -379,13 +383,13 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self._add_lazy_page(self.SETTINGS, self._build_settings)
         self.install = InstallPage()
         self.install.submit.connect(self._start_install)
-        self.install.torrent.connect(self._add_torrent)
+        self.install.pasted.connect(self._take_pasted)
+        self.install.auto_install.connect(self._set_auto_install)
         self._torrents_started: set[str] = set()
         self._torrent_polling = self._torrent_detecting = False
         self._torrent_timer = QTimer(self)               # the torrent client
         self._torrent_timer.timeout.connect(self._poll_torrents)
         self._torrent_timer.start(5000)                  # a first look soon after start
-        self.install.back.connect(lambda: self.go_back() or self.go(self.HOME))
         self.install.reindex.connect(lambda: self.run(['--reindex'],
                                                       "Looking for installed games"))
         self._add_page(self.INSTALL, self.install)
@@ -478,6 +482,8 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
             self.go(self.HOME)
         self.reload_library()
         self._note_version(used_before)
+        if not self._first_run and not os.environ.get('NEXUS_NO_SETUP'):
+            QTimer.singleShot(2500, lambda: alive(self) and self.offer_season(date.today()))
         if not self._first_run:                 # setup must not write library.json (w-15)
             self.prefs.starts += 1
             self.prefs.save()
@@ -864,7 +870,18 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         """Apply a new appearance live: palette, stylesheet, icons, painted
         widgets, then rebuild the game views so inline-styled bits follow.
         save=False: a first-run setup preview, which mustn't write library.json
-        (Nexus would then not count the next start as a first run)."""
+        (Nexus would then not count the next start as a first run).
+        Only snowfall changed (w-177): no restyle, just the layers and wordmark."""
+        old = normalize_appearance(self.prefs.appearance)
+        new = normalize_appearance(ap)
+        if new != old and all(new[k] == old[k] for k in new if k != 'snow'):
+            self.prefs.appearance = new
+            LOOK['snow'] = new['snow']
+            if save:
+                self.prefs.save()
+            self._sync_wordmarks()
+            self._sync_snow()
+            return
         self.prefs.appearance = apply_appearance(ap)
         if save:
             self.prefs.save()
@@ -890,7 +907,12 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
             self._sync_selection()
         for w in app.allWidgets():
             w.update()
+        self._sync_wordmarks()
         self._sync_ribbon()                        # Glow Off and High contrast stop 'Moving'
+
+    def _sync_wordmarks(self):
+        for wm in self.findChildren(Wordmark):
+            wm.sync()
 
     def changeEvent(self, ev):
         super().changeEvent(ev)
@@ -1162,6 +1184,25 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
             self.prefs.save()
         if show and updates.whats_new():
             QTimer.singleShot(1200, lambda: alive(self) and self.show_whats_new())
+
+    def offer_season(self, today: date) -> bool:
+        """The festive offer (w-176): one opt-in toast in a season, once per
+        season. Never in Theatre (the toast is the desktop's) nor over a
+        look that is already the season's. `today` comes from the caller.
+        "Try it" is one restyle; closing counts as "Not this year"."""
+        s = seasons.should_offer(self.prefs.season, self.prefs.appearance, today)
+        if s is None or self._theatre:
+            return False
+        self.prefs.season = {**self.prefs.season, 'offered': seasons.season_key(s, today)}
+        self.prefs.save()                       # asked once, whatever the answer
+        self.toast(seasons.offer_text(s), 'info',
+                   [("Try it", lambda: self.try_season(s, today)),
+                    ("Not this year", lambda: None)], 0)
+        return True
+
+    def try_season(self, s, today: date):
+        self.prefs.season = seasons.after_try(self.prefs.season, self.prefs.appearance, s, today)
+        self.set_appearance({**self.prefs.appearance, **seasons.PRESETS[s.look][1]})
 
     def show_whats_new(self):
         """This version's notes as cards in the sheet, with the full release

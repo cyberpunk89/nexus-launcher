@@ -1285,7 +1285,9 @@ class Sandbox(unittest.TestCase):
         self.assertTrue(all(g['installed'] for g in plain.values()))
         games = library('--owned')
         self.assertTrue(games['steam-10']['installed'])
-        self.assertEqual(games['steam-20']['installing'],
+        for k in ('phase', 'rate', 'eta'):
+            self.assertIn(k, games['steam-20']['installing'])
+        self.assertEqual({k: games['steam-20']['installing'][k] for k in ('done', 'total', 'paused')},
                          {'done': 50, 'total': 200, 'paused': False})
         self.assertFalse(games['steam-20']['installed'])
         self.assertFalse(games['steam-30']['installed'])

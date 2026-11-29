@@ -12,6 +12,7 @@ from PyQt6.QtGui import QDesktopServices
 from nexus import alerts, hypervisor, instance, net, paths as NX, steamlib, torrent
 from nexus.features import has
 
+from . import drops
 from .common import alive, CLI, cli_args, DATA_DIR
 from .downloads import finishing, grab_fit_line, theatre_rows
 from .theme import G
@@ -64,17 +65,44 @@ class DownloadsMixin:
         if self.tray is not None and not self.isVisible():
             self.tray.add_ready(c)
 
-    def _add_torrent(self, src: str, auto: bool):
+    def _add_torrent(self, src: str, auto: bool, undo: bool = False):
+        """Hand a magnet or .torrent to the client. `undo` (a drop or a
+        paste, which start a download without a button press) puts Undo
+        on the toast: it removes the torrent and keeps what was downloaded."""
         def done(data, err):
+            if not alive(self):
+                return
             if data is None or (data or {}).get('error'):
                 msg = ((data or {}).get('error') or {}).get('message') or err or "it failed"
                 self.toast(f"Couldn't hand it to the torrent client — {msg}", 'error', None, 0)
                 return
+            h = data.get('hash')
             self.toast(f"Downloading {data.get('name') or 'the repack'}"
-                       + (" — it installs when it's done." if auto else "."), 'success', None, 5000)
+                       + (" — it installs when it's done." if auto else "."), 'success',
+                       ("Undo", lambda: self._undo_torrent(h)) if undo and h else None,
+                       8000 if undo else 5000)
             self._poll_torrents()
         cli_json(['--torrent-add', src, '--json'] + (['--auto-install'] if auto else []),
                  done, 30000)
+
+    def _set_auto_install(self, h: str, on: bool):
+        """The Install page's "Installs when done" toggle."""
+        def done(data, err):
+            if not alive(self):
+                return
+            if data is None or err:
+                self.install.auto_install_failed(h)
+                self.toast(f"Couldn't change that — {err or 'it failed'}", 'error', None, 0)
+            self._poll_torrents()
+        cli_json(['--torrent-auto-install', h, 'on' if on else 'off', '--json'], done, 30000)
+
+    def _undo_torrent(self, h: str):
+        def done(data, err):
+            if alive(self):
+                if err and data is None:
+                    self.toast(f"Couldn't remove it — {err}", 'error', None, 0)
+                self._poll_torrents()
+        cli_json(['--torrent-remove', h, '--json'], done, 30000)
 
     def _poll_torrents(self):
         """Follow the torrent client: every torrent for the Downloads page,
@@ -98,7 +126,7 @@ class DownloadsMixin:
             self._mine_torrents = mine
             try:
                 self.downloads.set_data(data)
-                self.install.set_downloads(mine)
+                self.install.set_downloads(mine, self.downloads.data.get('pipeline'))
                 self.dealspage.set_downloads(mine)
                 self._feed_theatre_downloads()
             except RuntimeError:
@@ -636,27 +664,73 @@ class DownloadsMixin:
         if path:
             self.install._pick(path)
 
-    @staticmethod
-    def _dropped_folder(ev) -> str | None:
-        md = ev.mimeData()
-        urls = md.urls() if md is not None and md.hasUrls() else []
-        p = Path(urls[0].toLocalFile()) if len(urls) == 1 and urls[0].isLocalFile() else None
-        return str(p) if p is not None and p.is_dir() else None
-
     def dragEnterEvent(self, ev):
-        # A repack folder dropped on the window opens it on the Install page.
-        if not self._theatre and self._dropped_folder(ev):
+        # A repack folder, .torrent, magnet link, .exe or installer dropped on
+        # the window opens the Install page with it (never in Theatre).
+        if not self._theatre and drops.from_mime(ev.mimeData()):
             ev.acceptProposedAction()
+            self._drop_hover(self._showing(self.INSTALL))
         else:
             super().dragEnterEvent(ev)
 
-    def dropEvent(self, ev):
-        folder = self._dropped_folder(ev)
-        if folder and not self._theatre:
+    def dragLeaveEvent(self, ev):
+        self._drop_hover(False)
+        super().dragLeaveEvent(ev)
+
+    def _drop_hover(self, on: bool):
+        """Light the Install page's drop zone while a usable drag is over it."""
+        self.install.drop_zone.set_hover(on)
+
+    def dragMoveEvent(self, ev):
+        if not self._theatre and drops.from_mime(ev.mimeData()):
             ev.acceptProposedAction()
-            self.open_install(folder)
+        else:
+            super().dragMoveEvent(ev)
+
+    def dropEvent(self, ev):
+        self._drop_hover(False)
+        items = [] if self._theatre else drops.from_mime(ev.mimeData())
+        if items:
+            ev.acceptProposedAction()
+            self.take_items(items)
         else:
             super().dropEvent(ev)
+
+    def _take_pasted(self, items: list):
+        self.take_items(items, pasted=True)
+
+    def take_items(self, items: list[tuple[str, str]], pasted: bool = False):
+        """What a drop or a paste on the Install page brought (drops.classify):
+        links go to the torrent client, installing when done, with Undo; the
+        first folder, .exe or installer is picked on the Install page."""
+        if not items:
+            if pasted:
+                self.toast("Nothing to add there. Copy a magnet link, a .torrent file or "
+                           "a game folder, then paste.", 'info')
+            return
+        links = [v for k, v in items if k in drops.LINKS]
+        local = [(k, v) for k, v in items if k not in drops.LINKS]
+        if links and not self.repacks_on():
+            self.toast("Repack features are off, so Nexus doesn't download torrents.", 'warn',
+                       ("Turn on", lambda: self._open_settings('installing', 'repacks')))
+            links = []
+        elif links and (self.downloads.data or {}).get('configured') is False:
+            self.toast("Set up a torrent client first.", 'warn',
+                       ("Set up", lambda: self.go(self.DOWNLOADS)))
+            links = []
+        if local:
+            kind, path = local[0]
+            self.open_install()
+            if kind == 'folder':
+                self.install._pick(path)
+            elif kind == 'exe':
+                self.install.pick_exe(path)
+            else:
+                self.install.pick_import(path)
+        elif links and not self._showing(self.INSTALL):
+            self.open_install()
+        for src in links:
+            self._add_torrent(src, True, undo=True)
 
     # ---- installs through Steam / Heroic ----
     def _resume_install(self, game):
@@ -766,8 +840,8 @@ class DownloadsMixin:
     def _uac_note_first(self, cmd, name, slug) -> bool:
         """Windows, before the first install: a note that setup runs as
         administrator, so Windows asks (UAC). Shown once (library.json
-        `uac_note_shown`); installs asked for while it's up wait for it too.
-        True when this one waits."""
+        `uac_note_shown`); installs asked for while it's up wait for it too. Not for the Install
+        button's own submit, whose footer says it. True when this one waits."""
         if has('proton'):
             return False
         modal = self._open_modal()
@@ -776,6 +850,12 @@ class DownloadsMixin:
             waiting.append((cmd, name, slug))
             return True
         args = cli_args(cmd)
+        if self.current() == self.INSTALL and self.install._from_panel:
+            # The Install button's own submit: its footer already says it ("Windows asks for admin once").
+            if not self.prefs.uac_note_shown:
+                self.prefs.uac_note_shown = True
+                self.prefs.save()
+            return False
         if self.prefs.uac_note_shown or (args[:1] == ['--import'] and len(args) > 1
                                          and Path(args[1]).is_dir()):
             return False                    # seen, or a game folder: nothing runs as admin

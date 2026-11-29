@@ -1,4 +1,31 @@
 {
+  "0.5.7": [
+    {
+      "kind": "new",
+      "icon": "download",
+      "title": "A new Install page",
+      "text": "Drop or paste a repack folder, .torrent or magnet link. Ready repacks show as covers, with size, free space and the safety check."
+    },
+    {
+      "kind": "improved",
+      "icon": "download",
+      "title": "Downloads on the Install page",
+      "text": "Downloads you started show their progress on the Install page, with an Installs when done switch you can turn off."
+    },
+    {
+      "kind": "new",
+      "icon": "update",
+      "platform": "linux",
+      "title": "One-click update",
+      "text": "On a git copy of Nexus, Update switches to the new release, restarts Nexus and goes back by itself if it fails to start."
+    },
+    {
+      "kind": "new",
+      "icon": "palette",
+      "title": "Festive and Frost looks",
+      "text": "Two new themes, Evergreen and Frost, and one-click Festive and Frost looks in Settings. They stay all year."
+    }
+  ],
   "0.5.6": [
     {
       "kind": "new",

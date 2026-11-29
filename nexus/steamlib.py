@@ -6,6 +6,8 @@ Steam's or Heroic's files."""
 import json
 import os
 import re
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -23,6 +25,12 @@ STATE_UPDATE_REQUIRED = 0x2
 STATE_FULLY_INSTALLED = 0x4
 STATE_UPDATE_RUNNING = 0x100
 STATE_UPDATE_PAUSED = 0x200
+STATE_UPDATE_STARTED = 0x400
+STATE_PREALLOCATING = 0x80000        # phase bits a manifest may carry
+STATE_DOWNLOADING = 0x100000
+STATE_STAGING = 0x200000
+STATE_COMMITTING = 0x400000
+STATE_VALIDATING = 0x800000
 
 STEAM_CDN = "https://steamcdn-a.akamaihd.net/steam/apps/{appid}/{file}"
 
@@ -267,6 +275,182 @@ def _art_fields(steam_root: Path, appid: int) -> dict:
     }
 
 
+# --------------------------------------------------------------------------
+# Download progress: the app manifest alone moves in jumps (Steam saves it
+# rarely mid-download), so logs/content_log.txt says which phase it is in
+# and how fast the download goes.
+# --------------------------------------------------------------------------
+
+LOG_WINDOW = 256 * 1024          # first read: the end of the file only
+LOG_FRESH = 300                  # a log idle this long means Steam is not running
+RATE_FRESH = 180                 # Steam logs the rate about once a minute
+_LOG_LINE = re.compile(r'^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] AppID (\d+) App update changed : (.*)$')
+_RATE_LINE = re.compile(r'^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] Current download rate: ([\d.]+) Mbps')
+_log_cache: dict[str, dict] = {}
+_log_lock = threading.Lock()       # downloads() and scan() run in worker threads
+
+
+def _log_ts(text: str) -> float:
+    try:
+        return datetime.strptime(text, '%Y-%m-%d %H:%M:%S').timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _phase(tokens: set[str]) -> str | None:
+    """The phase a content_log state line names (None: nothing to say)."""
+    low = {t.lower() for t in tokens}
+    if low & {'paused', 'suspended', 'stopping'}:
+        return 'paused'
+    if 'downloading' in low:
+        return 'downloading'
+    if 'preallocating' in low:
+        return 'preallocating'
+    if any(t.startswith('verifying') for t in low):
+        return 'verifying'
+    if low & {'staging', 'committing', 'running script'}:
+        return 'installing'
+    return None
+
+
+def _read_log(path: Path, key: str, st) -> None:
+    """Bring the cache for `path` up to date (caller holds _log_lock)."""
+    with open(path, 'rb') as f:
+        head = f.read(64)
+        c = _log_cache.get(key)
+        if c:
+            f.seek(max(0, c['pos'] - 32))
+            if f.read(min(32, c['pos'])) != c['tail']:              # rewritten in place
+                c = None
+        if not c or st.st_size < c['pos'] or head != c['head']:     # new, truncated, rotated
+            c = {'pos': max(0, st.st_size - LOG_WINDOW), 'head': head, 'tail': b'', 'apps': {},
+                 'rate': (0.0, 0.0), 'size': -1, 'mtime': -1}
+            _log_cache[key] = c
+            skip_first = c['pos'] > 0
+        else:
+            skip_first = False
+        if (st.st_size, st.st_mtime_ns) != (c['size'], c['mtime']):
+            f.seek(c['pos'])
+            data = f.read(st.st_size - c['pos'])
+            cut = data.rfind(b'\n') + 1                             # whole lines only
+            lines = data[:cut].decode('utf-8', 'replace').splitlines()
+            if skip_first and lines:
+                lines = lines[1:]                                   # began mid-line
+            for line in lines:
+                m = _LOG_LINE.match(line)
+                if m:
+                    tokens = {t.strip() for t in m.group(3).split(',') if t.strip()}
+                    tokens.discard('Running Update')
+                    ph = _phase(tokens)
+                    if ph:
+                        c['apps'][int(m.group(2))] = (ph, _log_ts(m.group(1)))
+                    else:
+                        c['apps'].pop(int(m.group(2)), None)
+                    continue
+                m = _RATE_LINE.match(line)
+                if m:
+                    c['rate'] = (_log_ts(m.group(1)), float(m.group(2)) * 1e6 / 8)
+            c['pos'] += cut                       # only once the lines were read
+            f.seek(max(0, c['pos'] - 32))
+            c['tail'] = f.read(min(32, c['pos']))
+            c['size'], c['mtime'] = st.st_size, st.st_mtime_ns
+
+
+def content_log(steam_root: Path) -> dict:
+    """What Steam's logs/content_log.txt says right now:
+    {'apps': {appid: (phase, epoch)}, 'rate': bytes/s or 0, 'fresh': bool}.
+    The newest "AppID N App update changed" line per app wins; a line with no
+    state (None) clears it. Only the end of the file is read the first time
+    (LOG_WINDOW); after that only what was appended since, so a poll costs
+    a stat and a few KB. Nothing when the file is missing or Steam has not
+    written to it for LOG_FRESH seconds (a stale log must not claim a phase)."""
+    path = steam_root / 'logs' / 'content_log.txt'
+    key = str(path)
+    try:
+        st = path.stat()
+        with _log_lock:
+            _read_log(path, key, st)
+            c = _log_cache[key]
+            apps, (when, bps) = dict(c['apps']), c['rate']
+    except (OSError, KeyError):                 # no file, a share violation, rotated mid-read
+        with _log_lock:
+            c = _log_cache.get(key)
+            if not c:
+                return {'apps': {}, 'rate': 0.0, 'fresh': False, 'n_dl': 0}
+            apps, (when, bps) = dict(c['apps']), c['rate']
+        try:
+            st = path.stat()
+        except OSError:
+            return {'apps': {}, 'rate': 0.0, 'fresh': False, 'n_dl': 0}
+    fresh = time.time() - st.st_mtime < LOG_FRESH
+    apps = apps if fresh else {}
+    return {'apps': apps,
+            'rate': bps if fresh and time.time() - when < RATE_FRESH else 0.0,
+            'fresh': fresh,
+            'n_dl': sum(1 for ph, _t in apps.values() if ph == 'downloading')}
+
+
+def download_progress(st: dict, flags: int, mtime: float | None, log: dict | None,
+                      now: float | None = None) -> dict:
+    """{done, total, paused, phase, rate, eta} for one app that is not fully
+    installed, from its manifest `st` (AppState), StateFlags, the manifest's
+    mtime and content_log()'s answer.
+
+    phase: 'downloading' | 'installing' (staging and committing files, with
+    BytesStaged / BytesToStage as done / total) | 'preallocating' | 'verifying'
+    (both without figures) | 'paused'. done / total always belong to the phase.
+    The log only counts while the manifest says the app is updating, so an old
+    state from a past session never overrides it. While downloading, the bytes
+    are the manifest's plus what the logged rate says arrived since Steam last
+    saved it, held under 99% of the total so the bar never claims more than
+    the next real value can contradict."""
+    now = now if now is not None else time.time()
+    dl, to_dl = _int(_ci(st, 'BytesDownloaded')), _int(_ci(st, 'BytesToDownload'))
+    staged, to_stage = _int(_ci(st, 'BytesStaged')), _int(_ci(st, 'BytesToStage'))
+    active = bool(flags & (STATE_UPDATE_RUNNING | STATE_UPDATE_STARTED))
+    paused = bool(flags & STATE_UPDATE_PAUSED)
+    seen = (log.get('apps') or {}).get(_int(_ci(st, 'appid'), -1)) \
+        if log and active and not paused else None
+    phase = seen[0] if seen else None
+    if phase is None and active and not paused:      # the manifest's own phase bits
+        for bit, name in ((STATE_VALIDATING, 'verifying'), (STATE_COMMITTING, 'installing'),
+                          (STATE_STAGING, 'installing'), (STATE_DOWNLOADING, 'downloading'),
+                          (STATE_PREALLOCATING, 'preallocating')):
+            if flags & bit:
+                phase = name
+                break
+    if paused or phase == 'paused':
+        phase = 'paused'
+    elif phase is None:                          # nothing says: the numbers do, if it runs
+        phase = 'installing' if active and to_dl and dl >= to_dl and to_stage \
+            and (seen or log and log.get('fresh') or flags & STATE_UPDATE_RUNNING) \
+            else 'downloading'
+    out = {'done': dl, 'total': to_dl, 'paused': phase == 'paused', 'phase': phase,
+           'rate': 0.0, 'eta': None}
+    if phase == 'installing':
+        out.update(done=staged, total=to_stage)
+    elif phase in ('preallocating', 'verifying'):
+        out.update(done=0, total=0)
+    elif phase == 'downloading' and log and log.get('rate') and to_dl and dl < to_dl \
+            and log.get('n_dl') == 1:               # the logged rate is one figure for all apps
+        rate = log['rate']
+        start = max(mtime or 0, seen[1] if seen else 0)   # since the later of save and state line
+        since = now - start if start else None
+        if since is not None and 0 <= since <= 2 * RATE_FRESH:
+            est = min(dl + rate * since, to_dl * 0.99)
+            out.update(done=int(max(dl, est)), rate=rate, eta=int((to_dl - est) / rate))
+        else:
+            out.update(rate=rate)
+    return out
+
+
+def _mtime(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
 def _manifests(lib: Path):
     """(manifest file, parsed AppState, appid, name) for each game manifest in
     a library folder; tools and unreadable manifests left out."""
@@ -291,6 +475,7 @@ def scan(steam_root: Path, compat_map: dict[str, str] | None = None,
     `installing`, games Steam is still downloading come too, as
     installed=False with installing={done, total, paused}."""
     stats = play_stats(steam_root)
+    log = content_log(steam_root) if installing else None
     compat_map = compat_map or {}
     seen: set[int] = set()
     games = []
@@ -337,9 +522,7 @@ def scan(steam_root: Path, compat_map: dict[str, str] | None = None,
                 **_art_fields(steam_root, appid),
             }
             if not done:
-                g['installing'] = {'done': _int(_ci(st, 'BytesDownloaded')),
-                                   'total': _int(_ci(st, 'BytesToDownload')),
-                                   'paused': bool(flags & STATE_UPDATE_PAUSED)}
+                g['installing'] = download_progress(st, flags, _mtime(acf), log)
             games.append(g)
     games.sort(key=lambda g: g['last_played'] or '', reverse=True)
     return games
@@ -402,9 +585,10 @@ def downloads(steam_root: Path, heroic_cfg: Path | None = None) -> dict:
     """What Steam and Heroic are downloading, read cheaply — app manifests
     and Heroic's queue only, no art, play stats or store caches — so the GUI
     can follow a download every few seconds without a full library scan.
-    `steam` maps appid -> {done, total, paused}; `steam_installed` lists the
+    `steam` maps appid -> download_progress() (done, total, paused, phase, rate, eta); `steam_installed` lists the
     fully installed appids (a finished download moves there)."""
     steam, installed = {}, []
+    log = None
     for lib in library_folders(steam_root):
         for acf in (lib / 'steamapps').glob('appmanifest_*.acf'):
             st = _ci(_load_vdf(acf), 'AppState')
@@ -415,9 +599,8 @@ def downloads(steam_root: Path, heroic_cfg: Path | None = None) -> dict:
             if flags & STATE_FULLY_INSTALLED:
                 installed.append(appid)
             else:
-                steam[appid] = {'done': _int(_ci(st, 'BytesDownloaded')),
-                                'total': _int(_ci(st, 'BytesToDownload')),
-                                'paused': bool(flags & STATE_UPDATE_PAUSED)}
+                log = log or content_log(steam_root)       # read once, only when needed
+                steam[appid] = download_progress(st, flags, _mtime(acf), log)
     return {'steam': steam, 'steam_installed': sorted(installed),
             'heroic': sorted(heroic_downloads(heroic_cfg)) if heroic_cfg else []}
 

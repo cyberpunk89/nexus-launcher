@@ -389,6 +389,32 @@ def cmd_sgdb_search(term: str, as_json: bool) -> None:
         print(f"({res['error']})", file=sys.stderr)
 
 
+def folder_cover(name: str, api_key: str) -> dict:
+    """A SteamGridDB cover URL for a folder's name (the Install page's
+    covers). The answer is remembered per name, so asking again is no
+    request; a name with no match is remembered too (sgdb_game_id)."""
+    key = f"name:{name.strip().lower()}"
+    seen = _cache_json('folder_covers.json')
+    if isinstance(seen.get(key), str) and seen[key].startswith('https://'):
+        return {'url': seen[key], 'error': None}
+    res = art_variants({'display_name': name.strip()}, 'cover', 0, api_key)
+    url = res['items'][0]['thumb'] if res.get('items') else None
+    if url:
+        _cache_set('folder_covers.json', key, url)
+    return {'url': url, 'error': None if url else (res.get('error') or 'none')}
+
+
+def cmd_folder_cover(name: str, as_json: bool) -> None:
+    key = load_config().get('api_key')
+    res = folder_cover(name, key) if key and name.strip() else {'url': None, 'error': 'no-key'}
+    if as_json:
+        print(json.dumps(res))
+    elif res['url']:
+        print(res['url'])
+    else:
+        print(f"({res['error']})", file=sys.stderr)
+
+
 def cmd_set_sgdb(ident: str, game_id: int | None, name: str | None, reset: bool) -> None:
     """Pin the SteamGridDB game used for a library game's artwork (or --reset
     to automatic matching). Art picked from the old game is dropped."""

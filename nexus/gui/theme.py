@@ -101,6 +101,7 @@ P = {
     'attention':     PAL['rose'],
     'info':          PAL['pine'],
     'on_art':        PAL['white'],
+    'snow':          PAL['white'],    # snowfall (w-177); a light theme's is blue-grey
     'live_on_art':   PAL['foam'],     # "Now playing" over art (white on a light theme)
     # Accent tints (§2.8) — Qt understands rgba() in stylesheets.
     'accent_09':     'rgba(196,167,231,0.09)',
@@ -205,6 +206,13 @@ THEMES = {
     'mist':      ("Mist", {'base': '#edf1f5', 'surface': '#ffffff', 'overlay': '#e0e6ed',
                            'overlay_hi': '#c8d1dc', 'text': '#1b2633', 'subtle': '#3c4a5b',
                            'muted': '#5f6d80', 'kind': 'light', **DAWN_STATUS}),
+    # Festive (w-175): original palettes, a deeper and greener night, and a cool light one.
+    'evergreen': ("Evergreen", {'base': '#0c1612', 'surface': '#12201a', 'overlay': '#1a2d24',
+                                'overlay_hi': '#284236', 'text': '#f1f4ec', 'subtle': '#d3dccf',
+                                'muted': '#93a698'}),
+    'frost':     ("Frost", {'base': '#eef3f8', 'surface': '#ffffff', 'overlay': '#e1e9f2',
+                            'overlay_hi': '#c9d5e3', 'text': '#18263a', 'subtle': '#3a4b62',
+                            'muted': '#5c6e86', 'kind': 'light', **DAWN_STATUS}),
 }
 # First-run setup shows these; Settings shows them all.
 SETUP_THEMES = ('rose-pine', 'moon', 'midnight', 'forest', 'dawn', 'paper', 'contrast')
@@ -216,26 +224,32 @@ ACCENTS = {'iris': '#c4a7e7', 'rose': '#ebbcba', 'love': '#eb6f92', 'coral': '#f
 # apply_appearance deepens the pastel ones on a light theme, like the accent.
 P.update({f'col_{k}': v for k, v in ACCENTS.items()})
 APPEARANCE_DEFAULT = {'theme': 'rose-pine', 'accent': 'iris', 'partner': 'love',
-                      'glow': 'subtle', 'corners': 'default', 'art_tint': True, 'scale': 1.0}
+                      'glow': 'subtle', 'corners': 'default', 'art_tint': True, 'scale': 1.0,
+                      'snow': False}
 GLOW = {'off': 0.0, 'subtle': 1.0, 'vivid': 1.9}
 CORNERS = {'sharp': 0.45, 'default': 1.0, 'round': 1.45}
 # One-click looks: theme, accent, gradient partner, glow and corners together
-# (Size and the art tint stay as they are).
-PRESET_KEYS = ('theme', 'accent', 'partner', 'glow', 'corners')
+# and snowfall (Size and the art tint stay as they are). `snow` is in the key
+# set so picking another Look turns it off and the Look's mark stays exact.
+PRESET_KEYS = ('theme', 'accent', 'partner', 'glow', 'corners', 'snow')
 PRESETS = {
     'neon':     ("Neon", {'theme': 'midnight', 'accent': 'teal', 'partner': 'love',
-                          'glow': 'vivid', 'corners': 'round'}),
+                          'glow': 'vivid', 'corners': 'round', 'snow': False}),
     'campfire': ("Campfire", {'theme': 'ember', 'accent': 'coral', 'partner': 'gold',
-                              'glow': 'vivid', 'corners': 'default'}),
+                              'glow': 'vivid', 'corners': 'default', 'snow': False}),
     'woodland': ("Woodland", {'theme': 'forest', 'accent': 'mint', 'partner': 'teal',
-                              'glow': 'subtle', 'corners': 'round'}),
+                              'glow': 'subtle', 'corners': 'round', 'snow': False}),
     'daylight': ("Daylight", {'theme': 'mist', 'accent': 'blue', 'partner': 'none',
-                              'glow': 'off', 'corners': 'sharp'}),
+                              'glow': 'off', 'corners': 'sharp', 'snow': False}),
     'contrast': ("High contrast", {'theme': 'contrast', 'accent': 'gold', 'partner': 'none',
-                                   'glow': 'off', 'corners': 'sharp'}),
+                                   'glow': 'off', 'corners': 'sharp', 'snow': False}),
+    'festive':  ("Festive", {'theme': 'evergreen', 'accent': '#e5605a', 'partner': '#f2c46d',
+                             'glow': 'vivid', 'corners': 'round', 'snow': True}),
+    'frost':    ("Frost", {'theme': 'frost', 'accent': '#e5605a', 'partner': '#3f9b6e',
+                            'glow': 'subtle', 'corners': 'round', 'snow': True}),
 }
 LOOK = {'glow': 1.0, 'art_tint': True, 'light': False, 'scale': 1.0,   # read by the painters
-        'contrast': False}
+        'contrast': False, 'snow': False}
 
 
 def is_light() -> bool:
@@ -268,8 +282,9 @@ def normalize_appearance(ap) -> dict:
         out['glow'] = ap['glow']
     if ap.get('corners') in CORNERS:
         out['corners'] = ap['corners']
-    if isinstance(ap.get('art_tint'), bool):
-        out['art_tint'] = ap['art_tint']
+    for k in ('art_tint', 'snow'):
+        if isinstance(ap.get(k), bool):
+            out[k] = ap[k]
     if ap.get('scale') in SCALES:
         out['scale'] = float(ap['scale'])
     return out
@@ -391,6 +406,8 @@ def apply_appearance(ap: dict) -> dict:
         'success_18': _rgba(PAL['foam'], 0.18), 'danger_18': _rgba(PAL['love'], 0.18),
         'warning_18': _rgba(PAL['gold'], 0.18),
         **surf,
+        # Snowfall (w-177): white over the dark themes, a cold blue-grey over a light one.
+        'snow': '#7d93b0' if light_theme else PAL['white'],
         **theme.get('tokens', {}),
     })
     for key, v in ACCENTS.items():              # collection colours, deepened like the accent
@@ -404,6 +421,7 @@ def apply_appearance(ap: dict) -> dict:
     LOOK['glow'] = GLOW[ap['glow']] * (0.6 if light_theme else 1.0)
     LOOK['art_tint'] = ap['art_tint']
     LOOK['light'] = light_theme
+    LOOK['snow'] = ap['snow']
     LOOK['scale'] = ap['scale']
     LOOK['contrast'] = ap['theme'] == 'contrast'     # High contrast: no moving ribbon (w-108)
     _ICON_CACHE.clear()
@@ -660,9 +678,32 @@ def build_stylesheet(scale: float = 1.0) -> str:
     #PageTitle { color: $text; font-size: ${fs_lg}px; font-weight: 500; }
     #Muted { color: $muted; font-size: ${fs_xs}px; }
     #Card { background: $surface; border: 1px solid $border_card; border-radius: ${r_card}px; }
+    #Eyebrow { color: $muted; font-size: ${fs_xs}px; font-weight: 600; }
+    #PageHeading { color: $text; font-size: ${fs_big}px; font-weight: 600; }
+    #DropZone { background: transparent; border: 1px dashed $overlay;
+                border-radius: ${r_card}px; }
+    #DropZone[hover="true"] { background: $accent_09; border: 1px dashed $accent; }
+    #IconTile { background: $surface_2; border-radius: ${r_control}px; }
+    #SkeletonCard { background: $surface_1; border: 1px solid $border_card;
+                    border-radius: ${r_card}px; }
+    /* Install panel: the four-segment rail and the click-to-rename title */
+    QFrame#RailBar { background: $surface_2; border: none; border-radius: ${r_bar}px; }
+    QFrame#RailBar[state="done"], QFrame#RailBar[state="ok"] { background: $success; }
+    QFrame#RailBar[state="current"], QFrame#RailBar[state="busy"] { background: $accent_35; }
+    QFrame#RailBar[state="current"] { background: $accent; }
+    QFrame#RailBar[state="warn"] { background: $warning; }
+    QFrame#RailBar[state="danger"] { background: $danger; }
+    QLabel#RailLabel { color: $muted; font-size: ${fs_2xs}px; }
+    QLabel#RailLabel[state="done"], QLabel#RailLabel[state="ok"] { color: $success; }
+    QLabel#RailLabel[state="current"], QLabel#RailLabel[state="busy"] { color: $text; }
+    QLabel#RailLabel[state="warn"] { color: $warning; }
+    QLabel#RailLabel[state="danger"] { color: $danger; }
+    QPushButton#PanelTitle { background: transparent; border: none; color: $text; text-align: left;
+                             padding: 0; font-size: ${fs_display}px; font-weight: 600; }
     #Details { background: $mantle; border-left: 1px solid $border; }
     #StatChip { background: $surface_2; border-radius: ${r_control}px; }
     #StatLabel { color: $muted; font-size: ${fs_2xs}px; font-weight: 500; }
+    #AdventKicker { color: $accent; font-size: ${fs_2xs}px; font-weight: 700; }
     #StatValue { color: $text; font-size: ${fs_sm}px; font-weight: 500; }
     #Banner { background: $warning_18; border: 1px solid $warning; border-radius: ${r_control}px; }
     #DangerBar { background: $danger_18; border: 1px solid $danger; border-radius: ${r_control}px; }

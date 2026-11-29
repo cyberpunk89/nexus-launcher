@@ -3,6 +3,7 @@
 import html
 from datetime import datetime
 
+from .fmt import steam_install_text
 from .theme import is_light, P
 
 
@@ -95,8 +96,14 @@ def play_label(g: dict) -> str:
         return "Resume install"
     if not is_installed(g):
         if g.get('installing'):
-            if g['installing'].get('paused'):
+            i = g['installing']
+            if i.get('paused'):
                 return "Download paused"
+            if i.get('phase') in ('preallocating', 'verifying'):
+                return steam_install_text(i)
+            if i.get('phase') == 'installing':
+                f = install_fraction(g)
+                return f"Installing files {int(f * 100)}%" if f is not None else "Installing files…"
             f = install_fraction(g)
             return f"Installing {int(f * 100)}%" if f is not None else "Installing…"
         if g.get('install_requested'):

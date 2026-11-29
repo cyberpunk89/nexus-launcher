@@ -450,6 +450,12 @@ class AppearanceCard(SettingsSection):
                             "Takes its colour from the featured game. Needs the glow on.",
                             self.art_tint, key='art_tint'))
 
+        self.snow = Switch()
+        self.snow.toggled.connect(lambda on: self._set('snow', on))
+        self.add(SettingRow("Snowfall", "Light snow over the Stage and in Theatre. Part of the "
+                            "Festive and Frost looks.", self.snow,
+                            keywords="snow christmas winter festive", key='snow'))
+
         self.size = SegmentedControl('pill', 32)
         for v in SCALES:
             self.size.add(str(v), f"{int(round(v * 100))}%")
@@ -509,6 +515,10 @@ class AppearanceCard(SettingsSection):
         self.art_tint.setChecked(self.ap['art_tint'])
         self.art_tint.blockSignals(False)
         self.art_tint.setEnabled(self.ap['glow'] != 'off')
+        self.snow.blockSignals(True)
+        self.snow.setChecked(self.ap['snow'])
+        self.snow.blockSignals(False)
+        self.snow.setEnabled(self.ap['glow'] != 'off' and self.ap['theme'] != 'contrast')
         for grp in self.groups.values():
             for sw in grp:
                 sw.update()
@@ -1353,7 +1363,8 @@ class SettingsPage(QWidget):
         get = QPushButton("Get a key")
         get.setToolTip("Opens SteamGridDB's API page (free, needs an account)")
         get.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(SGDB_KEY_URL)))
-        self._field_row(sec, "SteamGridDB API key", "Free from your SteamGridDB preferences.",
+        self._field_row(sec, "SteamGridDB API key", "Free from your SteamGridDB preferences. With a "
+                        "key, game and folder names are sent to SteamGridDB to find covers.",
                         self.key, extra=(get,), keywords="sgdb token artwork", key='sgdb_key')
         sec = self._group(cat, 'steam', "Steam", 'steam')
         self.account = QLineEdit()

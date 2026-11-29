@@ -373,8 +373,10 @@ window (or at a big Size) the page tabs fold into **More** first, then the label
   suit the repack — **Retry with setup window**.
 - **Downloads** — Nexus watches your repack folders (Settings: *Look for repacks in*, *Also
   look in*) and, once a download has finished and stopped growing, says "*X* is ready to
-  install" (**Install** with your defaults, or **Options…**). The Install page lists every
-  folder found (still downloading, already installed, new release) with **Install all**.
+  install" (**Install** with your defaults, or **Options…**). The Install page (*What are we
+  playing next?*) shows downloads in progress, every finished repack not yet installed as a
+  cover card (the newest is picked when it opens) with **Install all**, and a panel for the
+  picked one: size and free space, the safety check, where it shows up, and **Install <game>**.
   A new release of a game you installed (its MD5 list differs from the one recorded at
   install — FitGirl repacks carry no version) shows under **Updates ready** with **Install
   update**, which installs over the old one; saves and settings stay. **Update all (N)** on the
@@ -573,7 +575,7 @@ Details:
 - Its `library[]` is also where Nexus learns which Steam games you own but haven't
   installed: `--library --owned --json` adds them (and Heroic's not-installed Epic / GOG /
   Amazon games) with `installed: false` and an `install_url`; games Steam or Heroic are
-  downloading get `installing: {done, total, paused}`. Cache only, never the network.
+  downloading get `installing: {done, total, paused, phase, rate, eta}` (`phase`: downloading, installing = staging files, preallocating, verifying, paused; `done`/`total` follow the phase; `rate` bytes/s and `eta` seconds only while one app downloads). Cache only, never the network.
 - **Game details** (a Game-db with API v2): ProtonDB tier, play length (HowLongToBeat's,
   or IGDB's when HLTB has none, labelled as such), Steam reviews and release status (Early
   Access and the like) for your own library and wishlist are kept in
@@ -823,8 +825,11 @@ anyway* (`--ignore-safety`). With ClamAV installed, *Scan with ClamAV* (`--clama
 small files as well. It catches the common tricks; it isn't proof.
 
 **Torrent hand-off** (`[torrent]` in config.toml — Transmission's RPC or qBittorrent's Web UI,
-on this machine only): paste a magnet link or pick a `.torrent` on the Install page (or
-`nexus-cli --torrent-add <magnet|file> --auto-install`); the client downloads it into your
+on this machine only): drop a magnet link or a `.torrent` on the window, press Ctrl+V on the
+Install page, or paste it or pick a `.torrent` on the Downloads page (or
+`nexus-cli --torrent-add <magnet|file> --auto-install`). A drop or a paste installs when done
+and its toast has *Undo* (removes the torrent, keeps what downloaded). Dropping a repack folder,
+a game's `.exe` or an installer opens it on the Install page. The client downloads it into your
 repack folder, the page shows its progress, and a finished download installs itself (silent
 install, safety look included). `--torrents` lists them, `--torrent-forget` stops following
 one. Transmission-Qt: Preferences → Remote → *Allow remote access* (Nexus never edits the
@@ -927,7 +932,7 @@ the rare game that needs one. `--doctor` flags any prefix still carrying a winet
   registry, `launch.sh`, the app-menu entry, the Steam shortcut and its `compatdata` link, Heroic's
   entry and prefix. The old copy stays as `<slug>.old-<time>` until you remove it in Storage →
   Clean up. It refuses while the game runs (and while Steam runs, for a game in Steam).
-- **Any Windows game** (Install page → *From an installer…* / *From a game folder…*;
+- **Any Windows game** (Install page → *Not a repack?* → *From an installer* / *From a game folder*;
   `nexus-cli --import <path> [--name …]`). A GOG-style offline installer runs in the game's own
   prefix — silently when it's an Inno Setup one, like repacks — or a folder that already holds
   the game is copied in. It gets the same launch.sh / Steam / Heroic / app-menu treatment as a
@@ -1101,6 +1106,7 @@ list. Flags whose help says *Internal* are the app's own plumbing and may change
 | `--repack-grab SLUG [--auto-install]` | Send a repack's magnet link to your torrent client, and install it when done |
 | `--torrents --all` | Every torrent in the client, not only the ones Nexus added |
 | `--torrent-pause HASH…`, `--torrent-resume HASH…` | Pause / resume torrents |
+| `--torrent-auto-install HASH on\|off` | Turn "install when it finishes" on or off for a download Nexus added (the Install page's "Installs when done" toggle) |
 | `--torrent-remove HASH… [--delete-data]` | Remove torrents, and with `--delete-data` their files |
 | `--torrent-test` | Check that Nexus can reach your torrent client |
 

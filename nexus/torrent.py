@@ -622,6 +622,18 @@ def add(source: str, auto_install: bool = False, s: dict | None = None,
     return {'hash': h, 'name': name}
 
 
+def set_auto_install(h: str, on: bool) -> bool:
+    """Turn "install when it finishes" on or off for a download Nexus added
+    (the Install page's toggle). False for a torrent Nexus doesn't track."""
+    h = check_hash(h)
+    with edit_tracked() as tracked:
+        meta = tracked.get(h)
+        if not isinstance(meta, dict):
+            return False
+        meta['auto_install'] = bool(on)
+        return True
+
+
 _WIN_FOLDER = re.compile(r'^(?:[A-Za-z]:[\\/]|\\\\)')
 
 

@@ -148,7 +148,8 @@ class SteamScan(unittest.TestCase):
         (heroic / 'store' / 'download-manager.json').write_text(json.dumps(
             {'queue': [{'params': {'appName': 'Epic1'}}]}))
         d = steamlib.downloads(self.root, heroic)
-        self.assertEqual(d['steam'], {300: {'done': 0, 'total': 0, 'paused': False}})
+        self.assertEqual({k: d['steam'][300][k] for k in ('done', 'total', 'paused')},
+                         {'done': 0, 'total': 0, 'paused': False})
         self.assertIn(100, d['steam_installed'])
         self.assertIn(200, d['steam_installed'])
         self.assertEqual(d['heroic'], ['Epic1'])
@@ -351,6 +352,215 @@ class HeroicStore(unittest.TestCase):
             games = steamlib.heroic_store_games(cfg)
             self.assertEqual([(g['app_name'], g['install_dir']) for g in games],
                              [('Here', '/g/here')])
+
+
+def _ts(epoch):
+    import time
+    return time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(epoch))
+
+
+@unittest.skipIf(vdf is None, "python-vdf not installed")
+class DownloadProgress(unittest.TestCase):
+    """Phase, percent and speed of a Steam download from fake manifests and a
+    fake logs/content_log.txt in a temp Steam root (never the real one)."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / 'Steam'
+        (self.root / 'steamapps').mkdir(parents=True)
+        (self.root / 'logs').mkdir()
+
+    def manifest(self, appid=10, flags=1026, **bytes_):
+        st = {'appid': str(appid), 'name': 'Game', 'StateFlags': str(flags),
+              'installdir': 'Game', **{k: str(v) for k, v in bytes_.items()}}
+        p = self.root / 'steamapps' / f'appmanifest_{appid}.acf'
+        p.write_text(vdf.dumps({'AppState': st}, pretty=True))
+        return p
+
+    def log(self, *lines, age=0):
+        import time
+        p = self.root / 'logs' / 'content_log.txt'
+        p.write_text("\n".join(lines) + "\n")
+        t = time.time() - age
+        os.utime(p, (t, t))
+
+    def state(self, appid, tokens, at=None):
+        import time
+        return f"[{_ts(at or time.time())}] AppID {appid} App update changed : Running Update,{tokens}"
+
+    def rate(self, mbps, at=None):
+        import time
+        return f"[{_ts(at or time.time())}] Current download rate: {mbps} Mbps"
+
+    def get(self, appid=10):
+        return steamlib.downloads(self.root)['steam'][appid]
+
+    def test_downloading_extrapolates_from_the_rate_under_the_total(self):
+        import time
+        p = self.manifest(BytesDownloaded=1000, BytesToDownload=10_000_000_000,
+                          BytesStaged=0, BytesToStage=20)
+        os.utime(p, (time.time() - 10, time.time() - 10))       # saved 10 s ago
+        self.log(self.state(10, 'Downloading,Staging,', time.time() - 30), self.rate(80))
+        d = self.get()
+        self.assertEqual(d['phase'], 'downloading')
+        self.assertAlmostEqual(d['rate'], 10_000_000, delta=1)            # 80 Mbps
+        self.assertAlmostEqual(d['done'], 1000 + 100_000_000, delta=20_000_000)
+        self.assertGreater(d['eta'], 900)
+        # never reads as finished: capped under the total
+        self.log(self.state(10, 'Downloading,Staging,', time.time() - 30), self.rate(8000))
+        p = self.manifest(BytesDownloaded=9_900_000_000, BytesToDownload=10_000_000_000)
+        os.utime(p, (time.time() - 100, time.time() - 100))
+        self.assertLess(self.get()['done'], 10_000_000_000)
+
+    def test_old_manifest_counts_from_the_state_line_and_stops_when_stale(self):
+        import time
+        p = self.manifest(BytesDownloaded=1000, BytesToDownload=10_000_000_000)
+        os.utime(p, (time.time() - 7200, time.time() - 7200))   # Steam restarted since
+        self.log(self.state(10, 'Downloading,Staging,', time.time() - 20), self.rate(80))
+        d = self.get()
+        self.assertLess(d['done'], 1000 + 10_000_000 * 25)      # ~20 s of rate, not 2 h
+        self.assertGreater(d['eta'], 900)
+        self.log(self.state(10, 'Downloading,Staging,', time.time() - 1000), self.rate(80))
+        d = self.get()
+        self.assertEqual((d['done'], d['eta']), (1000, None))   # too old to extrapolate
+
+    def test_rate_shown_only_with_one_app_downloading(self):
+        self.manifest(10, BytesDownloaded=5, BytesToDownload=1000)
+        self.manifest(11, BytesDownloaded=5, BytesToDownload=1000)
+        self.log(self.state(10, 'Downloading,Staging,'), self.state(11, 'Downloading,Staging,'),
+                 self.rate(80))
+        self.assertEqual((self.get(10)['rate'], self.get(10)['eta']), (0.0, None))
+
+    def test_manifest_phase_bits_work_without_a_log(self):
+        self.manifest(flags=1026 | 0x80000)
+        self.assertEqual(self.get()['phase'], 'preallocating')
+        self.manifest(flags=1026 | 0x800000)
+        self.assertEqual(self.get()['phase'], 'verifying')
+        self.manifest(flags=1026 | 0x200000, BytesDownloaded=9, BytesToDownload=9,
+                      BytesStaged=3, BytesToStage=9)
+        self.assertEqual(self.get()['phase'], 'installing')
+
+    def test_queued_state_1026_takes_the_log_phase(self):
+        self.manifest(flags=1026, BytesDownloaded=0, BytesToDownload=1000)
+        self.log(self.state(10, 'Preallocating,'))
+        self.assertEqual(self.get()['phase'], 'preallocating')
+
+    def test_idle_fully_downloaded_game_is_not_installing(self):
+        self.manifest(flags=2, BytesDownloaded=1000, BytesToDownload=1000,
+                      BytesStaged=0, BytesToStage=1000)
+        self.assertEqual(self.get()['phase'], 'downloading')
+
+    def test_unreadable_log_does_not_break_downloads(self):
+        from unittest import mock
+        self.manifest(BytesDownloaded=5, BytesToDownload=10)
+        self.log(self.state(10, 'Preallocating,'))
+        with mock.patch.object(steamlib, '_read_log', side_effect=PermissionError):
+            self.assertEqual(self.get()['phase'], 'downloading')
+
+    def test_old_rate_and_zero_rate_give_the_manifest_numbers(self):
+        import time
+        self.manifest(BytesDownloaded=500, BytesToDownload=1000)
+        self.log(self.state(10, 'Downloading,Staging,'), self.rate(50, time.time() - 600))
+        self.assertEqual((self.get()['done'], self.get()['rate']), (500, 0.0))
+        self.log(self.state(10, 'Downloading,Staging,'), self.rate('0.000'))
+        self.assertEqual(self.get()['done'], 500)
+
+    def test_staging_commits_show_staged_progress_not_a_full_bar(self):
+        self.manifest(BytesDownloaded=1000, BytesToDownload=1000,
+                      BytesStaged=250, BytesToStage=1000)
+        for tokens in ('Staging,', 'Committing,', 'Running Script,'):
+            self.log(self.state(10, tokens))
+            d = self.get()
+            self.assertEqual((d['phase'], d['done'], d['total']), ('installing', 250, 1000))
+
+    def test_staging_is_found_from_the_manifest_without_a_log(self):
+        self.manifest(flags=1026 | 0x100, BytesDownloaded=1000, BytesToDownload=1000,
+                      BytesStaged=10, BytesToStage=1000)
+        self.assertEqual(self.get()['phase'], 'installing')      # no log file at all
+
+    def test_preallocating_and_verifying_have_no_figures(self):
+        self.manifest(BytesDownloaded=0, BytesToDownload=1000)
+        for tokens, phase in (('Preallocating,', 'preallocating'),
+                              ('Verifying Installed,', 'verifying'),
+                              ('Verifying Staged,', 'verifying')):
+            self.log(self.state(10, tokens))
+            d = self.get()
+            self.assertEqual((d['phase'], d['total']), (phase, 0))
+
+    def test_paused_by_flag_or_log(self):
+        self.manifest(flags=1026 | 0x200, BytesDownloaded=5, BytesToDownload=10)
+        self.log(self.state(10, 'Downloading,Staging,'))
+        self.assertEqual((self.get()['phase'], self.get()['paused']), ('paused', True))
+        self.manifest(BytesDownloaded=5, BytesToDownload=10)
+        self.log(self.state(10, 'Downloading,Staging,Stopping,'))
+        self.assertTrue(self.get()['paused'])
+
+    def test_newest_line_per_app_wins_and_other_apps_are_ignored(self):
+        self.manifest(10, BytesDownloaded=0, BytesToDownload=1000)
+        self.log(self.state(10, 'Preallocating,'), self.state(11, 'Verifying Staged,'),
+                 self.state(10, 'Downloading,Staging,'), self.state(110, 'Committing,'))
+        self.assertEqual(self.get(10)['phase'], 'downloading')
+        self.log(self.state(10, 'Downloading,Staging,'), self.state(10, ''))
+        self.assertEqual(self.get(10)['phase'], 'downloading')   # None: the manifest decides
+        self.log(f"[{_ts(1)}] AppID 10 Shader update changed : Running Update,Committing,")
+        self.assertEqual(self.get(10)['phase'], 'downloading')   # only "App update" lines count
+
+    def test_stale_log_or_not_updating_manifest_does_not_override(self):
+        self.manifest(BytesDownloaded=0, BytesToDownload=1000)
+        self.log(self.state(10, 'Preallocating,'), age=3600)     # Steam is not running
+        self.assertEqual(self.get()['phase'], 'downloading')
+        self.log(self.state(10, 'Preallocating,'))
+        self.manifest(flags=0x2, BytesDownloaded=0, BytesToDownload=1000)   # not updating
+        self.assertEqual(self.get()['phase'], 'downloading')
+
+    def test_log_is_read_from_the_tail_and_then_only_what_was_appended(self):
+        self.manifest(BytesDownloaded=0, BytesToDownload=1000)
+        noise = ["[2026-01-01 00:00:00] stats: " + "x" * 80] * 6000          # ~500 KB
+        self.log(self.state(10, 'Preallocating,'), *noise)
+        self.assertEqual(self.get()['phase'], 'downloading')      # that line is out of the window
+        p = self.root / 'logs' / 'content_log.txt'
+        with open(p, 'a') as f:
+            f.write(self.state(10, 'Verifying Installed,') + "\n")
+            f.write("[2026-01-01 00:00:00] AppID 10 App update changed : Running Update,Comm")  # half a line
+        self.assertEqual(self.get()['phase'], 'verifying')
+        with open(p, 'a') as f:
+            f.write("itting,\n")
+        c = steamlib._log_cache[str(p)]
+        self.assertLess(c['pos'], p.stat().st_size)               # the partial line waits
+        self.assertEqual(self.get()['phase'], 'installing')
+        self.assertEqual(c['pos'], p.stat().st_size)
+
+    def test_scan_installing_uses_the_same_progress(self):
+        self.manifest(BytesDownloaded=1000, BytesToDownload=1000,
+                      BytesStaged=500, BytesToStage=1000)
+        self.log(self.state(10, 'Staging,'))
+        g = steamlib.scan(self.root, installing=True)[0]
+        self.assertEqual((g['installing']['phase'], g['installing']['done']), ('installing', 500))
+
+
+class SteamInstallText(unittest.TestCase):
+    def test_wording_per_phase(self):
+        from nexus.gui.fmt import steam_install_text as t
+        from nexus.gui.gameinfo import install_fraction, play_label
+        self.assertEqual(t({'phase': 'preallocating', 'done': 0, 'total': 0}), "Preallocating")
+        self.assertEqual(t({'phase': 'verifying', 'total': 0}), "Verifying")
+        self.assertEqual(t({'phase': 'paused', 'paused': True, 'done': 1, 'total': 2}), "Paused")
+        self.assertEqual(t({'phase': 'installing', 'done': 600, 'total': 1000}),
+                         "Installing files 60%")
+        self.assertEqual(t({'phase': 'downloading', 'done': 420, 'total': 1000,
+                            'rate': 8_100_000, 'eta': 720}),
+                         "Downloading 42% · 8.1 MB/s · about 12 min left")
+        self.assertEqual(t({'phase': 'downloading', 'done': 420, 'total': 1000}),
+                         "Downloading 42%")
+        self.assertEqual(t({'done': 1, 'total': 4}), "Downloading 25%")   # an old-style dict
+        g = {'installed': False, 'installing': {'phase': 'installing', 'done': 5, 'total': 10}}
+        self.assertEqual(play_label(g), "Installing files 50%")
+        g['installing'] = {'phase': 'verifying', 'done': 0, 'total': 0}
+        self.assertEqual(play_label(g), "Verifying")
+        self.assertIsNone(install_fraction(g))
+
 
 if __name__ == '__main__':
     unittest.main()

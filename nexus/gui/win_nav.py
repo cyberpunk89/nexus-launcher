@@ -115,6 +115,7 @@ class NavigationMixin:
         if self.input.mode in ('keyboard', 'pad') and not self._theatre:
             self._page_focus.start()            # keys/pad: land somewhere on the new page
         self._sync_presence()                   # friends' presence only while Home shows
+        self._sync_snow()                       # the Stage's snow falls on Home only
 
     def _focus_new_page(self):
         f = QApplication.focusWidget()

@@ -109,6 +109,10 @@ SPECS = (
                feeds=('insights', 'library'), group='stats'),
     WidgetSpec('spacemap', "Where your space goes", ('wide', 'full'), 'wide', True,
                feeds=('insights', 'library'), grows=True, group='stats'),
+    # Advent picks (w-178): Add widgets only; leaves Home outside 1-24 December.
+    WidgetSpec('advent', "Advent picks", ('wide', 'full'), 'wide', True,
+               feeds=('midnight', 'library'), group='play',
+               note="Doors 1-24 December, one game a day"),
 )
 SPEC = {s.kind: s for s in SPECS}
 

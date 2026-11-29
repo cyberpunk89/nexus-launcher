@@ -91,6 +91,13 @@ def _about(seconds) -> str:
     return text if text.startswith("under") else f"about {text}"
 
 
+def state_text(c: dict) -> str:
+    """The card's state as one line, as the Downloads page lists it:
+    "Downloading · 9.2 GB of 22 GB · ↓ 14 MB/s · Download done in about 15 min"."""
+    what, fig, _tag = state_line(c)
+    return " · ".join(x for x in (what, fig, eta_line(c)) if x)
+
+
 def eta_line(c: dict) -> str:
     """The pipeline's ETA: one figure across the stages left once an install
     was recorded (`eta_all`: "Done in about 25 min, est."); before that the

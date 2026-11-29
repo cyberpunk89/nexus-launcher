@@ -326,13 +326,15 @@ class InstallPages(unittest.TestCase):
             page = self.install_page()
             page.open(dict(self.CONFIG, install_base=r'C:\Program Files\Games'))
             cmd = page._command(r'D:\Downloads\Game', '')
-        for w in (page.pg_default, page.deps, page.heroic):
+        for w in (page.pg_default, page.pg_row, page.deps, page.deps_row, page.heroic):
             self.assertTrue(w.isHidden(), w)
-        self.assertEqual(page.desktop.text(), "Start Menu shortcut")
+        self.assertEqual(page.desktop.text(), "Start Menu")
+        self.assertEqual(page.desktop.accessibleName(), "Start Menu shortcut")
         self.assertNotIn('--use-protongen-default', cmd)
         self.assertNotIn('--deps', cmd)
         self.assertFalse(page.base_note.isHidden())
         self.assertIn(r"C:\Program Files\Games: it's in Program Files", page.base_note.text())
+        self.assertEqual(page.add_cards['folder'].note.text(), "Added where it is")
 
     def test_install_page_on_linux(self):
         with linux(), mock.patch.object(install, 'protongen_has_default', return_value=True), \
@@ -340,10 +342,80 @@ class InstallPages(unittest.TestCase):
             page = self.install_page()
             page.open(self.CONFIG)
             cmd = page._command('/r/Game', '')
-        for w in (page.pg_default, page.deps, page.heroic):
+        for w in (page.pg_default, page.pg_row, page.deps, page.deps_row, page.heroic):
             self.assertFalse(w.isHidden(), w)
+        self.assertEqual(page.desktop.text(), "App menu")
+        self.assertEqual(page.desktop.accessibleName(), "Add to the app menu")
         self.assertIn('--use-protongen-default', cmd)
         self.assertTrue(page.base_note.isHidden())
+        self.assertEqual(page.add_cards['folder'].note.text(), "Copied into its own prefix")
+
+    def opened(self, config=None, pg=False):
+        with mock.patch.object(install, 'protongen_has_default', return_value=pg), \
+                mock.patch.object(platform, 'install_base_warnings', return_value=[]):
+            page = self.install_page()
+            page.open(config or self.CONFIG)
+        return page
+
+    def test_golden_argv_linux(self):
+        """The install command line, option by option (what the panel's
+        chips and switches must keep producing)."""
+        with linux():
+            page = self.opened()
+            page.show()                              # checks that read isVisible()
+            base = ['--yes', '--log', '--defer-steam']
+            self.assertEqual(nx.cli_args(page._command('/r/G', '')), ['/r/G'] + base)
+            for w in (page.steam, page.heroic, page.desktop, page.artwork):
+                w.setChecked(not w.isChecked())
+            page.silent.setChecked(False)
+            for w in (page.verify, page.import_save, page.skipmem, page.skipdisk,
+                      page.pg_default):
+                w.setChecked(True)
+            page.deps.setText('vcrun2019')
+            self.assertEqual(
+                nx.cli_args(page._command('/r/G', 'My Game')),
+                ['/r/G'] + base + ['--name', 'My Game', '--interactive', '--deps', 'vcrun2019',
+                 '--verify', '--skip-mem-check', '--skip-disk-check', '--import-save',
+                 '--use-protongen-default', '--no-steam', '--no-heroic', '--no-desktop',
+                 '--no-artwork'])
+            self.assertEqual(
+                nx.cli_args(page._command('/g/Folder', '', imported=True)),
+                ['--import', '/g/Folder'] + base + ['--interactive', '--deps', 'vcrun2019',
+                 '--use-protongen-default', '--no-steam', '--no-heroic', '--no-desktop',
+                 '--no-artwork'])
+            page.pick_exe('/w/drive_c/X/X.exe')
+            page.in_prefix.setVisible(True)
+            page.in_prefix.setChecked(True)
+            page.silent.setChecked(True)
+            sent = Calls()
+            page.submit.connect(lambda cmd, name, slug: sent.add(cmd))
+            page._go()
+            self.assertEqual(
+                nx.cli_args(sent[0][0]),
+                ['--add-exe', '/w/drive_c/X/X.exe'] + base + ['--in-prefix', '--deps', 'vcrun2019',
+                 '--use-protongen-default', '--no-steam', '--no-heroic', '--no-desktop',
+                 '--no-artwork'])
+
+    def test_golden_argv_linux_ignore_safety(self):
+        with linux():
+            page = self.opened()
+            page.show()
+            page._pick('/r/G', 'G')
+            page._safety_done('/r/G', {'verdict': 'danger', 'findings': []})
+            page.safety_ok.setChecked(True)
+            sent = Calls()
+            page.submit.connect(lambda cmd, name, slug: sent.add(cmd))
+            page._go()
+        self.assertEqual(nx.cli_args(sent[0][0]),
+                         ['/r/G', '--yes', '--log', '--defer-steam', '--ignore-safety'])
+
+    def test_golden_argv_windows(self):
+        with windows():
+            page = self.opened()
+            base = ['--yes', '--log', '--defer-steam', '--no-heroic']
+            self.assertEqual(nx.cli_args(page._command(r'D:\G', '')), [r'D:\G'] + base)
+            self.assertEqual(nx.cli_args(page._command(r'D:\G', '', imported=True)),
+                             ['--import', r'D:\G'] + base)
 
     def test_install_base_default_comes_from_the_platform(self):
         self.assertEqual(nx.INSTALL_BASE_DEFAULT,
@@ -578,7 +650,8 @@ class SettingsCategories(unittest.TestCase):
         # w-150: "Read Steam's game log" is a Linux-only row (steam_log feature);
         # w-151: "Estimate play from play-time totals" is on both editions;
         # w-168: "Go back to <version>" is on both, shown on Linux only
-        self.assertEqual(len(page.rows), 80 + features.has('steam_log'))
+        # w-177: Snowfall (Appearance)
+        self.assertEqual(len(page.rows), 81 + features.has('steam_log'))
         self.assertEqual(sorted(page.rows.values(), key=id), sorted(rows, key=id))
         for key, row in page.rows.items():
             cat, _, short = key.partition('.')

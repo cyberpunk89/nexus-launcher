@@ -11,7 +11,8 @@ from nexus import platform, winfocus
 
 from .art import anim_ms
 from .common import alive
-from .theme import G, GLYPHS
+from .snow import snow_mode, SnowLayer
+from .theme import G, GLYPHS, LOOK
 
 # Settings > Controls "Start Nexus in Theatre: On a TV": a screen this big or
 # bigger. EDID sizes outside 10-120" are made up (projectors report 0, some
@@ -80,17 +81,52 @@ class ControllerMixin:
         self.background.set_ribbon(self.prefs.controls['ribbon_motion'] if on else 'off',
                                    self.prefs.controls['ribbon_classic'])
         self.background.set_ribbon_awake(on and self._ribbon_awake())
+        self._sync_snow()
+
+    def _window_awake(self) -> bool:
+        """The app is active and not minimized, and no game runs or starts:
+        the common ground for everything that moves on its own."""
+        return bool(getattr(self, '_app_active', True) and not self.isMinimized()
+                    and not self._playing and not self._launching)
+
+    def _theatre_clear(self) -> bool:
+        """Nothing sits over Theatre's content: no screensaver, details,
+        search, reader, quick menu or sheet."""
+        th = self.theatre
+        return bool(not self.attract.running and not th.details.isVisible()
+                    and not (th.search.isVisible() or th.reader.isVisible()
+                             or self.quick.isVisible() or self._open_sheet() is not None))
 
     def _ribbon_awake(self) -> bool:
         """Whether 'Moving' may run: the app is active, no game runs or starts,
         the screensaver is off, and the Ribbon itself shows (no page over it)."""
         th = self.theatre
-        return bool(getattr(self, '_app_active', True) and not self.isMinimized()
-                    and not self._playing and not self._launching
-                    and not self.attract.running
-                    and th.pages.currentWidget() is th.ribbon and not th.details.isVisible()
-                    and not (th.search.isVisible() or th.reader.isVisible()
-                             or self.quick.isVisible() or self._open_sheet() is not None))
+        return bool(self._window_awake() and self._theatre_clear()
+                    and th.pages.currentWidget() is th.ribbon)
+
+    def _sync_snow(self):
+        """Snowfall (w-177): the Stage's layer on desk Home, Theatre's over its
+        content. Each host's say-so goes to its layer, which owns the rest."""
+        theatre_layer = getattr(self, '_snow_theatre', None)
+        dash = getattr(self, 'dashboard', None)
+        if theatre_layer is None or dash is None:
+            return
+        art_w = dash.stage.art
+        if not alive(self._snow_stage) or self._snow_stage.parent() is not art_w:
+            self._snow_stage = SnowLayer(art_w, fade=0.4, clip=True)
+        awake = self._window_awake()
+        stage_awake = (awake and not self._theatre and self.current() == self.HOME
+                       and art_w.isVisible() and self._open_sheet() is None
+                       and self._open_modal() is None)
+        clear = self._theatre_clear() and self._open_modal() is None
+        theatre_awake = awake and self._theatre and clear
+        theatre_over = self._theatre and not clear           # something sits over Theatre
+        motion, glow, contrast = anim_ms(1) > 0, LOOK['glow'], LOOK['contrast']
+        for layer, host_awake in ((self._snow_stage, stage_awake),
+                                  (theatre_layer, theatre_awake)):
+            mode = snow_mode(LOOK['snow'], host_awake, motion=motion, glow=glow,
+                             contrast=contrast)
+            layer.set_mode('none' if layer is theatre_layer and theatre_over else mode)
 
     def _ribbon_app_state(self, state):
         self._app_active = state == Qt.ApplicationState.ApplicationActive

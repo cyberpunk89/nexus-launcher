@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import time
+from datetime import date
 
 from PyQt6.QtCore import pyqtSignal, QObject, QRectF, Qt, QTimer
 from PyQt6.QtGui import QFont, QIcon, QPainter, QPixmap
@@ -17,8 +18,9 @@ from nexus.features import has
 from nexus.instance import INSTANCE, INSTANCE_MAX
 from nexus.report import crash
 
+from . import seasons
 from .common import (_REPO, APPLICATIONS_DIR, DATA_DIR, DESKTOP_PATH, ICON_PATH,
-    LEGACY_DESKTOP, LOGO_SVG)
+    LEGACY_DESKTOP, LOGO_SVG, alive)
 from .theme import apply_appearance, build_stylesheet, FONTS, FS, resolve_fonts, scaled
 
 
@@ -345,7 +347,9 @@ def main():
     # window rules for app-id="nexus".
     app.setDesktopFileName(NX.APP_ID)
     resolve_fonts()                       # before anything reads FONTS.ui
-    apply_appearance(LibraryPrefs().appearance)   # colours before the stylesheet
+    prefs = LibraryPrefs()
+    look_back = seasons.settle_prefs(prefs, date.today())   # w-176: before the stylesheet,
+    apply_appearance(prefs.appearance)            # so the restore costs no second restyle
     base = QFont(FONTS.ui)
     base.setPixelSize(scaled(FS['sm']))
     app.setFont(base)
@@ -364,6 +368,8 @@ def main():
     app.popup_rounder.install(app)
     install_excepthook(win)
     win.setWindowIcon(QIcon(icon))
+    if look_back:
+        QTimer.singleShot(1200, lambda: alive(win) and win.toast(seasons.RESTORED_TEXT))
     if "--hidden" not in argv or win.tray is None:    # --hidden: start in the tray
         win.show()
     QTimer.singleShot(0, win.ctrl.open)       # controllers once the window is up

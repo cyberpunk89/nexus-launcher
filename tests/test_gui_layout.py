@@ -2255,5 +2255,115 @@ class ProtongenDefault(unittest.TestCase):
         self.assertNotIn('pg-default', [a.key for a in nx.game_actions(steam)])
 
 
+@unittest.skipIf(nx is None, "PyQt6 not available")
+class InstallLayout(unittest.TestCase):
+    """The Install page shell (w-171): two lanes, a drop zone, ready cards."""
+
+    def test_new_selectors_exist(self):
+        qss = nx.build_stylesheet()
+        for sel in ('#DropZone', '#DropZone[hover="true"]', '#Eyebrow', '#PageHeading',
+                    '#IconTile', '#SkeletonCard', 'QPushButton#PanelTitle',
+                    'QFrame#RailBar[state="ok"]', 'QFrame#RailBar[state="danger"]',
+                    'QFrame#RailBar[state="current"]', 'QLabel#RailLabel[state="warn"]'):
+            self.assertIn(sel, qss)
+        self.assertEqual(nx.G['lock'], '\ue10b')
+        self.assertEqual(nx.G['package'], '\ue129')
+
+    def page(self, width, height=900, cands=3):
+        p = nx.InstallPage()
+        self.addCleanup(p.deleteLater)
+        p.resize(width, height)
+        p.show()
+        with patch_gui('cli_json', lambda *a, **k: None):
+            p._scanned({'candidates': [
+                {'name': f'Game {n}', 'path': f'/d/{n}', 'size_bytes': 10 ** 9, 'mtime': 1e9 + n}
+                for n in range(cands)], 'scan_dirs': ['/d']}, '')
+        QApplication.processEvents()
+        return p
+
+    @staticmethod
+    def at(w, root):
+        return w.mapTo(root, QPoint(0, 0))
+
+    def cards(self, p):
+        return [p.scan_flow.itemAt(i).widget() for i in range(p.scan_flow.count())]
+
+    def test_two_lanes_at_1440_and_1100(self):
+        for width, cols in ((1440, 3), (1100, 2)):
+            p = self.page(width)
+            self.assertGreater(self.at(p.panel, p).x(), self.at(p.drop_zone, p).x() + 300, width)
+            self.assertEqual(p.panel.width(), 400, width)
+            self.assertEqual(self.at(p.panel, p).y(), self.at(p.drop_zone, p).y(), width)
+            self.assertLess(self.at(p.other, p).y() + p.other.height(),
+                            p.height() + p.scroll.verticalScrollBar().maximum() + 1)
+            self.assertLessEqual(self.at(p.drop_zone, p).x() + p.drop_zone.width(),
+                                 self.at(p.panel, p).x(), width)
+            cs = self.cards(p)
+            self.assertEqual(len({self.at(c, p).y() for c in cs[:cols]}), 1, width)
+            self.assertEqual(len(cs), 3)
+            if cols == 2:
+                self.assertGreater(self.at(cs[2], p).y(), self.at(cs[0], p).y())
+            self.assertEqual(p.scroll.horizontalScrollBar().maximum(), 0, width)
+
+    def test_stacked_at_1000_and_760(self):
+        for width, cols in ((1000, 3), (760, 2)):
+            p = self.page(width, 1400)
+            ys = [self.at(w, p).y() for w in (p.drop_zone, p.repack_box, p.panel, p.other)]
+            self.assertEqual(ys, sorted(ys), width)
+            self.assertEqual(len(set(ys)), 4, width)
+            self.assertEqual(p.panel.width(), p.drop_zone.width(), width)
+            cs = self.cards(p)
+            self.assertEqual(len({self.at(c, p).y() for c in cs[:cols]}), 1, width)
+            if cols == 2:
+                self.assertGreater(self.at(cs[2], p).y(), self.at(cs[0], p).y())
+            self.assertEqual(p.scroll.horizontalScrollBar().maximum(), 0, width)
+        rows = [p.add_cards[k] for k in ('exe', 'installer', 'folder')]
+        self.assertEqual(len({self.at(r, p).x() for r in rows}), 1)       # one per line at 760
+        self.assertEqual(len({self.at(r, p).y() for r in rows}), 3)
+
+    def warned(self, width, height, findings=3):
+        """The page with a repack picked and a warn verdict of `findings`."""
+        p = self.page(width, height)
+        with patch_gui('cli_json', lambda *a, **k: None):
+            p._pick('/d/hp', 'Hollow Pines')
+        p._detected_now(('/d/hp', ''), {'name': 'Hollow Pines', 'size_bytes': 18.4e9,
+                                         'original_bytes': 31e9, 'free_bytes': 212e9,
+                                         'install_dir': '/home/u/Games/hp', 'eta_s': 540})
+        p._safety_done('/d/hp', {'verdict': 'warn', 'findings': [
+            {'file': f'lib{n}.dll', 'why': 'not in a normal repack', 'level': 'warn'}
+            for n in range(findings)]})
+        QApplication.processEvents()
+        return p
+
+    def test_install_button_in_view_at_1440x900(self):
+        p = self.warned(1440, 840, findings=5)         # the page under a 60 px bar of a 900 px window
+        self.assertFalse(p.more.is_open)
+        bottom = p.btn_go.mapTo(p, p.btn_go.rect().bottomLeft()).y()
+        self.assertLessEqual(bottom, p.scroll.viewport().height())
+        self.assertEqual(p.safety.text().count("<br>•"), 3)             # capped, with Show all
+
+    def test_panel_fits_one_scroll_when_stacked(self):
+        for width in (760, 1000):
+            p = self.warned(width, 740)
+            self.assertLessEqual(p.panel.height(), p.scroll.viewport().height(), width)
+
+    def test_other_rows_share_a_line_when_there_is_room(self):
+        p = self.page(1440)
+        rows = [p.add_cards[k] for k in ('exe', 'installer', 'folder')]
+        self.assertEqual(len({self.at(r, p).y() for r in rows}), 1)
+
+    def test_drop_zone_puts_browse_under_the_text_when_narrow(self):
+        z = nx.install.DropZone()
+        self.addCleanup(z.deleteLater)
+        z.set_text("Drop a repack folder", "Or paste with Ctrl+V.")
+        z.resize(700, 120)
+        z.show()
+        QApplication.processEvents()
+        self.assertGreater(self.at(z.browse_btn, z).x(), self.at(z.title, z).x() + 100)
+        z.resize(480, 160)
+        QApplication.processEvents()
+        self.assertGreater(self.at(z.browse_btn, z).y(), self.at(z.sub, z).y())
+
+
 def tearDownModule():
     check_no_leaked_windows()

@@ -1,0 +1,229 @@
+"""Seasons (w-176): the date table with its year wrap, the saved `season`
+block, the offer once per season and the restore only when the look is
+unchanged. Dates are always passed in: nothing here reads the clock."""
+
+import os
+import tempfile
+import unittest
+from datetime import date
+from pathlib import Path
+
+try:
+    from test_gui_layout import nx, flush_deletes
+except ImportError:             # run as tests.<module>
+    from tests.test_gui_layout import nx, flush_deletes
+from tests.patching import set_gui  # noqa: E402
+
+from nexus.gui import seasons  # noqa: E402
+from nexus.gui.theme import APPEARANCE_DEFAULT, normalize_appearance, PRESETS  # noqa: E402
+
+FESTIVE = seasons.season_look(seasons.SEASONS[0])
+OWN = seasons.look_part(normalize_appearance({}))      # the default Rose Pine look
+EMPTY = seasons.clean_season(None)
+
+
+class Table(unittest.TestCase):
+    def test_window_spans_the_new_year(self):
+        for d, inside in ((date(2026, 11, 30), False), (date(2026, 12, 1), True),
+                          (date(2026, 12, 31), True), (date(2027, 1, 1), True),
+                          (date(2027, 1, 6), True), (date(2027, 1, 7), False),
+                          (date(2027, 7, 1), False)):
+            self.assertEqual(seasons.current(d) is not None, inside, d)
+
+    def test_key_is_the_year_it_starts_in(self):
+        s = seasons.SEASONS[0]
+        self.assertEqual(seasons.season_key(s, date(2026, 12, 1)), 2026)
+        self.assertEqual(seasons.season_key(s, date(2026, 12, 31)), 2026)
+        self.assertEqual(seasons.season_key(s, date(2027, 1, 3)), 2026)
+        self.assertEqual(seasons.season_key(s, date(2027, 1, 6)), 2026)
+        self.assertEqual(seasons.season_key(s, date(2027, 12, 1)), 2027)
+
+    def test_the_look_is_a_real_preset(self):
+        self.assertIn(seasons.SEASONS[0].look, PRESETS)
+        self.assertTrue(FESTIVE['snow'])
+
+
+class Block(unittest.TestCase):
+    def test_old_and_junk_blocks_are_empty(self):
+        for raw in (None, 'x', 5, [], {}, {'offered': 'soon', 'restore': 3},
+                    {'offered': True}):
+            self.assertEqual(seasons.clean_season(raw),
+                             {'offered': None, 'restore': None, 'applied': None}, raw)
+
+    def test_a_restore_needs_its_applied_look(self):
+        self.assertIsNone(seasons.clean_season({'restore': OWN})['restore'])
+        got = seasons.clean_season({'offered': 2026, 'restore': OWN, 'applied': FESTIVE})
+        self.assertEqual(got, {'offered': 2026, 'restore': OWN, 'applied': FESTIVE})
+
+    def test_bad_values_in_a_look_fall_back_to_defaults(self):
+        got = seasons.clean_season({'restore': {'theme': 'nope', 'snow': 'yes'},
+                                    'applied': FESTIVE})
+        self.assertEqual(got['restore'], OWN)
+
+    def test_prefs_load_without_a_season_and_round_trip_it(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'library.json'
+            path.write_text('{"view": "home"}')
+            prefs = nx.LibraryPrefs.__new__(nx.LibraryPrefs)
+            prefs.PATH = path
+            prefs.__init__()
+            self.assertEqual(prefs.season, EMPTY)
+            prefs.season = {'offered': 2026, 'restore': OWN, 'applied': FESTIVE}
+            prefs.save()
+            prefs2 = nx.LibraryPrefs.__new__(nx.LibraryPrefs)
+            prefs2.PATH = path
+            prefs2.__init__()
+            self.assertEqual(prefs2.season, prefs.season)
+
+
+class Offer(unittest.TestCase):
+    DEC = date(2026, 12, 3)
+
+    def test_offered_in_the_window_only(self):
+        self.assertIsNotNone(seasons.should_offer(EMPTY, {}, self.DEC))
+        self.assertIsNone(seasons.should_offer(EMPTY, {}, date(2026, 11, 30)))
+        self.assertIsNone(seasons.should_offer(EMPTY, {}, date(2027, 1, 7)))
+
+    def test_once_per_season_across_the_new_year(self):
+        block = {**EMPTY, 'offered': 2026}
+        self.assertIsNone(seasons.should_offer(block, {}, self.DEC))
+        self.assertIsNone(seasons.should_offer(block, {}, date(2027, 1, 4)))
+        self.assertIsNotNone(seasons.should_offer(block, {}, date(2027, 12, 2)))
+
+    def test_not_over_the_festive_look_already(self):
+        self.assertIsNone(seasons.should_offer(EMPTY, PRESETS['festive'][1], self.DEC))
+
+    def test_try_keeps_the_own_look_and_what_it_applied(self):
+        s = seasons.current(self.DEC)
+        own = {**APPEARANCE_DEFAULT, 'theme': 'moon', 'scale': 1.15}
+        got = seasons.after_try(EMPTY, own, s, self.DEC)
+        self.assertEqual(got['offered'], 2026)
+        self.assertEqual(got['restore']['theme'], 'moon')
+        self.assertNotIn('scale', got['restore'])           # Size isn't part of a Look
+        self.assertEqual(got['applied'], FESTIVE)
+
+    def test_text_names_the_end(self):
+        t = seasons.offer_text(seasons.SEASONS[0])
+        self.assertIn("6 January", t)
+        self.assertIn("Your own look comes back", t)
+        self.assertNotIn("December", t)            # also shown 1-6 January
+
+
+class Restore(unittest.TestCase):
+    BLOCK = {'offered': 2026, 'restore': OWN, 'applied': FESTIVE}
+    FESTIVE_AP = {**APPEARANCE_DEFAULT, **PRESETS['festive'][1]}
+
+    def test_nothing_during_the_season(self):
+        out, ap, back = seasons.settle(self.BLOCK, self.FESTIVE_AP, date(2027, 1, 6))
+        self.assertEqual((out, ap, back), (self.BLOCK, None, False))
+
+    def test_comes_back_on_7_january_when_unchanged(self):
+        out, ap, back = seasons.settle(self.BLOCK, self.FESTIVE_AP, date(2027, 1, 7))
+        self.assertTrue(back)
+        self.assertEqual(seasons.look_part(ap), OWN)
+        self.assertEqual(ap['scale'], self.FESTIVE_AP['scale'])
+        self.assertIsNone(out['restore'])
+        self.assertEqual(out['offered'], 2026)              # no new offer this season
+
+    def test_a_look_the_user_changed_stays(self):
+        changed = {**self.FESTIVE_AP, 'accent': 'gold'}
+        out, ap, back = seasons.settle(self.BLOCK, changed, date(2027, 1, 7))
+        self.assertEqual((ap, back), (None, False))
+        self.assertEqual((out['restore'], out['applied']), (None, None))
+
+    def test_a_later_season_also_restores(self):
+        _, ap, back = seasons.settle(self.BLOCK, self.FESTIVE_AP, date(2027, 12, 2))
+        self.assertTrue(back)
+
+    def test_settle_prefs_saves_once_and_only_when_it_changed(self):
+        class Prefs:
+            saved = 0
+            season = dict(Restore.BLOCK)
+            appearance = dict(Restore.FESTIVE_AP)
+
+            def save(self):
+                self.saved += 1
+        p = Prefs()
+        self.assertFalse(seasons.settle_prefs(p, date(2026, 12, 20)))
+        self.assertEqual(p.saved, 0)
+        self.assertTrue(seasons.settle_prefs(p, date(2027, 2, 1)))
+        self.assertEqual((p.saved, seasons.look_part(p.appearance)), (1, OWN))
+        self.assertFalse(seasons.settle_prefs(p, date(2027, 2, 2)))
+        self.assertEqual(p.saved, 1)
+
+
+@unittest.skipIf(nx is None, "PyQt6 not installed")
+class Window(unittest.TestCase):
+    """The offer in the real window, offscreen: once, and Try it restyles once."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._saved = (nx.cli_json, nx.LibraryPrefs.save, nx.CliQuery)
+        set_gui('cli_json', lambda *a, **k: None)
+        set_gui('CliQuery', lambda *a, **k: None)
+        nx.LibraryPrefs.save = lambda self: None
+        cls.win = nx.MainWindow()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.win.close()
+        cls.win.deleteLater()
+        flush_deletes()
+        del cls.win
+        set_gui('cli_json', cls._saved[0])
+        nx.LibraryPrefs.save = cls._saved[1]
+        set_gui('CliQuery', cls._saved[2])
+
+    def setUp(self):
+        self.win.prefs.season = dict(EMPTY)
+        self.win.prefs.appearance = normalize_appearance({})
+        self.win._theatre = False
+        self.toasts = []
+        self.win.toast = lambda text, kind='info', action=None, timeout=0: \
+            self.toasts.append((text, action, timeout))
+        self.restyles = []
+        self.win.set_appearance = lambda ap, save=True: self.restyles.append(ap)
+
+    def tearDown(self):
+        del self.win.toast, self.win.set_appearance
+
+    def test_no_offer_in_tests_start_up(self):
+        # _start only schedules it when NEXUS_NO_SETUP is unset; the sandbox sets it
+        self.assertTrue(os.environ.get('NEXUS_NO_SETUP'))
+
+    def test_offers_once_with_two_answers_and_no_timeout(self):
+        self.assertTrue(self.win.offer_season(date(2026, 12, 3)))
+        self.assertFalse(self.win.offer_season(date(2026, 12, 4)))
+        self.assertEqual(len(self.toasts), 1)
+        text, actions, timeout = self.toasts[0]
+        self.assertEqual([a[0] for a in actions], ["Try it", "Not this year"])
+        self.assertEqual(timeout, 0)
+        self.assertEqual(self.win.prefs.season['offered'], 2026)
+        self.assertEqual(self.restyles, [])                 # nothing changes until the click
+
+    def test_no_offer_outside_the_window_or_in_theatre(self):
+        self.assertFalse(self.win.offer_season(date(2026, 11, 20)))
+        self.win._theatre = True
+        self.assertFalse(self.win.offer_season(date(2026, 12, 3)))
+        self.assertEqual(self.toasts, [])
+        self.assertIsNone(self.win.prefs.season['offered'])  # asked again next start
+
+    def test_try_it_restyles_once_and_keeps_the_own_look(self):
+        self.win.offer_season(date(2026, 12, 3))
+        dict(self.toasts[0][1])["Try it"]()
+        self.assertEqual(len(self.restyles), 1)
+        self.assertEqual(seasons.look_part(normalize_appearance(self.restyles[0])), FESTIVE)
+        block = self.win.prefs.season
+        self.assertEqual(block['restore'], OWN)
+        self.assertEqual(block['applied'], FESTIVE)
+
+    def test_not_this_year_changes_nothing(self):
+        self.win.offer_season(date(2026, 12, 3))
+        dict(self.toasts[0][1])["Not this year"]()
+        self.assertEqual(self.restyles, [])
+        self.assertIsNone(self.win.prefs.season['restore'])
+        self.assertFalse(self.win.offer_season(date(2026, 12, 20)))
+
+
+if __name__ == '__main__':
+    unittest.main()

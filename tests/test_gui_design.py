@@ -1801,7 +1801,7 @@ class Appearance(unittest.TestCase):
                          (nx.ACCENTS['teal'],) * 2)              # dark: as picked
 
     def test_presets_are_valid_looks(self):
-        self.assertTrue(3 <= len(nx.PRESETS) <= 6)
+        self.assertTrue(3 <= len(nx.PRESETS) <= 8)
         for key, (name, look) in nx.PRESETS.items():
             self.assertEqual(set(look), set(nx.PRESET_KEYS), key)
             ap = nx.normalize_appearance({**nx.APPEARANCE_DEFAULT, **look})
@@ -1809,6 +1809,39 @@ class Appearance(unittest.TestCase):
         self.assertTrue(any(nx.THEMES[look['theme']][1].get('kind') == 'light'
                             for _n, look in nx.PRESETS.values()))
         self.assertIn('contrast', {look['theme'] for _n, look in nx.PRESETS.values()})
+
+    def test_festive_themes_and_looks(self):
+        """w-175: Evergreen (dark) and Frost (light), the Festive and Frost Looks,
+        and the `snow` key: stored and read, off unless a Look turns it on."""
+        from nexus.gui import theme
+        self.assertEqual(nx.THEMES['evergreen'][0], "Evergreen")
+        self.assertEqual(nx.THEMES['frost'][0], "Frost")
+        self.assertNotEqual(nx.THEMES['evergreen'][1].get('kind'), 'light')
+        self.assertEqual(nx.THEMES['frost'][1].get('kind'), 'light')
+        self.assertEqual(nx.PRESETS['festive'], ("Festive", {
+            'theme': 'evergreen', 'accent': '#e5605a', 'partner': '#f2c46d',
+            'glow': 'vivid', 'corners': 'round', 'snow': True}))
+        self.assertEqual(nx.PRESETS['frost'], ("Frost", {
+            'theme': 'frost', 'accent': '#e5605a', 'partner': '#3f9b6e',
+            'glow': 'subtle', 'corners': 'round', 'snow': True}))
+        for key in ('neon', 'campfire', 'woodland', 'daylight', 'contrast'):
+            self.assertIs(nx.PRESETS[key][1]['snow'], False, key)
+        self.assertIn('snow', nx.PRESET_KEYS)
+        for look in ('festive', 'frost'):                     # both read on their page
+            nx.apply_appearance({**nx.PRESETS[look][1]})
+            self.assertGreaterEqual(theme.contrast(nx.P['text'], nx.P['bg']), 4.5, look)
+            self.assertGreaterEqual(theme.contrast(nx.P['accent'], nx.P['bg']), 3.0, look)
+
+    def test_snow_key_defaults_off_and_old_prefs_load_unchanged(self):
+        self.assertIs(nx.APPEARANCE_DEFAULT['snow'], False)
+        old = {'theme': 'moon', 'accent': 'iris', 'partner': 'love', 'glow': 'subtle',
+               'corners': 'default', 'art_tint': True, 'scale': 1.0}      # no `snow`
+        ap = nx.normalize_appearance(old)
+        self.assertIs(ap['snow'], False)
+        self.assertEqual({k: ap[k] for k in old}, old)
+        self.assertIs(nx.normalize_appearance({'snow': True})['snow'], True)
+        self.assertIs(nx.normalize_appearance({'snow': 'yes'})['snow'], False)   # junk: default
+        self.assertEqual(nx.apply_appearance({'snow': True})['snow'], True)
 
     def test_size_scales_type_and_spacing(self):
         nx.apply_appearance({'scale': 1.25})
@@ -1857,6 +1890,37 @@ class AppearanceSettings(unittest.TestCase):
         self.assertEqual([sw.value for sw in g['accent']], list(nx.ACCENTS.values()))
         self.assertEqual([sw.value for sw in g['preset']], list(nx.PRESETS))
         self.assertFalse(any(sw.isChecked() for sw in g['preset']))    # default isn't a look
+
+    def test_snowfall_row_follows_glow(self):
+        c = self.card
+        self.assertFalse(c.snow.isChecked())
+        c.snow.setChecked(True)                                # a click on the switch
+        self.assertIs(self.got[-1]['snow'], True)
+        self.assertTrue(c.snow.isEnabled())
+        c.glow.set_current('off')
+        c._set('glow', 'off')                                  # Glow off: no snow to switch
+        self.assertFalse(c.snow.isEnabled())
+        self.assertTrue(c.snow.isChecked())                    # the choice is kept
+        c._set('glow', 'subtle')
+        self.assertTrue(c.snow.isEnabled())
+        c._set('theme', 'contrast')                            # High contrast: none either
+        self.assertFalse(c.snow.isEnabled())
+        c._set('snow', False)
+        self.assertFalse(c.snow.isChecked())
+
+    def test_festive_look_is_marked_and_another_look_clears_it_and_snow(self):
+        self.swatch('preset', 'festive').click()
+        self.assertEqual(len(self.got), 1)
+        self.assertIs(self.got[0]['snow'], True)
+        self.assertEqual(self.got[0]['theme'], 'evergreen')
+        self.assertTrue(self.swatch('preset', 'festive').isChecked())
+        self.swatch('preset', 'neon').click()
+        self.assertIs(self.got[-1]['snow'], False)
+        self.assertFalse(self.swatch('preset', 'festive').isChecked())
+        self.assertTrue(self.swatch('preset', 'neon').isChecked())
+        self.swatch('preset', 'frost').click()
+        self.assertTrue(self.swatch('preset', 'frost').isChecked())
+        self.assertTrue(self.swatch('theme', 'frost').isChecked())
 
     def test_look_applies_in_one_change_and_is_marked(self):
         self.swatch('preset', 'neon').click()
@@ -2411,7 +2475,8 @@ class WidgetSpecTest(unittest.TestCase):
             ('heatmap', ('wide', 'full'), 'full', True),
             ('milestones', ('small', 'wide'), 'small', True),
             ('backlog', ('small', 'wide'), 'small', True),
-            ('spacemap', ('wide', 'full'), 'wide', True)])
+            ('spacemap', ('wide', 'full'), 'wide', True),
+            ('advent', ('wide', 'full'), 'wide', True)])
         self.assertEqual(t['SIZES'], {k: s for k, s, _d, _h in t['KINDS']})
         self.assertEqual(t['DEFAULT_SIZE'], {k: d for k, _s, d, _h in t['KINDS']})
         self.assertEqual(t['OPTIONS'], {
@@ -2438,10 +2503,10 @@ class WidgetSpecTest(unittest.TestCase):
         self.assertEqual(dashboard.FORYOU_FEEDS,
                          {'stage', 'friends', 'system', 'deals', 'updates', 'smart'})
         self.assertEqual(t['FED_BY']['system'], {'foryou'})
-        self.assertEqual(t['FED_BY']['midnight'], {'week', 'onthisday', 'pick', 'heatmap'})
+        self.assertEqual(t['FED_BY']['midnight'], {'week', 'onthisday', 'pick', 'heatmap', 'advent'})
         self.assertEqual(t['FED_BY']['insights'], {'onthisday', 'pick', 'heatmap', 'milestones',
                                                    'backlog', 'spacemap'})
-        self.assertEqual(t['FED_BY']['library'], {'backlog', 'spacemap'})
+        self.assertEqual(t['FED_BY']['library'], {'backlog', 'spacemap', 'advent'})
         self.assertEqual(t['FED_BY']['sessions'], {'week'})
         self.assertEqual(nx.DASH_KINDS, t['KINDS'])
         self.assertEqual(nx.DASH_OPTIONS, t['OPTIONS'])
@@ -2495,7 +2560,7 @@ class WidgetSpecTest(unittest.TestCase):
         from nexus.gui import dashboard
         self.assertEqual(dashboard.fed({'system'}), {'system', 'foryou'})
         self.assertEqual(dashboard.fed(['midnight']),
-                         {'midnight', 'week', 'onthisday', 'pick', 'heatmap'})
+                         {'midnight', 'week', 'onthisday', 'pick', 'heatmap', 'advent'})
         self.assertEqual(dashboard.fed({'sessions', 'friends'}),
                          {'sessions', 'friends', 'week', 'foryou', 'deals'})
         self.assertEqual(dashboard.fed({'pick'}), {'pick'})
@@ -2505,3 +2570,24 @@ class WidgetSpecTest(unittest.TestCase):
 def tearDownModule():
     if nx is not None:
         check_no_leaked_windows()
+
+
+@unittest.skipIf(nx is None, "PyQt6 not available")
+class WordmarkFlake(unittest.TestCase):
+    """The Festive wordmark (w-177): a small flake after the lettering while
+    snowfall is on, still, whatever the gate says."""
+
+    def test_width_grows_with_snow(self):
+        from nexus.gui.theme import LOOK
+        from nexus.gui.topbar import Wordmark
+        wm = Wordmark("Nexus", 20)
+        flat = wm.width()
+        self.addCleanup(LOOK.update, snow=LOOK['snow'])
+        LOOK['snow'] = True
+        wm.sync()
+        self.assertGreater(wm.width(), flat)
+        wm.grab()                                              # paints with the flake
+        LOOK['snow'] = False
+        wm.sync()
+        self.assertEqual(wm.width(), flat)
+        wm.grab()

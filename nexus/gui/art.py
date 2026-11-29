@@ -357,6 +357,7 @@ class ArtCache(QObject):
         self.dir = NX.CACHE_DIR / 'art'
         self.net = None
         self.waiting: dict[str, list] = {}
+        self.fail_cbs: dict[str, list] = {}    # url -> on_fail callbacks (fetch)
         # url -> when it failed: not asked again for RETRY_AFTER (offline,
         # every tile would wait out a timeout), but not given up on for good.
         self.failed: dict[str, float] = {}
@@ -385,10 +386,17 @@ class ArtCache(QObject):
         p = self._path(url)
         return str(p) if p.exists() and p.stat().st_size > 0 else None
 
-    def fetch(self, url: str, callback):
-        if not url.startswith('https://') or \
-                time.monotonic() - self.failed.get(url, -1e9) < self.RETRY_AFTER:
+    def fetch(self, url: str, callback, on_fail=None):
+        """Download `url` into the cache, then callback(path). `on_fail()`
+        (no arguments) when it can't be had now: it failed, or failed lately."""
+        if not url.startswith('https://'):
             return
+        if time.monotonic() - self.failed.get(url, -1e9) < self.RETRY_AFTER:
+            if on_fail is not None:
+                on_fail()
+            return
+        if on_fail is not None:
+            self.fail_cbs.setdefault(url, []).append(on_fail)
         if url in self.waiting:
             self.waiting[url].append(callback)
             return
@@ -414,6 +422,7 @@ class ArtCache(QObject):
         if not ok:
             self.waiting.pop(url, None)
             self.failed[url] = time.monotonic()
+            self._failed_cbs(url)
             return
         path = self._path(url)
 
@@ -424,11 +433,20 @@ class ArtCache(QObject):
             return str(path)
         in_thread(store, lambda saved, _err, u=url: self._stored(u, saved))
 
+    def _failed_cbs(self, url):
+        for cb in self.fail_cbs.pop(url, []):
+            try:
+                cb()
+            except RuntimeError:               # its widget is gone
+                pass
+
     def _stored(self, url, saved):
         cbs = self.waiting.pop(url, [])
         if not saved:
             self.failed[url] = time.monotonic()
+            self._failed_cbs(url)
             return
+        self.fail_cbs.pop(url, None)
         for cb in cbs:
             try:
                 cb(saved)
