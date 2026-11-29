@@ -64,6 +64,24 @@ def run_windows_exe(exe: Path, extra: list[str], runner: str, proton: Path | Non
                label=f"{exe.name} (via Wine)")
 
 
+_GALAXY_MARK = 'GOG Galaxy - Game Installer'.encode('utf-16-le')
+
+
+def is_gog_galaxy_stub(path: Path) -> bool:
+    """GOG's GOG_Galaxy_<Name>.exe: a small downloader that installs the game
+    through GOG Galaxy, not the game itself (its version info names it
+    "GOG Galaxy - Game Installer")."""
+    if path.name.lower().startswith('gog_galaxy_'):
+        return True
+    try:
+        if path.stat().st_size > 16 << 20:   # stubs are ~500 KB; real setups are big
+            return False
+        with open(path, 'rb') as f:
+            return _GALAXY_MARK in f.read()
+    except OSError:
+        return False
+
+
 def import_source(args) -> tuple[Path, bool]:
     """--import's path, resolved, and whether it is an installer (else a
     folder); exits with an error for anything else."""
@@ -76,6 +94,12 @@ def import_source(args) -> tuple[Path, bool]:
     if not (is_installer or src.is_dir()):
         print(f"Error: {src} is neither a Windows installer (.exe/.msi) nor a folder",
               file=sys.stderr)
+        sys.exit(1)
+    if is_installer and is_gog_galaxy_stub(src):
+        print(f"Error: {src.name} is GOG's Galaxy downloader, not the game. Import the "
+              "offline installer instead (setup_<name>_<version>.exe, from the game's "
+              "page in your GOG library under \"Download offline backup game installers\"), "
+              "or install it from GOG in Heroic.", file=sys.stderr)
         sys.exit(1)
     return src, is_installer
 

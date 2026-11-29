@@ -310,5 +310,47 @@ class HeroicStore(unittest.TestCase):
             self.assertIsNotNone(g['last_played'])
 
 
+    def test_gog_install_state_comes_from_gog_store(self):
+        # Heroic never sets is_installed for GOG in gog_library.json; the
+        # install lives in gog_store/installed.json (seen with 1207658747).
+        with tempfile.TemporaryDirectory() as d:
+            cfg = Path(d)
+            (cfg / 'store_cache').mkdir()
+            (cfg / 'gog_store').mkdir()
+            (cfg / 'store_cache' / 'gog_library.json').write_text(json.dumps({'games': [
+                {'app_name': '1207658747', 'title': 'Sands of Time', 'is_installed': False,
+                 'install': {'is_dlc': False}},
+                {'app_name': '1207659091', 'title': 'Two Thrones', 'is_installed': False,
+                 'install': {'is_dlc': False}}]}))
+            (cfg / 'gog_store' / 'installed.json').write_text(json.dumps({'installed': [
+                {'appName': '1207658747', 'install_path': '/g/pop', 'install_size': '1.23 GiB',
+                 'platform': 'windows', 'version': '181 GOG v2'}]}))
+            self.assertEqual([g['app_name'] for g in steamlib.heroic_store_games(cfg)],
+                             ['1207658747'])
+            rows = {g['app_name']: g for g in steamlib.heroic_store_games(cfg, owned=True)}
+            pop = rows['1207658747']
+            self.assertTrue(pop['installed'])
+            self.assertEqual(pop['install_dir'], '/g/pop')
+            self.assertEqual(pop['install_size'], '1.23 GiB')
+            self.assertFalse(rows['1207659091']['installed'])
+
+    def test_installed_file_wins_over_a_stale_cache_flag(self):
+        # Uninstalled in Heroic, cache still says installed: the installed
+        # file is the truth when it can be read.
+        with tempfile.TemporaryDirectory() as d:
+            cfg = Path(d)
+            (cfg / 'store_cache').mkdir()
+            leg = cfg / 'legendaryConfig' / 'legendary'
+            leg.mkdir(parents=True)
+            (cfg / 'store_cache' / 'legendary_library.json').write_text(json.dumps({'library': [
+                {'app_name': 'Gone', 'title': 'Gone', 'is_installed': True,
+                 'install': {'install_path': '/g/gone'}},
+                {'app_name': 'Here', 'title': 'Here', 'is_installed': False, 'install': {}}]}))
+            (leg / 'installed.json').write_text(json.dumps(
+                {'Here': {'app_name': 'Here', 'install_path': '/g/here'}}))
+            games = steamlib.heroic_store_games(cfg)
+            self.assertEqual([(g['app_name'], g['install_dir']) for g in games],
+                             [('Here', '/g/here')])
+
 if __name__ == '__main__':
     unittest.main()

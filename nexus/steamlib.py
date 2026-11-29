@@ -422,6 +422,32 @@ def downloads(steam_root: Path, heroic_cfg: Path | None = None) -> dict:
             'heroic': sorted(heroic_downloads(heroic_cfg)) if heroic_cfg else []}
 
 
+def _heroic_installed(heroic_cfg: Path, runner: str) -> dict[str, dict] | None:
+    """app_name -> {install_path, install_size} from the runner's own record
+    of what is installed, or None when that file can't be read (then the
+    store cache's is_installed is all there is). Heroic never sets
+    is_installed for GOG in gog_library.json, so for GOG this is the only
+    source that is right."""
+    path = {'gog': heroic_cfg / 'gog_store' / 'installed.json',
+            'legendary': heroic_cfg / 'legendaryConfig' / 'legendary' / 'installed.json'
+            }.get(runner)
+    if path is None:
+        return None
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    out = {}
+    if runner == 'gog':
+        rows = data.get('installed') if isinstance(data, dict) else None
+        for r in rows if isinstance(rows, list) else ():
+            if isinstance(r, dict) and r.get('appName'):
+                out[str(r['appName'])] = r
+    elif isinstance(data, dict):
+        out = {k: v for k, v in data.items() if isinstance(v, dict)}
+    return out
+
+
 def heroic_store_games(heroic_cfg: Path | None, owned: bool = False) -> list[dict]:
     """Installed Epic (legendary) / GOG / Amazon (nile) games from Heroic's
     store caches, with Heroic's own play time. Heroic runs them. With
@@ -442,15 +468,28 @@ def heroic_store_games(heroic_cfg: Path | None, owned: bool = False) -> list[dic
         except (OSError, ValueError):
             continue
         lib = data.get('library', data.get('games', [])) if isinstance(data, dict) else data
+        record = _heroic_installed(heroic_cfg, runner)
         for g in lib if isinstance(lib, list) else ():
-            if not isinstance(g, dict) or not (g.get('is_installed') or owned):
+            if not isinstance(g, dict):
                 continue
             app = g.get('app_name')
             inst = g.get('install') or {}
             if not app or inst.get('is_dlc') or app.startswith('gog-redist'):
                 continue
+            if record is None:
+                done = bool(g.get('is_installed'))
+            else:
+                done = app in record
+                if done:
+                    rec = record[app]
+                    inst = {**inst, **({'install_path': rec['install_path']}
+                                       if rec.get('install_path') else {}),
+                            # legendary's is bytes; rows carry Heroic's text form
+                            **({'install_size': rec['install_size']}
+                               if isinstance(rec.get('install_size'), str) else {})}
+            if not (done or owned):
+                continue
             st = stamps.get(app) or {}
-            done = bool(g.get('is_installed'))
             out.append({
                 'slug': f'heroic-{runner}-{app}',
                 'source': 'heroic',

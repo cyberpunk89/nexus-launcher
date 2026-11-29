@@ -339,6 +339,35 @@ class Names(unittest.TestCase):
 
 
 @linux_only
+class GalaxyStub(unittest.TestCase):
+    """GOG's GOG_Galaxy_<Name>.exe only downloads the game through Galaxy:
+    importing it would leave an empty prefix and a stuck incomplete card."""
+    def _args(self, path):
+        return mock.Mock(import_path=str(path))
+
+    def test_galaxy_stub_by_name_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / 'GOG_Galaxy_Prince_of_Persia_The_Sands_of_Time.exe'
+            f.write_bytes(b'MZ' + b'\0' * 64)
+            err = io.StringIO()
+            with mock.patch('sys.stderr', err), self.assertRaises(SystemExit):
+                IG.import_source(self._args(f))
+            self.assertIn('offline installer', err.getvalue())
+
+    def test_galaxy_stub_by_version_info_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / 'renamed.exe'
+            f.write_bytes(b'MZ' + 'GOG Galaxy - Game Installer.exe'.encode('utf-16-le'))
+            with mock.patch('sys.stderr', io.StringIO()), self.assertRaises(SystemExit):
+                IG.import_source(self._args(f))
+
+    def test_offline_installer_is_accepted(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / 'setup_prince_of_persia_181_gog_v2_(92028).exe'
+            f.write_bytes(b'MZ' + b'\0' * 64)
+            self.assertEqual(IG.import_source(self._args(f)), (f.resolve(), True))
+
+
 class TryProton(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
