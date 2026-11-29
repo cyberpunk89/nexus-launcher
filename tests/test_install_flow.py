@@ -835,5 +835,108 @@ class InstallFlow(unittest.TestCase):
         self.assertEqual(data['scan_dirs'], [str(self.home / 'Downloads'), str(more)])
 
 
+
+class InstallFacts(unittest.TestCase):
+    """--detect and --scan's read-only install facts (w-169): sizes, the
+    tracked torrent's appid / hash / Original Size, where it installs, the
+    free space and drive there, and an ETA from recorded installs. Unknown
+    is null, never a guess. In-process, so it runs on both editions."""
+    HASH = 'ab' * 20
+
+    def setUp(self):
+        from nexus import torrent as T
+        self.tmp = tempfile.TemporaryDirectory()
+        h = self.home = Path(self.tmp.name)
+        self.base = h / 'Games'
+        self.repack = h / 'Downloads' / 'Test Game [FitGirl Repack]'
+        self.repack.mkdir(parents=True)
+        (self.repack / 'setup.exe').write_bytes(b'MZ' + b'\0' * 100)
+        (self.repack / 'fg-01.bin').write_bytes(b'x' * 4000)
+        for name, path in (('TRACKED', h / 'torrents.json'), ('STATS', h / 'stats.json')):
+            patcher = mock.patch.object(T, name, path)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.T = T
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def track(self, **meta):
+        self.T.save_tracked({self.HASH: {'name': self.repack.name, 'source': 'fitgirl',
+                                         'installed': False, **meta}})
+
+    def detect(self):
+        from nexus.cli import gamecmds
+        out = io.StringIO()
+        with mock.patch('sys.stdout', out):
+            gamecmds.cmd_detect(self.repack, None, self.base)
+        return json.loads(out.getvalue())
+
+    def scan(self):
+        from nexus.cli import gamecmds
+        return gamecmds.scan_repacks(self.repack.parent)[0]
+
+    def test_untracked_folder_has_its_own_facts_and_nulls(self):
+        d = self.detect()
+        self.assertEqual(d['size_bytes'], 4102)
+        self.assertEqual(d['install_dir'], str(self.base / d['slug']))
+        self.assertIsInstance(d['free_bytes'], int)
+        self.assertIsInstance(d['drive'], str)
+        for k in ('original_bytes', 'appid', 'hash', 'eta_s'):
+            self.assertIn(k, d)
+            self.assertIsNone(d[k], k)
+        s = self.scan()
+        for k in ('original_bytes', 'appid', 'hash'):
+            self.assertIn(k, s)
+            self.assertIsNone(s[k], k)
+
+    def test_tracked_folder_brings_appid_hash_and_original_size(self):
+        self.track(appid='1145360', original_bytes=10_000_000)
+        d = self.detect()
+        self.assertEqual((d['appid'], d['hash'], d['original_bytes']),
+                         (1145360, self.HASH, 10_000_000))
+        self.assertIsNone(d['eta_s'])                   # no install history yet
+        s = self.scan()
+        self.assertEqual((s['appid'], s['hash'], s['original_bytes']),
+                         (1145360, self.HASH, 10_000_000))
+
+    def test_a_tracked_torrent_of_another_folder_is_not_this_one(self):
+        self.T.save_tracked({self.HASH: {'name': 'Other Game [FitGirl Repack]',
+                                         'appid': '1', 'original_bytes': 5}})
+        d = self.detect()
+        self.assertEqual((d['appid'], d['hash'], d['original_bytes']), (None, None, None))
+
+    def test_junk_tracked_values_read_as_unknown(self):
+        self.track(appid='not-a-number', original_bytes='lots')
+        d = self.detect()
+        self.assertEqual((d['appid'], d['original_bytes']), (None, None))
+        self.assertEqual(d['hash'], self.HASH)
+
+    def test_eta_from_recorded_installs_on_that_drive(self):
+        self.track(original_bytes=10_000_000)
+        drive = self.detect()['drive']
+        self.T.STATS.write_text(json.dumps({'v': 1, 'installs': [
+            {'at': 1, 'drive': drive, 'written': 1_000_000, 'expected': 1_000_000,
+             'install_s': 10, 'verify_bytes': None, 'verify_s': None, 'finish_s': 5}]}))
+        self.assertEqual(self.detect()['eta_s'], 105)   # 10 MB at 100 kB/s + 5 s finish
+
+    def test_eta_needs_the_original_size(self):
+        self.T.STATS.write_text(json.dumps({'v': 1, 'installs': [
+            {'at': 1, 'drive': None, 'written': 1_000_000, 'expected': None,
+             'install_s': 10, 'verify_bytes': None, 'verify_s': None, 'finish_s': 5}]}))
+        self.assertIsNone(self.detect()['eta_s'])
+
+    def test_a_missing_install_base_still_reports_free_space(self):
+        d = self.detect()                               # Games/ doesn't exist yet
+        self.assertFalse(self.base.exists())
+        self.assertIsNotNone(d['free_bytes'])
+
+    def test_detect_stays_quick_on_a_large_folder(self):
+        for i in range(3000):
+            (self.repack / f'part-{i:04}.bin').write_bytes(b'')
+        t = time.monotonic()
+        self.detect()
+        self.assertLess(time.monotonic() - t, 0.5)
+
 if __name__ == '__main__':
     unittest.main()

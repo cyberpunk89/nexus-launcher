@@ -923,7 +923,7 @@ COMMANDS = (
     ('list', lambda a, base: cmd_list(base, as_json=a.json, compute_sizes=a.sizes)),
     ('reindex', lambda a, base: cmd_reindex(base)),
     ('scan', lambda a, base: cmd_scan(resolve_scan_dirs(a.scan_dir), as_json=a.json)),
-    ('detect', lambda a, base: cmd_detect(Path(a.detect).expanduser(), a.name)),
+    ('detect', lambda a, base: cmd_detect(Path(a.detect).expanduser(), a.name, base)),
     ('achievements', lambda a, base: sys.exit(cmd_achievements(a.achievements, a.json))),
     ('trash_repack_dir',
      lambda a, base: sys.exit(cmd_trash_repack(Path(a.trash_repack_dir).expanduser()))),

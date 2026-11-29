@@ -10,8 +10,8 @@ from pathlib import Path
 
 from nexus import features, paths as NX, platform
 
-from .common import (ARTWORK_DIR, dir_size_bytes, LAUNCHERS_DIR, log, Logger, make_slug,
-    STEAM_ROOT, use_logger, valid_slug, wine_env)
+from .common import (ARTWORK_DIR, dir_size_bytes, drive_of, existing_ancestor, INSTALL_BASE,
+    LAUNCHERS_DIR, log, Logger, make_slug, STEAM_ROOT, use_logger, valid_slug, wine_env)
 
 
 PREFIX_TOOLS = ('winecfg', 'regedit', 'winetricks', 'kill')
@@ -200,6 +200,55 @@ def cmd_reindex(install_base: Path) -> None:
     print(f"Reindexed: {added} game(s) added to the registry.")
 
 
+def _count(v) -> int | None:
+    """A positive whole number from a tracked torrent's field (a number or
+    digits as text), else None."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, str) and v.strip().isdigit():
+        v = int(v.strip())
+    return v if isinstance(v, int) and v > 0 else None
+
+
+NO_TORRENT = {'appid': None, 'hash': None, 'original_bytes': None}
+
+
+def tracked_facts() -> dict[str, dict]:
+    """What Nexus remembers about the torrents it grabbed, by folder name:
+    {name: {appid, hash, original_bytes}} (None for what it doesn't know).
+    Reads torrents.json only, never the client, so it stays read-only and
+    quick. A name two torrents share keeps the first."""
+    from nexus import torrent as T
+    out: dict[str, dict] = {}
+    for h, meta in T.load_tracked().items():
+        name = meta.get('name') if isinstance(meta, dict) else None
+        if isinstance(name, str) and name and name not in out:
+            out[name] = {'appid': _count(meta.get('appid')), 'hash': h,
+                         'original_bytes': _count(meta.get('original_bytes'))}
+    return out
+
+
+def install_facts(slug: str, base: Path, original_bytes: int | None) -> dict:
+    """Where a repack would install and what that drive says: install_dir,
+    free_bytes and drive (None when the place can't be read), and eta_s,
+    the install time learned from recorded installs on that drive
+    (pipeline.learned), None without history or an Original Size."""
+    from nexus import pipeline, torrent as T
+    root = existing_ancestor(Path(base).expanduser())
+    try:
+        free = shutil.disk_usage(root).free
+    except OSError:
+        free = None
+    drive = (drive_of(root) or {}).get('id')
+    eta = None
+    if original_bytes:
+        ln = pipeline.learned(T.load_stats(), drive)
+        if ln and ln['rate']:
+            eta = int(original_bytes * ln['ratio'] / ln['rate'] + ln['finish_s'])
+    return {'install_dir': str(Path(base) / slug), 'free_bytes': free, 'drive': drive,
+            'eta_s': eta}
+
+
 def scan_repacks(scan_dir: Path) -> list[dict]:
     """Look for extracted FitGirl repack folders directly under scan_dir (e.g.
     ~/Downloads) — a folder counts as a candidate if it has a setup.exe, the
@@ -208,10 +257,13 @@ def scan_repacks(scan_dir: Path) -> list[dict]:
 
     `complete` is False while a download is still running; `update_for`
     names the installed game this is a different release of (its
-    fingerprint differs from the one recorded at install)."""
+    fingerprint differs from the one recorded at install). appid, hash and
+    original_bytes come from the torrent Nexus grabbed it with (None for a
+    folder it didn't)."""
     if not scan_dir.is_dir():
         return []
     known = load_registry()['games']
+    torrents = tracked_facts()
     candidates = []
     try:
         entries = sorted(scan_dir.iterdir())
@@ -241,6 +293,7 @@ def scan_repacks(scan_dir: Path) -> list[dict]:
             'update_for': slug if (slug in known and fp and recorded and fp != recorded)
                           else None,
             'same_release': bool(fp and recorded and fp == recorded),
+            **torrents.get(entry.name, NO_TORRENT),
         })
     return candidates
 
@@ -403,10 +456,13 @@ def cmd_discard_incomplete(install_base: Path, slug: str) -> int:
     return 0
 
 
-def cmd_detect(path: Path, name_override: str | None) -> None:
+def cmd_detect(path: Path, name_override: str | None, install_base: Path | None = None) -> None:
     """Print a repack folder's detected name/slug and whether it's already a
-    managed install, as JSON. Read-only; used by the GUI to warn before a
-    duplicate install starts."""
+    managed install, as JSON, with the facts the Install page shows: its
+    size, the grabbed torrent's appid / hash / Original Size, where it
+    installs, the free space and drive there, and an ETA (install_facts).
+    Unknown is null. Read-only; used by the GUI to warn before a duplicate
+    install starts."""
     if name_override:
         name, slug = name_override, make_slug(name_override)
     elif path.is_dir():
@@ -416,9 +472,14 @@ def cmd_detect(path: Path, name_override: str | None) -> None:
     entry = load_registry()['games'].get(slug)
     fp = repack_fingerprint(path) if path.is_dir() else None
     recorded = (entry or {}).get('repack_fingerprint')
+    torrent = tracked_facts().get(path.name, NO_TORRENT)
     print(json.dumps({'path': str(path), 'name': name, 'slug': slug,
                       'installed': entry is not None,
-                      'update': bool(fp and recorded and fp != recorded)}))
+                      'update': bool(fp and recorded and fp != recorded),
+                      'size_bytes': dir_size_bytes(path) if path.is_dir() else None,
+                      **torrent,
+                      **install_facts(slug, install_base or INSTALL_BASE,
+                                      torrent['original_bytes'])}))
 
 
 def cmd_repair_launchers(install_base: Path, config: dict, slug: str | None = None) -> None:
