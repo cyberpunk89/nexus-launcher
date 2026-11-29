@@ -2,7 +2,6 @@
 
 import time
 from datetime import datetime
-import os
 from pathlib import Path
 
 
@@ -96,11 +95,13 @@ def fmt_size(disk_bytes) -> str | None:
 
 def fmt_home(path: str) -> str:
     """A path with the home folder as ~ ('/home/u/Games' -> '~/Games')."""
-    try:
-        rel = Path(path).relative_to(Path.home())
-    except ValueError:
-        return path
-    return '~' if not rel.parts else '~' + os.sep + str(rel)
+    home = str(Path.home())
+    if path == home:
+        return '~'
+    # Keep the path's own separators: a client config dir may use / on Windows.
+    if any(path.startswith(home + sep) for sep in ('/', '\\')):
+        return '~' + path[len(home):]
+    return path
 
 
 def fmt_bytes(n) -> str:
