@@ -279,12 +279,6 @@ def _manifests(lib: Path):
         yield acf, st, appid, name
 
 
-def installed_counts(steam_root: Path) -> dict[str, int]:
-    """{library folder: fully installed games} (tools and partial downloads
-    don't count); reads manifests only."""
-    return {str(lib): library_count(lib) for lib in library_folders(steam_root)}
-
-
 def library_count(lib: Path) -> int:
     """Fully installed games (no tools, no partial downloads) in one library."""
     return sum(1 for _a, st, _i, _n in _manifests(lib)

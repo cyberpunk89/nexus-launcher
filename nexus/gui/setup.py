@@ -158,8 +158,10 @@ NOT_CHECKED_WHY = ("Didn't answer within 3 s (a network drive?). Pick it with Ch
                    "mean it.")
 
 
-def not_checked_text(paths: list[str]) -> str:
-    return f"Not checked: {', '.join(paths)}. {NOT_CHECKED_WHY}"
+def not_checked_title(paths: list[str]) -> str:
+    """The title of the info row for drives that didn't answer in time
+    (NOT_CHECKED_WHY is its detail)."""
+    return f"Not checked: {', '.join(paths)}"
 
 
 def need_rows(needs: list[dict], windows: bool) -> list[dict]:
@@ -1074,7 +1076,7 @@ class SetupPage(QWidget):
             self.drives.add(card, d['id'])
             card.show()
         if stuck:
-            row = NeedRow({'status': 'info', 'title': "Not checked: " + ", ".join(stuck),
+            row = NeedRow({'status': 'info', 'title': not_checked_title(stuck),
                            'detail': NOT_CHECKED_WHY}, self)
             self.drive_rows.addWidget(row)
             row.show()

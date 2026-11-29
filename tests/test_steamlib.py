@@ -27,7 +27,7 @@ def acf(appid, name, flags=4, size=1000, last=0, installdir=None):
 
 @unittest.skipIf(vdf is None, "python-vdf not installed")
 class Counts(unittest.TestCase):
-    def test_installed_counts_skip_tools_and_partial(self):
+    def test_library_count_skips_tools_and_partial(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d) / 'Steam'
             lib2 = Path(d) / 'lib2'
@@ -40,7 +40,9 @@ class Counts(unittest.TestCase):
             (root / 'steamapps' / 'appmanifest_12.acf').write_text(acf(12, 'Half', flags=2))
             (root / 'steamapps' / 'appmanifest_228980.acf').write_text(acf(228980, 'Redist'))
             (lib2 / 'steamapps' / 'appmanifest_20.acf').write_text(acf(20, 'Game C'))
-            self.assertEqual(steamlib.installed_counts(root), {str(root): 2, str(lib2): 1})
+            self.assertEqual({str(lib): steamlib.library_count(lib)
+                              for lib in steamlib.library_folders(root)},
+                             {str(root): 2, str(lib2): 1})
 
 
 @unittest.skipIf(vdf is None, "python-vdf not installed")

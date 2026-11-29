@@ -9,11 +9,12 @@ from pathlib import Path
 
 from PyQt6.QtCore import pyqtSignal, QEvent, QRectF, QSize, Qt, QTimer, QUrl
 from PyQt6.QtGui import (QBrush, QColor, QDesktopServices, QFont, QFontMetrics, QLinearGradient, QPainter,
-    QPainterPath, QPen, QPixmap, QRadialGradient)
+    QPainterPath, QPen, QRadialGradient)
 from PyQt6.QtWidgets import (QApplication, QButtonGroup, QFrame, QGridLayout, QHBoxLayout,
     QLabel, QProgressBar, QPushButton, QRadioButton, QSizePolicy, QStyle, QToolButton, QVBoxLayout, QWidget)
 
 from nexus import gamedb, smart, storeinfo
+from nexus.social import steam_appid
 from nexus.features import has
 
 from .common import alive, COLLECTION_NAMES
@@ -950,14 +951,7 @@ def _visible_games(hub):
 DUP_ORDER = ('nexus', 'steam', 'heroic', 'epic')
 
 
-def _game_store_id(g: dict) -> int | None:
-    if g.get('source') == 'steam' and str(g.get('appid', '')).isdigit():
-        return int(g['appid'])
-    # A store source (nexus/sources) that knows the game's Steam appid.
-    if str(g.get('store_appid') or '').isdigit() and 0 < int(g['store_appid']) < 0x80000000:
-        return int(g['store_appid'])
-    v = str(g.get('umu_gameid') or '').removeprefix('umu-')
-    return int(v) if v.isdigit() and 0 < int(v) < 0x80000000 else None
+_game_store_id = steam_appid             # details and friends import it from here
 
 
 def mark_duplicates(games: list[dict], enabled: bool = True) -> None:
@@ -1100,19 +1094,7 @@ class StageArt(FollowHero):
 
     def _logo(self, path):
         h = self.LOGO_H.get(self.size_, 96)
-        try:
-            key = (path, Path(path).stat().st_mtime, self.scale, h)
-        except OSError:
-            return QPixmap()
-        if key not in self._logos:
-            pm = QPixmap(path)
-            if not pm.isNull():
-                pm = pm.scaled(h * 3, h, Qt.AspectRatioMode.KeepAspectRatio,
-                               Qt.TransformationMode.SmoothTransformation)
-            if len(self._logos) > 8:
-                self._logos.clear()
-            self._logos[key] = pm
-        return self._logos[key]
+        return scaled_logo(self._logos, path, h * 3, h)
 
     def paintEvent(self, ev):
         mode = self.property('bgmode')
@@ -3878,7 +3860,7 @@ class Dashboard(QWidget):
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
-from .art import ART  # noqa: E402
+from .art import ART, scaled_logo  # noqa: E402
 from .deals import _pill, DealArt, dim, FlexArt  # noqa: E402
 from . import friends_ladder  # noqa: E402
 from .friends import (_and, _ts, Avatar, AvatarStack, FRIENDS, MAX_CARDS, names_text,  # noqa: E402

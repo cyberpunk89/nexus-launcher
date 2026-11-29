@@ -8,10 +8,10 @@ from pathlib import Path
 from unittest import mock
 
 try:
-    from test_gui_layout import nx, drop, flush_deletes, check_no_leaked_windows
+    from test_gui_layout import nx, flush_deletes, check_no_leaked_windows
     from test_gui_window import fake_games
 except ImportError:             # run as tests.<module>
-    from tests.test_gui_layout import nx, drop, flush_deletes, check_no_leaked_windows
+    from tests.test_gui_layout import nx, flush_deletes, check_no_leaked_windows
     from tests.test_gui_window import fake_games
 from tests.patching import set_gui  # noqa: E402
 

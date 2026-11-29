@@ -25,7 +25,7 @@ from nexus.features import has
 
 from .common import ATTRACT_MINUTES, CONFIG_PATH, HOME, INSTALL_BASE_DEFAULT, VOLUME_STEPS
 from .theme import (_hex_ok, _mix, accent_hex, accent_pair, ACCENTS, APPEARANCE_DEFAULT,
-    CORNERS, G, normalize_appearance, P, pill, PRESET_KEYS, PRESETS, R, R_BASE, SCALES, SP,
+    CORNERS, G, normalize_appearance, P, pill, PRESET_KEYS, PRESETS, R_BASE, SCALES, SP,
     THEMES)
 
 SGDB_KEY_URL = 'https://www.steamgriddb.com/profile/preferences/api'

@@ -303,16 +303,7 @@ def cmd_import_win(args, install_base: Path) -> None:
     copied; removing it from Nexus later leaves the folder alone). An
     installer runs as administrator: an Inno one silently into
     <install base>\\<slug>, anything else with its own window."""
-    src = Path(args.import_path).expanduser()
-    try:
-        src = src.resolve()
-    except OSError:
-        pass
-    is_installer = src.is_file() and src.suffix.lower() in ('.exe', '.msi')
-    if not (is_installer or src.is_dir()):
-        print(f"Error: {src} is neither a Windows installer (.exe/.msi) nor a folder",
-              file=sys.stderr)
-        sys.exit(1)
+    src, is_installer = import_source(args)
     display_name = args.name or guess_name(src)
     slug = _case_free_slug(make_slug(display_name), install_base)
     game_dir = src if src.is_dir() else install_base / slug
@@ -514,7 +505,7 @@ def explain_failed_install(setup_log: Path, folders: list[Path], slug: str,
 # below is inside a function, so the cycle resolves at call time.
 from .config import load_config  # noqa: E402
 from .desktop import write_start_menu_entry  # noqa: E402
-from .importgame import guess_name  # noqa: E402
+from .importgame import guess_name, import_source  # noqa: E402
 from .install import _best_effort, safety_gate  # noqa: E402
 from .registry import load_registry, register_game, registry_get  # noqa: E402
 from .repack import (_install_session, clear_incomplete_marker, exe_candidates, find_setup_exe,

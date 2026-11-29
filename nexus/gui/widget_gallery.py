@@ -608,9 +608,6 @@ class WidgetGallery(QWidget):
         self._filter = key
         self._refilter()
 
-    def current_filter(self) -> str:
-        return self._filter
-
     def set_filter(self, key: str):
         self.filter.set_current(key, animate=False)
         self._filter_changed(key)
@@ -636,10 +633,6 @@ class WidgetGallery(QWidget):
         if had is not None and not had.isVisibleTo(self):
             # the focused tile was filtered away: focus goes to the filter
             self.filter.item(self._filter).setFocus(Qt.FocusReason.OtherFocusReason)
-
-    def visible_tiles(self) -> list[GalleryTile]:
-        out = [t for t in self.rec_tiles.values() if t.isVisibleTo(self)]
-        return out + [t for t in self.tiles.values() if t.isVisibleTo(self)]
 
     def set_selected(self, kind: str | None):
         for k, t in self.tiles.items():

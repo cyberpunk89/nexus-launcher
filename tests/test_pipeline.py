@@ -3,7 +3,6 @@ through the install to Ready (Download, Verify, Install, Finish), the disk
 forecast and the Grab sheet's space check. Pure: fake rows and times only."""
 
 import sys
-import time
 import unittest
 from datetime import datetime
 from pathlib import Path

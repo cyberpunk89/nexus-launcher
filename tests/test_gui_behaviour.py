@@ -7,17 +7,17 @@ import unittest
 from unittest import mock
 
 try:
-    from test_gui_layout import nx, stop_leftovers, drop, flush_deletes, check_no_leaked_windows
+    from test_gui_layout import nx, stop_leftovers, flush_deletes, check_no_leaked_windows
     from test_gui_window import fake_games
 except ImportError:             # run as tests.<module>
-    from tests.test_gui_layout import nx, stop_leftovers, drop, flush_deletes, check_no_leaked_windows
+    from tests.test_gui_layout import nx, stop_leftovers, flush_deletes, check_no_leaked_windows
     from tests.test_gui_window import fake_games
 from tests.patching import linux_features, patch_gui, set_gui  # noqa: E402
 
 if nx is not None:
     from PyQt6.QtCore import Qt, QPoint, QPointF, QProcess
     from PyQt6.QtGui import QWheelEvent
-    from PyQt6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
+    from PyQt6.QtWidgets import QApplication, QPushButton, QWidget
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")

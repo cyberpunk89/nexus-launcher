@@ -308,13 +308,6 @@ def call_timeout(fn, seconds: float) -> tuple[bool, object]:
     return box[0] if box else (False, f"didn't finish within {seconds:g} s")
 
 
-def with_timeout(fn, seconds: float, default=None):
-    """fn() or `default` when it raises or times out (see call_timeout, for
-    callers that must tell the two apart from a result)."""
-    ok, val = call_timeout(fn, seconds)
-    return val if ok else default
-
-
 def base_writable(base: Path) -> bool:
     """Whether games can go under `base`: its nearest existing ancestor is a
     writable directory. Creates nothing. Windows ignores ACLs in os.access, so

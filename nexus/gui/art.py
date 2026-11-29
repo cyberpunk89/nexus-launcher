@@ -220,6 +220,25 @@ def thumb_image(path: str, mtime: float, w: int, h: int, grey: bool = False,
     return img
 
 
+def scaled_logo(cache: dict, path: str, w: int, h: int) -> QPixmap:
+    """A logo file fitted inside w x h, scaled once per file version and size.
+    `cache` is the caller's own small dict (cleared past 8 entries); a null
+    pixmap when the file is gone."""
+    try:
+        key = (path, Path(path).stat().st_mtime, w, h)
+    except OSError:
+        return QPixmap()
+    if key not in cache:
+        pm = QPixmap(path)
+        if not pm.isNull():
+            pm = pm.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatio,
+                           Qt.TransformationMode.SmoothTransformation)
+        if len(cache) > 8:
+            cache.clear()
+        cache[key] = pm
+    return cache[key]
+
+
 def rounded_pixmap(src: QPixmap, radius: float) -> QPixmap:
     """`src` with transparent rounded corners — for images shown in widgets
     that can't clip (QLabel pixmaps, item-view icons): a QSS radius never

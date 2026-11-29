@@ -7,7 +7,7 @@ who is playing what right now, grouped by game (playing_now), for Home's
 
 The GUI never asks Steam: it reads the CLI's JSON (win_library._load_friends,
 Settings' status row) and joins `by_app` against the library by Steam app id
-(dashboard._game_store_id). Private friends are always shown, greyed."""
+(nexus.social.steam_appid). Private friends are always shown, greyed."""
 
 import html
 import time
@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLineEdit, QPush
     QVBoxLayout, QWidget)
 
 from nexus import storeinfo
+from nexus.social import steam_appid
 
 from .fmt import fmt_duration, fmt_hours
 from .theme import FONTS, FS, G, P, PERSON_H, PILL_H, R, scaled, SP
@@ -56,10 +57,8 @@ def names_text(names: list[str], most: int = 2) -> str:
 
 
 def _game_store_id(g: dict | None) -> int | None:
-    """dashboard._game_store_id, imported when first used: tiles import this
-    module early, before dashboard can be imported."""
-    from .dashboard import _game_store_id as store_id
-    return store_id(g) if g else None
+    """The game's Steam app id (nexus.social.steam_appid); None for no game."""
+    return steam_appid(g) if g else None
 
 
 def _store_key(g: dict | None) -> str | None:
@@ -258,13 +257,6 @@ class FriendsData(QObject):
             if 1 <= st <= 6 or r.get('playing'):
                 out.append(r)
         return out
-
-    def has_owners(self) -> bool:
-        if not self.usable():
-            return False
-        return any(self.owner_ids(a) for a in self.data.get('by_app') or {}) or any(
-            str(s) in self._by_id for v in (self.data.get('by_store') or {}).values()
-            for s in v or ())
 
     def owned_by_text(self, ids) -> str:
         """'Owned by Ana, Ben +2' ('' for nobody)."""

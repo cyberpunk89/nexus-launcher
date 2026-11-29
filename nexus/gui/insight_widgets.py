@@ -9,7 +9,7 @@ nothing to say answers has_content() False and leaves the layout, like a
 shelf. Words are kind: no streak is "No streak right now", never red."""
 
 import random
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 from PyQt6.QtCore import pyqtSignal, QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter, QPen
@@ -534,10 +534,6 @@ class HeatGrid(CardHost, QWidget):
             return self._hide_card()
         self.show_card_at(rect, self.card_text(d), self.games)
 
-    def _timed_show(self):
-        if self.hovered is not None:
-            self._show_card(self.hovered)
-
     def _card_for_hover(self):
         d = self.hovered
         if d is None:
@@ -611,13 +607,6 @@ class HeatGrid(CardHost, QWidget):
         self.update()
         super().focusInEvent(ev)
 
-    def focusOutEvent(self, ev):
-        self.keyboard = False
-        self.hovered = None
-        self._hide_card()
-        self.update()
-        super().focusOutEvent(ev)
-
     def hover_at(self, pos):
         d = self.day_at(pos)
         if d != self.hovered:
@@ -628,19 +617,6 @@ class HeatGrid(CardHost, QWidget):
     def mouseMoveEvent(self, ev):
         self.hover_at(ev.position().toPoint())
         super().mouseMoveEvent(ev)
-
-    def leaveEvent(self, ev):
-        if not self.keyboard:                           # a focused grid keeps its keyboard cell
-            if self.hovered is not None:
-                self.hovered = None
-                self.update()
-            self._hide_card()
-        if ev is not None:
-            super().leaveEvent(ev)
-
-    def hideEvent(self, ev):
-        self._hide_card()
-        super().hideEvent(ev)
 
     def resizeEvent(self, ev):
         self._hide_card()                              # the cells moved under it

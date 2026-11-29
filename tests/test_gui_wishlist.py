@@ -16,7 +16,7 @@ from tests.patching import set_gui  # noqa: F401  (imported for the sandbox's or
 from nexus import gamedb
 
 if nx is not None:
-    from PyQt6.QtWidgets import QApplication, QLabel, QPushButton
+    from PyQt6.QtWidgets import QLabel, QPushButton
     from nexus.gui import dashboard as D
     from nexus.gui.widget_spec import SPEC
 
@@ -227,10 +227,15 @@ class Card(unittest.TestCase):
             raise unittest.SkipTest("PyQt6 not available")
 
     def card(self, hub, size='small'):
-        w = D.DealsWidget()
-        self.addCleanup(w.deleteLater)
-        w.size_ = size
-        w.fill(hub)
+        # The fixture's dates count from NOW: pin the card's clock to it, or
+        # "in 12 days" drifts as the real date moves on.
+        rows = gamedb.wishlist_rows
+        with mock.patch.object(gamedb, 'wishlist_rows',
+                               lambda summary, now=None: rows(summary, now or NOW)):
+            w = D.DealsWidget()
+            self.addCleanup(w.deleteLater)
+            w.size_ = size
+            w.fill(hub)
         return w
 
     def summary(self):

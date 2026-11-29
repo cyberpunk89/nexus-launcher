@@ -9,9 +9,9 @@ from pathlib import Path
 from unittest import mock
 
 try:
-    from test_gui_layout import nx, stop_leftovers, drop, flush_deletes, check_no_leaked_windows
+    from test_gui_layout import nx, stop_leftovers, check_no_leaked_windows
 except ImportError:             # run as tests.<module>
-    from tests.test_gui_layout import nx, stop_leftovers, drop, flush_deletes, check_no_leaked_windows
+    from tests.test_gui_layout import nx, stop_leftovers, check_no_leaked_windows
 from tests.patching import set_gui  # noqa: E402
 
 if nx is not None:

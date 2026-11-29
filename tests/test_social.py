@@ -5,7 +5,7 @@ plus setup and hidden) and the picks ranking, from plain dicts: a
 import ast
 import sys
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent

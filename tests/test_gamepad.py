@@ -128,7 +128,6 @@ class OnWindows(unittest.TestCase):
         levels = {'h1': 2, 'h2': 1, 'h3': 0, 'h4': 4}
         lib.SDL_GameControllerGetJoystick.side_effect = lambda h: h
         lib.SDL_JoystickCurrentPowerLevel.side_effect = lambda j: levels[j]
-        self.assertTrue(g.steam_input)
         with mock.patch.object(gamepad, 'POWER_SUPPLY', Path('/nonexistent')):
             got = gamepad.battery(gamepad.POWER_SUPPLY)
         self.assertEqual(got, [{'percent': 20, 'charging': False},

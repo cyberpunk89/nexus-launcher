@@ -7,7 +7,7 @@ when painted or styled, so a theme change applies."""
 
 from PyQt6.QtCore import pyqtSignal, QPointF, QRectF, Qt, QUrl
 from PyQt6.QtGui import (QColor, QDesktopServices, QFont, QImageReader, QLinearGradient, QPainter,
-    QPainterPath, QPen, QPixmap)
+    QPen, QPixmap)
 from PyQt6.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
     QSizePolicy, QVBoxLayout, QWidget)
 

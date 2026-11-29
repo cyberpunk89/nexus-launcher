@@ -11,8 +11,6 @@ pace is "at your pace", nothing is red. Names of games only, no paths.
 Paint calls use the float overloads only (PyQt6 refuses ints mixed with
 floats in one call)."""
 
-from datetime import date
-
 from PyQt6.QtCore import pyqtSignal, QPointF, QRectF, QSize, Qt
 from PyQt6.QtGui import QFont, QFontMetricsF, QPainter, QPainterPath, QPen
 from PyQt6.QtWidgets import QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
@@ -23,7 +21,7 @@ from .daycard import _color, CardHost, CardText
 from .fmt import fmt_bytes
 from .insight_widgets import _day, FACT_HEADS, fact_text, InsightWidget, payload_fact  # noqa: F401
 from .theme import contrast, FONTS, FS, G, P, scaled, SP
-from .widgets import clear_layout, label, plain_label
+from .widgets import label, plain_label
 
 CARD_DELAY_MS = 150
 SPACE_HEIGHT = 200              # logical px of the treemap
@@ -347,10 +345,6 @@ class SpaceMap(CardHost, QWidget):
             return self._hide_card()
         self.show_card_at(bl[i]['rect'], self.card_text(bl[i]), {})
 
-    def _timed_show(self):
-        if self.hovered is not None:
-            self._show_card(self.hovered)
-
     def _card_for_hover(self):
         i = self.hovered
         if i is None:
@@ -422,13 +416,6 @@ class SpaceMap(CardHost, QWidget):
         self.update()
         super().focusInEvent(ev)
 
-    def focusOutEvent(self, ev):
-        self.keyboard = False
-        self.hovered = None
-        self._hide_card()
-        self.update()
-        super().focusOutEvent(ev)
-
     def mouseMoveEvent(self, ev):
         i = self.block_at(ev.position().toPoint())
         if i != self.hovered:
@@ -443,19 +430,6 @@ class SpaceMap(CardHost, QWidget):
         if i is not None and bl[i]['slug']:
             self.activated.emit(bl[i]['slug'])
         super().mousePressEvent(ev)
-
-    def leaveEvent(self, ev):
-        if not self.keyboard:
-            if self.hovered is not None:
-                self.hovered = None
-                self.update()
-            self._hide_card()
-        if ev is not None:
-            super().leaveEvent(ev)
-
-    def hideEvent(self, ev):
-        self._hide_card()
-        super().hideEvent(ev)
 
     def resizeEvent(self, ev):
         self._hide_card()

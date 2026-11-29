@@ -25,9 +25,9 @@ from pathlib import Path
 from unittest import mock
 
 try:
-    from test_gui_layout import nx, stop_leftovers, drop, flush_deletes, check_no_leaked_windows
+    from test_gui_layout import nx, stop_leftovers, check_no_leaked_windows
 except ImportError:             # run as tests.<module>
-    from tests.test_gui_layout import nx, stop_leftovers, drop, flush_deletes, check_no_leaked_windows
+    from tests.test_gui_layout import nx, stop_leftovers, check_no_leaked_windows
 from tests.patching import patch_gui, set_gui  # noqa: E402
 
 if nx is not None:
@@ -315,7 +315,6 @@ class FriendsStore(unittest.TestCase):
         self.assertEqual(FRIENDS.owned_by_text([sid(0), sid(1)]), "Owned by P00 and P01")
         self.assertEqual(FRIENDS.owned_by_text([sid(i) for i in range(4)]),
                          "Owned by P00, P01 +2")
-        self.assertTrue(FRIENDS.has_owners())
 
     def test_gamedb_rows_join_by_store_and_survive_no_key(self):
         ana = gdb_row('ana', "Ana GDB", {10: 5}, {'epic:example-epic-1': 45})
@@ -334,7 +333,6 @@ class FriendsStore(unittest.TestCase):
         self.assertEqual(FRIENDS.owner_ids(10), ['gdb:ana'])
         self.assertEqual(FRIENDS.private(), [])
         self.assertFalse(FRIENDS.two_sources())
-        self.assertTrue(FRIENDS.has_owners())
 
     def test_gamedb_counts_only_with_people(self):
         no_key = {'kind': 'no-key', 'message': 'x'}
@@ -362,7 +360,6 @@ class FriendsStore(unittest.TestCase):
             self.assertEqual(FRIENDS.owner_ids(10), [])
             self.assertEqual(FRIENDS.private(), [])
             self.assertEqual(FRIENDS.playing_in(10), [])
-            self.assertFalse(FRIENDS.has_owners())
 
     def test_a_refused_key_or_no_network_keep_the_cached_owners(self):
         for kind in ('bad-key', 'offline', 'rate-limited', 'private-list'):

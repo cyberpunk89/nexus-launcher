@@ -64,9 +64,9 @@ def run_windows_exe(exe: Path, extra: list[str], runner: str, proton: Path | Non
                label=f"{exe.name} (via Wine)")
 
 
-def cmd_import(args, install_base: Path) -> None:
-    if not features.has('proton'):          # Windows: no prefix to set up
-        return cmd_import_win(args, install_base)
+def import_source(args) -> tuple[Path, bool]:
+    """--import's path, resolved, and whether it is an installer (else a
+    folder); exits with an error for anything else."""
     src = Path(args.import_path).expanduser()
     try:
         src = src.resolve()
@@ -77,6 +77,13 @@ def cmd_import(args, install_base: Path) -> None:
         print(f"Error: {src} is neither a Windows installer (.exe/.msi) nor a folder",
               file=sys.stderr)
         sys.exit(1)
+    return src, is_installer
+
+
+def cmd_import(args, install_base: Path) -> None:
+    if not features.has('proton'):          # Windows: no prefix to set up
+        return cmd_import_win(args, install_base)
+    src, is_installer = import_source(args)
     display_name = args.name or guess_name(src)
     slug = make_slug(display_name)
     game_dir = install_base / slug

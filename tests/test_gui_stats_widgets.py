@@ -8,14 +8,13 @@ from datetime import date
 from types import SimpleNamespace
 from unittest import mock
 
-from PyQt6.QtCore import QEvent, QPoint
+from PyQt6.QtCore import QEvent
 from PyQt6.QtGui import QFocusEvent
 
 try:
     from test_gui_layout import nx
 except ImportError:             # run as tests.<module>
     from tests.test_gui_layout import nx
-from tests.patching import set_gui
 
 if nx is not None:
     from PyQt6.QtCore import Qt

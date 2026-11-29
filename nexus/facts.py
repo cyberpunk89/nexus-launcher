@@ -199,7 +199,6 @@ def from_hltb(hit: dict | None) -> dict | None:
 IGDB_STATUS = {'released': 'released', 'early_access': 'early_access', 'alpha': 'early_access',
                'beta': 'early_access', 'cancelled': 'cancelled', 'canceled': 'cancelled',
                'rumored': 'upcoming', 'delayed': 'delayed'}
-STATUSES = ('released', 'early_access', 'upcoming', 'delayed', 'cancelled')
 
 
 LOGO_HOST = 'https://images.igdb.com/'

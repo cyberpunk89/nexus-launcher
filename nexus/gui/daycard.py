@@ -428,7 +428,10 @@ class DayCard(QWidget):
 class CardHost:
     """What a painted widget needs to show a DayCard beside one of its parts
     (w-141: the heatmap and the space map share it). Mix in before QWidget,
-    call `init_card_host()` once the widget exists, implement `_timed_show`.
+    call `init_card_host()` once the widget exists, keep `hovered` (the part
+    under the pointer or keyboard ring, None for none) and `keyboard` (the
+    ring is shown), and implement `_show_card(hovered)`. Hover, focus-out,
+    leave and hide are handled here.
     The card is a child of the window, not of the widget: it goes with it."""
 
     def init_card_host(self):
@@ -437,8 +440,32 @@ class CardHost:
         self.show_timer.setSingleShot(True)
         self.show_timer.timeout.connect(self._timed_show)
 
-    def _timed_show(self):
+    def _show_card(self, part):
         raise NotImplementedError
+
+    def _timed_show(self):
+        if self.hovered is not None:
+            self._show_card(self.hovered)
+
+    def focusOutEvent(self, ev):
+        self.keyboard = False
+        self.hovered = None
+        self._hide_card()
+        self.update()
+        super().focusOutEvent(ev)
+
+    def leaveEvent(self, ev):
+        if not self.keyboard:                  # a focused widget keeps its keyboard part
+            if self.hovered is not None:
+                self.hovered = None
+                self.update()
+            self._hide_card()
+        if ev is not None:
+            super().leaveEvent(ev)
+
+    def hideEvent(self, ev):
+        self._hide_card()
+        super().hideEvent(ev)
 
     def _card(self) -> DayCard:
         win = self.window()

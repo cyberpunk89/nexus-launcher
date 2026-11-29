@@ -61,9 +61,10 @@ def _minutes(d) -> dict[str, int]:
     return {str(k): _int(v) for k, v in d.items()} if isinstance(d, dict) else {}
 
 
-def _appid(g: dict) -> int | None:
-    """The Steam app id of a library game (the same rule as the GUI's
-    `_game_store_id`, kept here because that module needs Qt)."""
+def steam_appid(g: dict) -> int | None:
+    """The Steam app id of a library game: a Steam game's own, a store
+    source's `store_appid`, or a umu id. Pure, so the GUI uses it too
+    (dashboard._game_store_id, friends)."""
     if g.get('source') == 'steam' and str(g.get('appid', '')).isdigit():
         return int(g['appid'])
     if str(g.get('store_appid') or '').isdigit() and 0 < int(g['store_appid']) < 0x80000000:
@@ -111,7 +112,7 @@ def _library(games) -> dict[str, dict]:
     for g in games or ():
         if not isinstance(g, dict) or g.get('hidden') or g.get('dup_of'):
             continue
-        appid = _appid(g)
+        appid = steam_appid(g)
         if appid is not None:
             out.setdefault(str(appid), g)
     return out

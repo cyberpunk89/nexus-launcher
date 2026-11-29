@@ -18,7 +18,7 @@ from nexus.features import has
 
 from .common import CLI, HOME, INSTALL_BASE_DEFAULT
 from .fmt import fmt_bytes, fmt_size
-from .theme import FS, G, P, SP
+from .theme import G, P, SP
 
 REPACK_STEPS = ("Pick a repack", "Safety check", "Options", "Install")
 

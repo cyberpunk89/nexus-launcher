@@ -18,7 +18,7 @@ from nexus.features import has
 
 from .common import alive, HOME, MAX_NOTE
 from .fmt import fmt_ago, fmt_hours, fmt_relative, fmt_size
-from .theme import FS, G, LOOK, P, pill, PILL_H, pill_qss, R, SP
+from .theme import G, LOOK, P, pill, PILL_H, pill_qss, R, SP
 
 
 def _hero_art(game: dict) -> str | None:

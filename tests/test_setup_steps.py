@@ -106,10 +106,9 @@ class Drives(unittest.TestCase):
         cards, stuck = setup.split_drives([SMALL, NAS, GAMES, ROOT, LISTING])
         self.assertEqual([d['id'] for d in cards], ['a', 'b', 'c'])     # default, then free
         self.assertEqual(stuck, ['/mnt/nas', '/home/u/.steam'])
-        text = setup.not_checked_text(stuck)
-        self.assertTrue(text.startswith("Not checked: /mnt/nas, /home/u/.steam"))
-        self.assertIn("Didn't answer within 3 s (a network drive?)", text)
-        self.assertIn("Change…", text)
+        self.assertEqual(setup.not_checked_title(stuck), "Not checked: /mnt/nas, /home/u/.steam")
+        self.assertIn("Didn't answer within 3 s (a network drive?)", setup.NOT_CHECKED_WHY)
+        self.assertIn("Change…", setup.NOT_CHECKED_WHY)
 
     def test_a_timed_out_default_stays_a_card(self):
         dflt = {**NAS, 'id': f'timeout:{BASE}', 'path': BASE, 'folder': BASE, 'default': True}

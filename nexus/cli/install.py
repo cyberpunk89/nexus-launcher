@@ -7,7 +7,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from .common import (ARTWORK_DIR, dir_size_bytes, disable_cow, emit_event, existing_ancestor,
+from .common import (ARTWORK_DIR, dir_size_bytes, emit_event, existing_ancestor,
     log, LOG_DIR, Logger, make_slug, run, STEAM_ROOT, use_logger, win_path, WINE_ABORTS)
 
 

@@ -7,9 +7,9 @@ import unittest
 from unittest import mock
 
 try:
-    from test_gui_layout import nx, drop, flush_deletes, check_no_leaked_windows
+    from test_gui_layout import nx, check_no_leaked_windows
 except ImportError:             # run as tests.<module>
-    from tests.test_gui_layout import nx, drop, flush_deletes, check_no_leaked_windows
+    from tests.test_gui_layout import nx, check_no_leaked_windows
 from tests.patching import set_gui  # noqa: E402
 
 from nexus import features, platform  # noqa: E402

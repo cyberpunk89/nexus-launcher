@@ -303,12 +303,6 @@ class Gamepads:
         the same press twice, so drop the virtual copy."""
         return iid in self.virtual and any(i not in self.virtual for i in self.pads)
 
-    @property
-    def steam_input(self) -> bool:
-        """Steam Input has the pad (its virtual pad is open): Steam may be
-        remapping it, and a game sees Steam's copy."""
-        return bool(self.virtual)
-
     def battery(self) -> list[dict]:
         """The open pads' batteries as SDL reports them: [{percent,
         charging}], lowest first. SDL can't tell charging, so never True."""

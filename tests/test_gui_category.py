@@ -11,9 +11,9 @@ from pathlib import Path
 from unittest import mock
 
 try:
-    from test_gui_layout import nx, stop_leftovers, drop, flush_deletes, check_no_leaked_windows
+    from test_gui_layout import nx, stop_leftovers, drop, check_no_leaked_windows
 except ImportError:             # run as tests.<module>
-    from tests.test_gui_layout import nx, stop_leftovers, drop, flush_deletes, check_no_leaked_windows
+    from tests.test_gui_layout import nx, stop_leftovers, drop, check_no_leaked_windows
 from tests.patching import set_gui  # noqa: E402,F401
 
 
@@ -342,7 +342,7 @@ class CoverWall(unittest.TestCase):
         QApplication.processEvents()
         h.grab()
         self.assertEqual(h.wall_builds, before)             # stale, scaled, until the timer
-        h._rebuild_wall()
+        h._layer_rebuild()
         h.grab()
         self.assertEqual(h.wall_builds, before + 1)
         before = h.wall_builds
@@ -358,7 +358,7 @@ class CoverWall(unittest.TestCase):
         from nexus.gui.theme import P
         with mock.patch.dict(P, {'bg': '#102030'}):
             h.grab()
-            h._rebuild_wall()
+            h._layer_rebuild()
             h.grab()
         self.assertEqual(h.wall_builds, n + 1)
 
@@ -370,7 +370,7 @@ class CoverWall(unittest.TestCase):
             h._cover_arrived()
         h.grab()
         self.assertEqual(h.wall_builds, n)
-        h._rebuild_wall()
+        h._layer_rebuild()
         h.grab()
         self.assertEqual(h.wall_builds, n + 1)
 
@@ -2526,7 +2526,7 @@ class StudioHeaderTest(unittest.TestCase):
             h._cover_arrived()                             # a burst: one build, later
         h.grab()
         self.assertEqual(h.wall_builds, 1)
-        h._rebuild_wall()
+        h._layer_rebuild()
         h.grab()
         self.assertEqual(h.wall_builds, 2)
 

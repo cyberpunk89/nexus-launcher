@@ -5,9 +5,9 @@ import re
 import unittest
 
 try:
-    from test_gui_layout import nx, drop, flush_deletes, check_no_leaked_windows
+    from test_gui_layout import nx, drop, check_no_leaked_windows
 except ImportError:             # run as tests.<module>
-    from tests.test_gui_layout import nx, drop, flush_deletes, check_no_leaked_windows
+    from tests.test_gui_layout import nx, drop, check_no_leaked_windows
 from tests.patching import linux_features, patch_gui  # noqa: E402
 
 if nx is not None:

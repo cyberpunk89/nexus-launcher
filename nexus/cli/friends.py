@@ -41,8 +41,6 @@ from nexus import paths as NX
 API_BASE = 'https://api.steampowered.com'
 BASE_ENV = 'NEXUS_STEAM_API_BASE'          # tests point this at a fake local server
 KEY_ENV = 'STEAM_WEB_API_KEY'
-KEY_URL = 'https://steamcommunity.com/dev/apikey'
-PRIVACY_URL = 'https://steamcommunity.com/my/edit/settings'
 
 CACHE_V = 1
 LIST_TTL = 6 * 3600
@@ -59,7 +57,6 @@ BACKOFF = 600                  # after a 429 without Retry-After
 LIMIT = 8 << 20
 
 STEAMID_RE = re.compile(r'^7656119\d{10}$')
-KEY_RE = re.compile(r'^[0-9A-Fa-f]{32}$')
 _LOOPBACK = {'localhost', '127.0.0.1', '::1'}
 _STEAMID_BASE = 76561197960265728          # SteamID64 of accountid 0
 

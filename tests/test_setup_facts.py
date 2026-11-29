@@ -178,20 +178,6 @@ class Timeout(unittest.TestCase):
         ok, why = common.call_timeout(lambda: gate.wait(5), 0.1)
         self.assertEqual((ok, why), (False, "didn't finish within 0.1 s"))
 
-    def test_slow_call_returns_default_fast(self):
-        gate = threading.Event()
-        self.addCleanup(gate.set)
-        t0 = time.monotonic()
-        out = common.with_timeout(lambda: gate.wait(5) and 'late', 0.1, 'dflt')
-        self.assertEqual(out, 'dflt')
-        self.assertLess(time.monotonic() - t0, 2)
-
-    def test_fast_call_and_errors(self):
-        self.assertEqual(common.with_timeout(lambda: 7, 1, None), 7)
-        def boom():
-            raise OSError('x')
-        self.assertEqual(common.with_timeout(boom, 1, 'd'), 'd')
-
 
 class Torrent(unittest.TestCase):
     QB = {'client': 'qbittorrent', 'url': 'http://127.0.0.1:1', 'username': '', 'password': ''}

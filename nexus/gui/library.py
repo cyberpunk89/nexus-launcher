@@ -1269,20 +1269,7 @@ class HeroCarousel(QWidget):
 
     def _logo(self, path) -> QPixmap:
         """The game's logo at banner size, scaled once per file."""
-        try:
-            key = (path, Path(path).stat().st_mtime, self.scale)
-        except OSError:
-            return QPixmap()
-        if key not in self._logos:
-            pm = QPixmap(path)
-            if not pm.isNull():
-                pm = pm.scaled(int(420 * self.scale), int(140 * self.scale),
-                               Qt.AspectRatioMode.KeepAspectRatio,
-                               Qt.TransformationMode.SmoothTransformation)
-            if len(self._logos) > 8:
-                self._logos.clear()
-            self._logos[key] = pm
-        return self._logos[key]
+        return scaled_logo(self._logos, path, int(420 * self.scale), int(140 * self.scale))
 
     def _source(self, path, mtime, w, h) -> QImage | None:
         """The art decoded to cover w x h (with headroom, so a slightly larger
@@ -2196,7 +2183,7 @@ class ListView(QTableWidget):
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
-from .art import (anim_ms, ART, art_source, cover_pixmap, dominant_color, HERO_KINDS,
+from .art import (anim_ms, ART, art_source, cover_pixmap, dominant_color, HERO_KINDS, scaled_logo,
     LOGO_KINDS, MOTION, placeholder_pixmap, rounded_pixmap)  # noqa: E402
 from .friends import FRIENDS  # noqa: E402
 from .gameinfo import (is_installed, now_playing, play_enabled, play_label, SOURCE_LABEL,  # noqa: E402

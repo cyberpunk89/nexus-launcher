@@ -805,9 +805,6 @@ class CoverWallHeader(_CachedLayer, _HeaderActions, _Mosaic):
     def _cover_arrived(self):
         self._layer_stale()                # built again soon (one build for a burst)
 
-    def _rebuild_wall(self):
-        self._layer_rebuild()
-
     def _solid_stop(self) -> float:
         """Where the page colour stops being solid: just right of the text."""
         w = max(1, self.width())
