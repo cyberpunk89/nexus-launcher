@@ -194,7 +194,7 @@ cd ~/nexus-launcher
 # Arch / CachyOS / Manjaro (Fedora: dnf install python3-pyqt6 python3-vdf umu-launcher)
 sudo pacman -S --needed python-pyqt6 python-vdf umu-launcher
 
-# Put nexus and nexus-cli on your PATH (symlinks, so a git pull updates them)
+# Put nexus and nexus-cli on your PATH (symlinks, so an update of the clone updates them)
 mkdir -p ~/.local/bin
 ln -sfn "$PWD/bin/nexus" "$PWD/bin/nexus-cli" ~/.local/bin/
 
@@ -203,6 +203,10 @@ nexus-cli --doctor                  # what's ready, what's missing, how to fix i
 nexus --install-desktop             # app-menu entry and icon
 nexus
 ```
+
+Updating: when a new release is out, Nexus offers **Update to X.Y.Z**; on a clean clone one
+click switches it, restarts Nexus and rolls back by itself if the new version fails to start
+([docs/LINUX.md](docs/LINUX.md#updating)).
 
 Debian/Ubuntu, the Steam Deck and other setups are covered in
 [docs/LINUX.md](docs/LINUX.md#quick-start).

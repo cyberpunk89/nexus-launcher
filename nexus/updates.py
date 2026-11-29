@@ -13,7 +13,9 @@ there Update downloads the release's Setup exe to the cache (fetch(),
 checked against the release's SHA256SUMS; `nexus-cli --update-fetch` does
 it as a job) and "Restart to update" runs it silently (install_argv()),
 which closes Nexus and starts it again (nexus.iss, /RELAUNCH). A portable
-zip copy, a source checkout and Linux keep the link.
+zip copy and a Windows source checkout keep the link. On Linux a clean git
+clone at a release tag or on main updates from git (git_copy() and below,
+w-168); any other Linux copy keeps the link, with the reason.
 
 After an update, the window shows that version's "What's new" once: a few
 short cards bundled in nexus/data/whats_new.json (the release writes them),
@@ -21,16 +23,20 @@ so it needs no request and works offline."""
 
 import hashlib
 import json
+import os
 import re
+import shutil
+import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import __version__, net
+from . import __version__, net, platform
 from .features import has
 from .icons import ICONS
-from .paths import CACHE_DIR, CONFIG_PATH
+from .paths import CACHE_DIR, CONFIG_PATH, DATA_DIR
 
 REPO = 'cyberpunk89/nexus-launcher'
 API = f'https://api.github.com/repos/{REPO}/releases/latest'
@@ -118,7 +124,8 @@ def check(current: str = __version__, force: bool = False) -> dict:
     skips the daily cache, and a failed forced check isn't covered by an old
     answer. 'url' is the Windows installer when the release has one, else
     the release page. 'available' also carries 'page' (the release page),
-    'installer' and 'sums' (what fetch() needs; '' when missing)."""
+    'installer' and 'sums' (what fetch() needs; '' when missing), and where
+    has('git_update') 'git': git_copy(), whether this clone updates itself."""
     if not enabled():
         return {'state': 'off'}
     tok = token()
@@ -140,16 +147,20 @@ def check(current: str = __version__, force: bool = False) -> dict:
     setup = rel.get('installer') if _https(rel.get('installer')) else ''
     if not has('proton') and setup:                             # the Windows edition
         url = setup
-    return {'state': 'available', 'version': '.'.join(map(str, new)), 'url': url,
-            'page': page, 'installer': setup,
-            'sums': rel.get('sums') if _https(rel.get('sums')) else ''}
+    out = {'state': 'available', 'version': '.'.join(map(str, new)), 'url': url,
+           'page': page, 'installer': setup,
+           'sums': rel.get('sums') if _https(rel.get('sums')) else ''}
+    if has('git_update'):                       # Linux: can this clone update itself?
+        out['git'] = git_copy()
+    return out
 
 
 def available(current: str = __version__, force: bool = False) -> dict | None:
-    """{'version', 'url', 'page', 'installer', 'sums'} when a newer release
-    exists, else None. With [updates] check = false: None, with no request."""
+    """{'version', 'url', 'page', 'installer', 'sums'} (and on Linux 'git',
+    git_copy()) when a newer release exists, else None. With [updates]
+    check = false: None, with no request."""
     r = check(current, force)
-    return {k: r[k] for k in ('version', 'url', 'page', 'installer', 'sums')} \
+    return {k: r[k] for k in ('version', 'url', 'page', 'installer', 'sums', 'git') if k in r} \
         if r['state'] == 'available' else None
 
 
@@ -282,3 +293,327 @@ def show_whats_new(last_seen: str | None, current: str, used_before: bool) -> bo
         return used_before
     seen, cur = parse(last_seen), parse(current)
     return bool(seen and cur and cur > seen)
+
+
+# ---- updating a git clone (Linux, w-168) ----
+#
+# docs/LINUX.md installs Nexus as a git clone of the public repo: the release
+# copy sits at a release tag (a detached HEAD), a few people follow main.
+# Such a copy, with a clean tree, updates in place: `git fetch --tags`, the
+# new release's PyQt6/Python floors checked against its pyproject.toml, then
+# a checkout of the tag (or a fast-forward of main). The switch itself runs
+# in `nexus-cli --update-apply` (nexus/cli/selfupdate.py), a process of its
+# own, after the window has gone: the source must not change under a running
+# Python. Everything else (a tarball, local changes, another branch or fork,
+# the dev profile) keeps the release link with a one-line reason.
+
+ROOT = Path(__file__).resolve().parent.parent    # the checkout this Nexus runs from
+DEFAULT_REMOTES = (f'https://github.com/{REPO}', f'git@github.com:{REPO}',
+                   f'ssh://git@github.com/{REPO}')
+REMOTES = DEFAULT_REMOTES       # origin must be one of these (tests: a temp bare repo)
+FETCH_TIMEOUT = 60
+STATE = DATA_DIR / 'update-git.json'   # the last switch: previous, current, outcome
+GIT_LOG = CACHE_DIR / 'update-git.log'  # what --update-apply and the new window printed
+_VERSION_RE = re.compile(r'^__version__\s*=\s*[\'"]([^\'"]+)[\'"]', re.M)
+
+
+def _git(root, *args, timeout: float = 30) -> subprocess.CompletedProcess | None:
+    """git in `root`, never asking for a password; None when git can't run."""
+    if not shutil.which('git'):
+        return None
+    try:
+        return subprocess.run(['git', '-C', str(root), *args], capture_output=True, text=True,
+                              timeout=timeout, env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def _out(root, *args, **kw) -> str | None:
+    """A git command's output, stripped; None when it failed."""
+    r = _git(root, *args, **kw)
+    return r.stdout.strip() if r is not None and r.returncode == 0 else None
+
+
+def _norm_remote(url: str) -> str:
+    return url.strip().rstrip('/').removesuffix('.git').rstrip('/').lower()
+
+
+def _our_remote(url: str, remotes=None) -> bool:
+    """Whether `url` is the public repo, in its https or ssh form."""
+    return _norm_remote(url) in {_norm_remote(r) for r in (remotes or REMOTES)}
+
+
+def _version_in(text: str | None) -> str:
+    m = _VERSION_RE.search(text or '')
+    return m.group(1) if m else ''
+
+
+def _no(reason: str) -> dict:
+    return {'ok': False, 'reason': reason}
+
+
+def git_copy(root=None) -> dict:
+    """Whether this copy can update itself from git: {ok, reason, mode, ref,
+    sha, version}. mode 'tag' (a detached HEAD at a v* tag, the release
+    copy) or 'main' (on main, nothing local beyond origin/main). Not ok:
+    'reason' says why, one sentence for people."""
+    root = Path(root or ROOT)
+    if platform.PROFILE == 'dev':
+        return _no("This is the dev copy (NEXUS_PROFILE=dev): update it with git yourself.")
+    if not shutil.which('git'):
+        return _no("git isn't installed, so this copy can't update itself.")
+    top = _out(root, 'rev-parse', '--show-toplevel')
+    try:
+        same = top is not None and Path(top).resolve() == root.resolve()
+    except OSError:
+        same = False
+    if not same:
+        return _no("This copy isn't a git clone of Nexus.")
+    origin = _out(root, 'remote', 'get-url', 'origin')
+    if not origin or not _our_remote(origin):
+        return _no("Its origin isn't the nexus-launcher repo.")
+    # Tracked changes only: an untracked venv or stray file doesn't block an
+    # update (a checkout that would overwrite one refuses, and nothing changes).
+    if _out(root, 'status', '--porcelain', '--untracked-files=no') != '':
+        return _no("This copy has local changes.")
+    sha = _out(root, 'rev-parse', 'HEAD')
+    branch = _out(root, 'symbolic-ref', '-q', '--short', 'HEAD')
+    if branch == 'main':
+        if not _out(root, 'rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main'):
+            return _no("It has no origin/main to compare main with (run git fetch once).")
+        ahead = _out(root, 'rev-list', '--count', 'origin/main..HEAD')
+        if ahead != '0':
+            return _no("It has commits that are not on origin/main.")
+        mode, ref = 'main', 'main'
+    elif branch:
+        return _no(f"It's on branch {branch}, not main or a release tag.")
+    else:
+        ref = _out(root, 'describe', '--tags', '--exact-match', '--match', 'v[0-9]*', 'HEAD')
+        if not ref:
+            return _no("It isn't at a release tag.")
+        mode = 'tag'
+    try:
+        version = _version_in((root / 'nexus' / '__init__.py').read_text(encoding='utf-8'))
+    except OSError:
+        version = ''
+    return {'ok': bool(sha), 'reason': '' if sha else "git can't read this copy.",
+            'mode': mode, 'ref': ref, 'sha': sha or '', 'version': version}
+
+
+def version_at(root, sha: str) -> str:
+    """The __version__ of nexus/__init__.py at commit `sha` ('' if unknown)."""
+    return _version_in(_out(root, 'show', f'{sha}:nexus/__init__.py'))
+
+
+def describe(root, sha: str) -> dict:
+    """{sha, ref, version} of a commit that is in the clone: ref is its v*
+    tag, else 'main'. Raises UpdateError when the clone doesn't have it."""
+    full = _out(root, 'rev-parse', '--verify', '--quiet', f'{sha}^{{commit}}')
+    if not full:
+        raise UpdateError(f"This copy doesn't have commit {sha[:12]}.")
+    ref = _out(root, 'describe', '--tags', '--exact-match', '--match', 'v[0-9]*', full) or 'main'
+    return {'sha': full, 'ref': ref, 'version': version_at(root, full)}
+
+
+def git_target(copy: dict, rel: dict, root=None) -> dict:
+    """What an update of this clone (git_copy()) to release `rel` switches to,
+    after a `git fetch --tags origin`: {sha, ref, version}. A tag copy goes
+    to the tag v<version>, a main copy to origin/main. Changes nothing in
+    the tree. Raises UpdateError."""
+    root = Path(root or ROOT)
+    r = _git(root, 'fetch', '--quiet', '--tags', 'origin', timeout=FETCH_TIMEOUT)
+    if r is None or r.returncode != 0:
+        why = ((r.stderr if r is not None else '') or '').strip().splitlines()
+        raise UpdateError("Couldn't get the release from GitHub"
+                          + (f" ({why[-1]})." if why else "."))
+    if copy.get('mode') == 'main':
+        sha = _out(root, 'rev-parse', '--verify', '--quiet', 'origin/main^{commit}')
+        if not sha:
+            raise UpdateError("origin/main isn't there after the fetch.")
+        return {'sha': sha, 'ref': 'main', 'version': version_at(root, sha)}
+    tag = f"v{rel['version']}"
+    sha = _out(root, 'rev-parse', '--verify', '--quiet', f'refs/tags/{tag}^{{commit}}')
+    if not sha:
+        raise UpdateError(f"The release tag {tag} isn't in the repo yet. Try again later.")
+    return {'sha': sha, 'ref': tag, 'version': version_at(root, sha)}
+
+
+def _installed_pyqt() -> str | None:
+    """The PyQt6 this Python has (its version), None when it has none."""
+    from importlib import metadata
+    try:
+        return metadata.version('PyQt6')
+    except metadata.PackageNotFoundError:
+        return None
+
+
+def _floor(spec: str) -> tuple[int, ...]:
+    m = re.search(r'>=\s*([0-9][0-9.]*)', spec or '')
+    return parse(m.group(1).rstrip('.')) if m else ()
+
+
+# The PyQt6 requirement itself, not PyQt6-Qt6 / PyQt6-sip.
+_PYQT6 = re.compile(r'PyQt6\s*(?:[<>=!~\[;(]|$)', re.I)
+
+
+def floors_unmet(root, sha: str) -> str:
+    """Why the commit `sha` can't run here: the Python and PyQt6 floors in
+    its pyproject.toml (read from git, before anything is checked out)
+    against this Python and its PyQt6. '' when both are met."""
+    try:
+        meta = tomllib.loads(_out(root, 'show', f'{sha}:pyproject.toml') or '').get('project', {})
+    except ValueError:
+        meta = {}
+    version = version_at(root, sha) or 'the new version'
+    py = _floor(meta.get('requires-python', ''))
+    if py and tuple(sys.version_info[:len(py)]) < py:
+        return (f"Nexus {version} needs Python {'.'.join(map(str, py))} or newer "
+                f"(this is {sys.version.split()[0]}). Nothing was changed.")
+    for dep in meta.get('dependencies') or []:
+        if isinstance(dep, str) and _PYQT6.match(dep) and (want := _floor(dep)):
+            have = _installed_pyqt()
+            if not have:
+                return (f"Nexus {version} needs PyQt6 {'.'.join(map(str, want))} or newer, "
+                        f"and this Python has none. Nothing was changed.")
+            if parse(re.match(r'[0-9.]*', have).group().rstrip('.'))[:len(want)] < want:
+                return (f"Nexus {version} needs PyQt6 {'.'.join(map(str, want))} or newer "
+                        f"(this has {have}). Update PyQt6 first; nothing was changed.")
+    return ''
+
+
+def _last_line(text: str | None) -> str:
+    lines = [ln.strip() for ln in (text or '').splitlines() if ln.strip()]
+    return lines[-1] if lines else ''
+
+
+def switch_to(root, sha: str) -> None:
+    """Put the clone at commit `sha`: a detached HEAD checks it out (the
+    release copy, at a tag); on main a newer commit is a fast-forward and an
+    older one (going back) a `reset --keep`, so main stays main. Raises
+    UpdateError, leaving the tree as git left it (it refuses rather than
+    half-switch)."""
+    root = Path(root)
+    full = _out(root, 'rev-parse', '--verify', '--quiet', f'{sha}^{{commit}}')
+    if not full:
+        raise UpdateError(f"This copy doesn't have commit {sha[:12]}.")
+    if _out(root, 'symbolic-ref', '-q', '--short', 'HEAD') == 'main':
+        ahead = _git(root, 'merge-base', '--is-ancestor', 'HEAD', full)
+        forward = ahead is not None and ahead.returncode == 0
+        args = (('merge', '--ff-only', '--quiet', full) if forward
+                else ('reset', '--quiet', '--keep', full))
+    else:
+        args = ('checkout', '--quiet', '--detach', full)
+    r = _git(root, *args, timeout=120)
+    if r is None or r.returncode != 0:
+        why = _last_line(r.stderr if r is not None else '')
+        raise UpdateError(f"git {args[0]} failed" + (f": {why}" if why else "."))
+
+
+PROBE = ('import sys; sys.path.insert(0, sys.argv[1]); '
+         'import nexus, nexus.cli, nexus.gui.window; print(nexus.__version__)')
+
+
+def probe(root, python: str, version: str | None = None) -> tuple[bool, str]:
+    """Can the copy in `root` start? Imports nexus, nexus.cli and the window
+    module with `python` in a process of its own: (True, its version) or
+    (False, why). With `version`, the copy must say that version."""
+    try:
+        r = subprocess.run([python, '-c', PROBE, str(root)], cwd=str(root), capture_output=True,
+                           text=True, timeout=60,
+                           env={**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'})
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, f"it couldn't be started ({e})"
+    if r.returncode != 0:
+        return False, _last_line(r.stderr) or f"it exited with {r.returncode}"
+    got = _last_line(r.stdout)
+    if version and got != version:
+        return False, f"it says it is {got or 'no version'}, not {version}"
+    return True, got
+
+
+# The last switch (STATE): {previous, current: {sha, ref, version}, outcome,
+# message, shown, at, back}. outcome: 'switching' (under way; one older than
+# STALE died part-way and reads as 'failed'), 'updated', 'went-back',
+# 'rolled-back' (the new one didn't start; back on previous) or 'failed'
+# (nothing changed). The next window start toasts it once. 'back' is the
+# last successful update ({from, to}); it outlives the switches after it
+# (an abort, a roll-back) so Go back stays until it's used.
+OUTCOMES = ('updated', 'went-back', 'rolled-back', 'failed')
+STALE = 300
+_KEEP = object()
+
+
+def read_state() -> dict:
+    try:
+        st = json.loads(STATE.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(st, dict):
+        return {}
+    at = st.get('at')
+    if st.get('outcome') == 'switching' and \
+            (not isinstance(at, (int, float)) or time.time() - at > STALE):
+        st = {**st, 'outcome': 'failed',
+              'message': "An update stopped part-way. Check the copy with git status."}
+    return st
+
+
+def _write_state(st: dict) -> None:
+    try:
+        STATE.parent.mkdir(parents=True, exist_ok=True)
+        tmp = STATE.with_name(STATE.name + '.tmp')
+        tmp.write_text(json.dumps(st, indent=1), encoding='utf-8')
+        os.replace(tmp, STATE)
+    except OSError:
+        pass
+
+
+def save_state(previous: dict, current: dict, outcome: str, message: str = '',
+               back=_KEEP) -> None:
+    """A switch from `previous` to `current`. 'updated' makes it the one Go
+    back undoes, 'went-back' clears that; otherwise `back` is kept (or set,
+    to restore what it was before a switch that was undone)."""
+    if back is _KEEP:
+        back = read_state().get('back')
+        if outcome == 'updated':
+            back = {'from': previous, 'to': current}
+        elif outcome == 'went-back':
+            back = None
+    _write_state({'previous': previous, 'current': current, 'outcome': outcome,
+                  'message': message, 'shown': False, 'at': time.time(), 'back': back})
+
+
+def record_outcome(outcome: str, message: str = '') -> None:
+    """An abort that changed nothing: only the outcome and why; the last
+    switch (and Go back) stay as they were."""
+    _write_state({**read_state(), 'outcome': outcome, 'message': message, 'shown': False,
+                  'at': time.time()})
+
+
+def go_back_offer(running: str = __version__) -> dict | None:
+    """The copy to go back to ({sha, ref, version}) after an update to the
+    version that runs now; None otherwise (and while a switch is under way)."""
+    st = read_state()
+    back = st.get('back')
+    if st.get('outcome') == 'switching' or not isinstance(back, dict):
+        return None
+    frm, to = back.get('from'), back.get('to')
+    if not isinstance(frm, dict) or not isinstance(to, dict):
+        return None
+    return frm if frm.get('sha') and to.get('version') == running else None
+
+
+def git_info(rel: dict | None) -> dict:
+    """The update check's git_copy() answer on Linux ({} elsewhere, or when
+    it wasn't asked)."""
+    g = (rel or {}).get('git') if has('git_update') else None
+    return g if isinstance(g, dict) else {}
+
+
+def take_outcome() -> dict | None:
+    """The last switch's state, once (the window's start toast), else None."""
+    st = read_state()
+    if st.get('outcome') not in OUTCOMES or st.get('shown'):
+        return None
+    _write_state({**st, 'shown': True})
+    return st

@@ -23,12 +23,18 @@ WITH_ASSETS = json.dumps({'tag_name': 'v9.1.0', 'html_url': PAGE, 'assets': [
     {'name': 'nexus-launcher-Setup-9.1.0.exe', 'browser_download_url': SETUP}]}).encode()
 
 
+def NOT_A_CLONE(root=None):
+    """updates.git_copy in tests that aren't about it."""
+    return {'ok': False, 'reason': "This copy isn't a git clone of Nexus."}
+
+
 class Updates(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix='nexus-upd-'))
         self.addCleanup(__import__('shutil').rmtree, self.tmp, True)
         self.conf = self.tmp / 'config.toml'
-        for name, val in (('CONFIG_PATH', self.conf), ('CACHE', self.tmp / 'update-check.json')):
+        for name, val in (('CONFIG_PATH', self.conf), ('CACHE', self.tmp / 'update-check.json'),
+                          ('git_copy', NOT_A_CLONE)):     # never git on the real checkout
             p = mock.patch.object(updates, name, val)
             p.start()
             self.addCleanup(p.stop)
@@ -132,6 +138,26 @@ class Updates(unittest.TestCase):
                 mock.patch.object(features, 'FEATURES', features.WINDOWS):
             self.assertEqual(updates.available('0.3.0')['url'], PAGE)
 
+    def test_linux_available_carries_git_copy(self):
+        copy = {'ok': True, 'reason': '', 'mode': 'tag', 'ref': 'v0.3.0', 'sha': 'a' * 40,
+                'version': '0.3.0'}
+        with mock.patch.object(net, 'get', return_value=RELEASE), \
+                mock.patch.object(features, 'FEATURES', features.ALL), \
+                mock.patch.object(updates, 'git_copy', return_value=copy) as git_copy:
+            self.assertEqual(updates.check('0.3.0')['git'], copy)
+            self.assertEqual(updates.available('0.3.0')['git'], copy)
+            self.assertNotIn('git', updates.check('9.1.0'))      # nothing newer: no git asked
+        self.assertEqual(git_copy.call_count, 2)
+
+    def test_windows_check_has_no_git_and_never_runs_it(self):
+        with mock.patch.object(net, 'get', return_value=WITH_ASSETS), \
+                mock.patch.object(features, 'FEATURES', features.WINDOWS), \
+                mock.patch.object(updates, 'git_copy') as git_copy:
+            self.assertNotIn('git', updates.check('0.3.0'))
+            self.assertEqual(set(updates.available('0.3.0')),
+                             {'version', 'url', 'page', 'installer', 'sums'})
+        git_copy.assert_not_called()
+
     def test_non_https_installer_ignored(self):
         bad = json.dumps({'tag_name': 'v9.1.0', 'html_url': PAGE, 'assets': [
             {'name': 'x-Setup-9.1.0.exe', 'browser_download_url': 'http://x.test/a.exe'}]}).encode()
@@ -170,6 +196,66 @@ class Window(unittest.TestCase):
         _text, _kind, actions, _t = win.toast.call_args.args
         self.assertEqual(actions[0][0], "Update")
         self.assertIs(actions[0][1], win.updater.act)       # no browser
+
+    GIT_OK = {'ok': True, 'reason': '', 'mode': 'tag', 'ref': 'v0.5.6', 'sha': 'a' * 40,
+              'version': '0.5.6'}
+    GIT_NO = {'ok': False, 'reason': "This copy has local changes."}
+
+    @mock.patch.object(features, 'FEATURES', features.ALL)
+    def test_toast_says_update_to_version_on_a_clone(self):
+        from nexus.gui import window
+        win = mock.Mock()
+        win.updater.in_app = False
+        window.MainWindow._update_checked(win, {'version': '9.1.0', 'url': PAGE,
+                                                'git': self.GIT_OK}, None)
+        text, _kind, actions, _t = win.toast.call_args.args
+        self.assertEqual(text, "Version 9.1.0 is available.")
+        self.assertEqual(actions[0][0], "Update to 9.1.0")
+        self.assertIs(actions[0][1], win.updater.act)       # no browser
+
+    @mock.patch.object(features, 'FEATURES', features.ALL)
+    def test_toast_gives_reason_and_link_otherwise(self):
+        from nexus.gui import window
+        win = mock.Mock()
+        win.updater.in_app = False
+        opened = []
+        with mock.patch.object(window.QDesktopServices, 'openUrl', opened.append):
+            window.MainWindow._update_checked(win, {'version': '9.1.0', 'url': PAGE,
+                                                    'git': self.GIT_NO}, None)
+            text, _kind, actions, _t = win.toast.call_args.args
+            actions[0][1]()
+        self.assertIn("This copy has local changes.", text)
+        self.assertEqual(actions[0][0], "Release page")
+        self.assertEqual(opened[0].toString(), PAGE)
+
+    @mock.patch.object(features, 'FEATURES', features.ALL)
+    def test_settings_row_update_to_and_go_back_row(self):
+        found = []
+        page = self.page({'state': 'available', 'version': '9.1.0', 'url': PAGE, 'page': PAGE,
+                          'installer': '', 'sums': '', 'git': self.GIT_OK})
+        page.update_found.connect(found.append)
+        page.upd_btn.click()
+        self.assertIn("Update is just above", page.upd_result.text())
+        self.assertNotIn('href', page.upd_result.text())
+        self.assertEqual(found[0]['git'], self.GIT_OK)
+        page = self.page({'state': 'available', 'version': '9.1.0', 'url': PAGE,
+                          'git': self.GIT_NO})
+        page.upd_btn.click()
+        self.assertIn("This copy has local changes.", page.upd_result.text())
+        self.assertIn(f'href="{PAGE}"', page.upd_result.text())
+        self.assertFalse(page.back_row.available)           # nothing to go back to
+        prev = {'sha': 'c' * 40, 'ref': 'v0.5.5', 'version': '0.5.5'}
+        with mock.patch.object(updates, 'go_back_offer', return_value=prev):
+            page = self.page(None)
+        self.assertTrue(page.back_row.available)
+        self.assertIn("0.5.5", page.back_row.title.text())
+        wanted = []
+        page.go_back_wanted.connect(lambda: wanted.append(1))
+        page.back_btn.click()
+        self.assertEqual(wanted, [1])
+        with mock.patch.object(updates, 'go_back_offer', return_value=prev), \
+                mock.patch.object(features, 'FEATURES', features.WINDOWS):
+            self.assertFalse(self.page(None).back_row.available)
 
     def page(self, result, calls=None):
         """A SettingsPage whose background work runs at once with `result`
@@ -241,7 +327,7 @@ class InApp(unittest.TestCase):
         self.addCleanup(__import__('shutil').rmtree, self.tmp, True)
         for name, val in (('CONFIG_PATH', self.tmp / 'config.toml'),
                           ('CACHE', self.tmp / 'update-check.json'),
-                          ('DOWNLOADS', self.tmp / 'update')):
+                          ('DOWNLOADS', self.tmp / 'update'), ('git_copy', NOT_A_CLONE)):
             p = mock.patch.object(updates, name, val)
             p.start()
             self.addCleanup(p.stop)
@@ -488,6 +574,99 @@ class UpdaterGui(unittest.TestCase):
         u.rel['url'] = PAGE
         self.assertEqual(u.view()['button'], "Release page")
 
+    GIT_OK = {'ok': True, 'reason': '', 'mode': 'tag', 'ref': 'v0.5.6', 'sha': 'a' * 40,
+              'version': '0.5.6'}
+
+    def git_updater(self, git):
+        p = mock.patch.object(features, 'FEATURES', features.ALL)
+        p.start()
+        self.addCleanup(p.stop)
+        with mock.patch.object(updates, 'in_app', return_value=False):
+            u = self.updater_mod.Updater(self.win)
+        u.offer({'version': '9.1.0', 'url': PAGE, 'page': PAGE, 'installer': '', 'sums': '',
+                 'git': git})
+        return u
+
+    def prepared(self, u, state, detail='', ready=None):
+        job = u.job
+        job.events = {'update-ready': ready} if ready else {}
+        job.state, job.detail = state, detail
+        u._prepared(0 if state == 'done' else 1)
+
+    def test_git_mode_asks_then_prepares_then_applies_and_quits(self):
+        u = self.git_updater(self.GIT_OK)
+        view = u.view()
+        self.assertEqual(view['button'], "Update to 9.1.0")
+        self.assertTrue(view['enabled'])
+        self.win.reasons = ["1 job(s) are still running"]
+        u.act()
+        self.win.jobs.submit.assert_not_called()            # asks first
+        title, _text, yes, on_yes = self.win.confirm.call_args.args[:4]
+        self.assertEqual(yes, "Update anyway")
+        on_yes()
+        job = self.win.jobs.submit.call_args.args[0]
+        self.assertEqual(job.argv[-1], '--update-prepare')
+        self.assertEqual(job.kind, 'tool')
+        self.assertFalse(u.view()['enabled'])
+        u.act()                                             # a second click does nothing
+        self.assertEqual(self.win.jobs.submit.call_count, 1)
+        with mock.patch.object(self.updater_mod.platform, 'spawn_detached') as spawn:
+            self.prepared(u, 'done', ready={'version': '9.1.0', 'sha': 'b' * 40, 'mode': 'tag'})
+        argv = spawn.call_args.args[0]
+        self.assertEqual(argv[-2:], ['--update-apply', 'b' * 40])
+        self.assertEqual(argv[0], sys.executable)          # the same Python (a venv too)
+        self.win.quit_after_jobs.assert_called_once()
+        self.assertFalse(u.view()['enabled'])
+
+    def test_git_mode_without_work_running_goes_straight_on(self):
+        u = self.git_updater(self.GIT_OK)
+        u.act()
+        self.win.confirm.assert_not_called()
+        self.assertEqual(self.win.jobs.submit.call_args.args[0].argv[-1], '--update-prepare')
+
+    def test_git_prepare_failure_shows_reason(self):
+        u = self.git_updater(self.GIT_OK)
+        u.act()
+        with mock.patch.object(self.updater_mod.platform, 'spawn_detached') as spawn:
+            self.prepared(u, 'failed', "[!] Nexus 9.1.0 needs PyQt6 6.99 or newer")
+        spawn.assert_not_called()
+        self.win.quit_after_jobs.assert_not_called()
+        view = u.view()
+        self.assertEqual(view['button'], "Try again")
+        self.assertTrue(view['detail'].startswith("Nexus 9.1.0 needs PyQt6"))
+        self.assertEqual(self.win.toast.call_args.args[1], 'error')
+
+    def test_link_mode_shows_reason_and_release_page(self):
+        u = self.git_updater({'ok': False, 'reason': "This copy has local changes."})
+        view = u.view()
+        self.assertEqual(view['button'], "Release page")
+        self.assertIn("This copy has local changes.", view['detail'])
+        opened = []
+        with mock.patch.object(self.updater_mod.QDesktopServices, 'openUrl', opened.append):
+            u.act()
+        self.assertEqual(opened[0].toString(), PAGE)
+        self.win.jobs.submit.assert_not_called()
+
+    def test_go_back_asks_then_applies_the_previous_commit(self):
+        u = self.git_updater(self.GIT_OK)
+        prev = {'sha': 'c' * 40, 'ref': 'v0.5.5', 'version': '0.5.5'}
+        with mock.patch.object(updates, 'go_back_offer', return_value=prev):
+            u.go_back()
+        title, _text, yes, on_yes = self.win.confirm.call_args.args[:4]
+        self.assertIn("0.5.5", title)
+        with mock.patch.object(self.updater_mod.platform, 'spawn_detached') as spawn:
+            on_yes()
+        self.assertEqual(spawn.call_args.args[0][-2:], ['--update-apply', 'c' * 40])
+        self.win.quit_after_jobs.assert_called_once()
+
+    def test_windows_installer_path_unchanged(self):
+        with mock.patch.object(features, 'FEATURES', features.WINDOWS):
+            u = self.make(in_app=True)
+            u.offer({**self.REL, 'version': '9.2.0', 'git': self.GIT_OK})   # ignored there
+            self.assertEqual(u.view()['button'], "Update")
+            u.act()
+        self.assertEqual(self.win.jobs.submit.call_args.args[0].argv[-1], '--update-fetch')
+
     def test_nothing_newer_shows_nothing(self):
         with mock.patch.object(updates, 'in_app', return_value=True):
             u = self.updater_mod.Updater(self.win)
@@ -667,6 +846,36 @@ class WhatsNew(unittest.TestCase):
             window.MainWindow._note_version(win, False)
             self.assertEqual(len(shots), 1)
 
+    def test_rolled_back_start_toasts_once(self):
+        from nexus.gui import window
+        win = mock.Mock()
+        with patch_gui('in_thread') as in_thread, \
+                mock.patch.object(features, 'FEATURES', features.ALL):
+            window.MainWindow._check_outcome(win)
+        fn, cb = in_thread.call_args.args
+        self.assertIs(fn, updates.take_outcome)
+        st = {'outcome': 'rolled-back', 'message': "its window exited with code 1",
+              'previous': {'version': '0.5.6'}, 'current': {'version': '0.5.7'}}
+        window.MainWindow._update_outcome(win, st, None)
+        text, kind = win.toast.call_args.args[:2]
+        self.assertEqual(kind, 'error')
+        for part in ("0.5.7", "0.5.6", "exited with code 1"):
+            self.assertIn(part, text)
+        win.toast.reset_mock()
+        window.MainWindow._update_outcome(win, None, None)          # taken already: nothing
+        window.MainWindow._update_outcome(win, {**st, 'outcome': 'updated'}, None)  # What's new
+        win.toast.assert_not_called()
+        window.MainWindow._update_outcome(win, {**st, 'outcome': 'failed',
+                                                'message': "Nexus didn't close."}, None)
+        self.assertIn("Nexus didn't close.", win.toast.call_args.args[0])
+        window.MainWindow._update_outcome(win, {**st, 'outcome': 'went-back',
+                                                'current': {'version': '0.5.5'}}, None)
+        self.assertIn("0.5.5", win.toast.call_args.args[0])
+        with patch_gui('in_thread') as in_thread, \
+                mock.patch.object(features, 'FEATURES', features.WINDOWS):
+            window.MainWindow._check_outcome(win)
+        in_thread.assert_not_called()
+
     def test_sheet_lists_the_notes_and_links_the_release(self):
         from nexus.gui import window
         win = mock.Mock()
@@ -682,6 +891,506 @@ class WhatsNew(unittest.TestCase):
             self.assertEqual([i[0] for i in items], ["Got it", "Full release notes"])
             items[1][2]()
         self.assertTrue(opened[0].toString().endswith(f"/releases/tag/v{window.__version__}"))
+
+
+# ---- w-168: one-click update of a Linux git clone ----
+
+GIT_ENV = {'GIT_CONFIG_GLOBAL': '/dev/null', 'GIT_CONFIG_NOSYSTEM': '1',
+           'GIT_AUTHOR_NAME': 'Test', 'GIT_AUTHOR_EMAIL': 'test@example.invalid',
+           'GIT_COMMITTER_NAME': 'Test', 'GIT_COMMITTER_EMAIL': 'test@example.invalid',
+           'GIT_TERMINAL_PROMPT': '0'}
+PYPROJECT = '[project]\nname = "nexus-launcher"\nrequires-python = ">={py}"\n' \
+            'dependencies = [{deps}]\n'
+
+
+@unittest.skipUnless(__import__('shutil').which('git'), "needs git")
+class GitFixture(unittest.TestCase):
+    """A temp bare repo standing in for the public one, with releases
+    v0.5.6 and v0.5.7 of a stub Nexus (enough for the import probe), and a
+    temp clone of it at v0.5.6. No network, no global git config, never the
+    real repo."""
+
+    def setUp(self):
+        import shutil
+        import subprocess
+        self.tmp = Path(tempfile.mkdtemp(prefix='nexus-git-'))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        p = mock.patch.dict(os.environ, GIT_ENV)
+        p.start()
+        self.addCleanup(p.stop)
+        self.run_ = lambda cwd, *a: subprocess.run(['git', '-C', str(cwd), *a], check=True,
+                                                   capture_output=True, text=True).stdout.strip()
+        src = self.tmp / 'src'
+        src.mkdir()
+        self.run_(src, 'init', '-q', '-b', 'main')
+        for version in ('0.5.6', '0.5.7'):
+            self.release(src, version)
+        self.bare = self.tmp / 'nexus-launcher.git'
+        subprocess.run(['git', 'clone', '-q', '--bare', str(src), str(self.bare)], check=True,
+                       capture_output=True)
+        self.src = src
+        self.clone = self.tmp / 'clone'
+        subprocess.run(['git', 'clone', '-q', str(self.bare), str(self.clone)], check=True,
+                       capture_output=True)
+        self.run_(self.clone, 'checkout', '-q', '--detach', 'v0.5.6')
+        for name, val in (('REMOTES', (str(self.bare),)),
+                          ('STATE', self.tmp / 'update-git.json'),
+                          ('GIT_LOG', self.tmp / 'update-git.log')):
+            p = mock.patch.object(updates, name, val)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def release(self, repo, version, tag=True, qt='6.0', window='', py='3.8', deps=None):
+        """A commit of the stub Nexus at `version` (tagged v<version>)."""
+        files = {'nexus/__init__.py': f'__version__ = "{version}"\n',
+                 'nexus/cli/__init__.py': '', 'nexus/gui/__init__.py': '',
+                 'nexus/gui/window.py': window, 'bin/nexus': '',
+                 'pyproject.toml': PYPROJECT.format(py=py, deps=deps or f'"PyQt6>={qt}"')}
+        for name, text in files.items():
+            (repo / name).parent.mkdir(parents=True, exist_ok=True)
+            (repo / name).write_text(text)
+        self.run_(repo, 'add', '-A')
+        self.run_(repo, 'commit', '-q', '-m', f'Nexus {version}')
+        if tag:
+            self.run_(repo, 'tag', f'v{version}')
+        return self.run_(repo, 'rev-parse', 'HEAD')
+
+    def publish(self, version, **kw):
+        """A newer release pushed to the bare repo."""
+        sha = self.release(self.src, version, **kw)
+        self.run_(self.src, 'push', '-q', '--tags', str(self.bare), 'main')
+        return sha
+
+    def head(self):
+        return self.run_(self.clone, 'rev-parse', 'HEAD')
+
+    def version(self):
+        return (self.clone / 'nexus/__init__.py').read_text().split('"')[1]
+
+
+class GitCopy(GitFixture):
+    def test_clean_tag_clone_can_update(self):
+        c = updates.git_copy(self.clone)
+        self.assertTrue(c['ok'], c)
+        self.assertEqual((c['mode'], c['ref'], c['version']), ('tag', 'v0.5.6', '0.5.6'))
+        self.assertEqual(c['sha'], self.head())
+        self.assertEqual(c['reason'], '')
+
+    def refused(self, why, root=None):
+        c = updates.git_copy(root or self.clone)
+        self.assertFalse(c['ok'], c)
+        self.assertIn(why, c['reason'])
+        return c
+
+    def test_dirty(self):
+        (self.clone / 'nexus/__init__.py').write_text('__version__ = "9.9.9"\n')
+        self.refused("local changes")
+
+    def test_untracked_files_dont_block(self):
+        (self.clone / 'venv').mkdir()                      # a venv or stray file in the clone
+        (self.clone / 'venv' / 'notes.txt').write_text('mine')
+        self.assertTrue(updates.git_copy(self.clone)['ok'])
+
+    def test_main_without_origin_main_says_so(self):
+        self.run_(self.clone, 'checkout', '-q', 'main')
+        self.run_(self.clone, 'update-ref', '-d', 'refs/remotes/origin/main')
+        c = self.refused("no origin/main")
+        self.assertNotIn("not on origin/main", c['reason'])
+
+    def test_no_git(self):
+        with mock.patch.object(updates.shutil, 'which', return_value=None):
+            self.refused("git isn't installed")
+
+    def test_not_a_clone(self):
+        plain = self.tmp / 'tarball'
+        (plain / 'nexus').mkdir(parents=True)
+        self.refused("isn't a git clone", plain)
+
+    def test_wrong_remote(self):
+        self.run_(self.clone, 'remote', 'set-url', 'origin', 'https://example.invalid/fork.git')
+        self.refused("isn't the nexus-launcher repo")
+
+    def test_other_branch(self):
+        self.run_(self.clone, 'checkout', '-q', '-b', 'mine')
+        self.refused("branch mine")
+
+    def test_not_on_a_tag(self):
+        self.run_(self.clone, 'checkout', '-q', '--detach', 'v0.5.7~1')
+        self.run_(self.clone, 'tag', '-d', 'v0.5.6')
+        self.refused("release tag")
+
+    def test_dev_profile(self):
+        with mock.patch.object(updates.platform, 'PROFILE', 'dev'):
+            self.refused("dev copy")
+
+    def test_main_ahead_of_origin(self):
+        self.run_(self.clone, 'checkout', '-q', 'main')
+        c = updates.git_copy(self.clone)
+        self.assertTrue(c['ok'], c)
+        self.assertEqual((c['mode'], c['ref'], c['version']), ('main', 'main', '0.5.7'))
+        self.release(self.clone, '0.5.8', tag=False)
+        self.refused("not on origin/main")
+
+    def test_remote_forms_match(self):
+        for url in ('https://github.com/cyberpunk89/nexus-launcher',
+                    'https://github.com/cyberpunk89/nexus-launcher.git/',
+                    'git@github.com:cyberpunk89/nexus-launcher.git',
+                    'ssh://git@github.com/cyberpunk89/nexus-launcher'):
+            self.assertTrue(updates._our_remote(url, updates.DEFAULT_REMOTES), url)
+        self.assertFalse(updates._our_remote('https://github.com/someone/nexus-launcher',
+                                             updates.DEFAULT_REMOTES))
+
+
+class GitTarget(GitFixture):
+    def test_target_is_the_release_tag(self):
+        sha = self.publish('0.5.8')                    # after the clone: only a fetch sees it
+        t = updates.git_target(updates.git_copy(self.clone), {'version': '0.5.8'}, self.clone)
+        self.assertEqual(t, {'sha': sha, 'ref': 'v0.5.8', 'version': '0.5.8'})
+        self.assertEqual(self.version(), '0.5.6')       # nothing switched yet
+
+    def test_main_fast_forwards_to_origin_main(self):
+        self.run_(self.clone, 'checkout', '-q', 'main')
+        sha = self.publish('0.5.8')
+        t = updates.git_target(updates.git_copy(self.clone), {'version': '0.5.8'}, self.clone)
+        self.assertEqual(t, {'sha': sha, 'ref': 'main', 'version': '0.5.8'})
+        self.assertEqual(self.version(), '0.5.7')
+
+    def test_missing_tag_says_so(self):
+        with self.assertRaises(updates.UpdateError) as e:
+            updates.git_target(updates.git_copy(self.clone), {'version': '0.6.0'}, self.clone)
+        self.assertIn("v0.6.0", str(e.exception))
+
+    def test_unreachable_repo_says_so(self):
+        copy = updates.git_copy(self.clone)
+        __import__('shutil').rmtree(self.bare)
+        with self.assertRaises(updates.UpdateError) as e:
+            updates.git_target(copy, {'version': '0.5.7'}, self.clone)
+        self.assertIn("Couldn't get", str(e.exception))
+
+
+class GitFloors(GitFixture):
+    def test_unmet_pyqt_floor_stops_and_leaves_the_tree(self):
+        sha = self.publish('0.5.8', qt='6.99')
+        before = self.head()
+        updates.git_target(updates.git_copy(self.clone), {'version': '0.5.8'}, self.clone)
+        with mock.patch.object(updates, '_installed_pyqt', return_value='6.11.0'):
+            why = updates.floors_unmet(self.clone, sha)
+        self.assertIn("PyQt6 6.99 or newer", why)
+        self.assertIn("6.11.0", why)
+        self.assertEqual((self.head(), self.version()), (before, '0.5.6'))
+        with mock.patch.object(updates, '_installed_pyqt', return_value=None):
+            self.assertIn("PyQt6", updates.floors_unmet(self.clone, sha))
+
+    def test_unmet_python_floor(self):
+        sha = self.publish('0.5.8', py='9.0')
+        updates.git_target(updates.git_copy(self.clone), {'version': '0.5.8'}, self.clone)
+        with mock.patch.object(updates, '_installed_pyqt', return_value='6.11.0'):
+            self.assertIn("Python 9.0 or newer", updates.floors_unmet(self.clone, sha))
+
+    def test_pyqt6_companions_are_not_pyqt6(self):
+        sha = self.publish('0.5.8', deps='"PyQt6-Qt6>=99", "PyQt6-sip >= 99", "PyQt6 >=6.0"')
+        updates.git_target(updates.git_copy(self.clone), {'version': '0.5.8'}, self.clone)
+        with mock.patch.object(updates, '_installed_pyqt', return_value='6.11.0'):
+            self.assertEqual(updates.floors_unmet(self.clone, sha), '')
+
+    def test_floors_met(self):
+        sha = self.publish('0.5.8', qt='6.11')
+        updates.git_target(updates.git_copy(self.clone), {'version': '0.5.8'}, self.clone)
+        with mock.patch.object(updates, '_installed_pyqt', return_value='6.11.0'):
+            self.assertEqual(updates.floors_unmet(self.clone, sha), '')
+
+
+class GitSwitch(GitFixture):
+    def test_switch_to_tag(self):
+        sha = self.publish('0.5.8')
+        updates.git_target(updates.git_copy(self.clone), {'version': '0.5.8'}, self.clone)
+        updates.switch_to(self.clone, sha)
+        self.assertEqual((self.head(), self.version()), (sha, '0.5.8'))
+        c = updates.git_copy(self.clone)
+        self.assertEqual((c['ok'], c['mode'], c['ref']), (True, 'tag', 'v0.5.8'))
+        updates.switch_to(self.clone, self.run_(self.clone, 'rev-parse', 'v0.5.6'))   # back
+        self.assertEqual(self.version(), '0.5.6')
+
+    def test_ff_then_back_on_main(self):
+        self.run_(self.clone, 'checkout', '-q', 'main')
+        old = self.head()
+        sha = self.publish('0.5.8')
+        updates.git_target(updates.git_copy(self.clone), {'version': '0.5.8'}, self.clone)
+        updates.switch_to(self.clone, sha)
+        self.assertEqual((self.head(), self.version()), (sha, '0.5.8'))
+        self.assertEqual(self.run_(self.clone, 'symbolic-ref', '--short', 'HEAD'), 'main')
+        updates.switch_to(self.clone, old)                 # going back: still on main
+        self.assertEqual((self.head(), self.version()), (old, '0.5.7'))
+        self.assertEqual(self.run_(self.clone, 'symbolic-ref', '--short', 'HEAD'), 'main')
+
+    def test_switch_to_unknown_commit_says_so(self):
+        with self.assertRaises(updates.UpdateError):
+            updates.switch_to(self.clone, 'f' * 40)
+        self.assertEqual(self.version(), '0.5.6')
+
+    def test_probe_reads_the_version(self):
+        self.assertEqual(updates.probe(self.clone, sys.executable, '0.5.6'), (True, '0.5.6'))
+        ok, why = updates.probe(self.clone, sys.executable, '0.5.7')
+        self.assertFalse(ok)
+        self.assertIn("0.5.6", why)
+
+    def test_probe_fails_on_a_broken_checkout(self):
+        sha = self.publish('0.5.8', window='raise ImportError("no such module: qt_thing")\n')
+        updates.git_target(updates.git_copy(self.clone), {'version': '0.5.8'}, self.clone)
+        updates.switch_to(self.clone, sha)
+        ok, why = updates.probe(self.clone, sys.executable, '0.5.8')
+        self.assertFalse(ok)
+        self.assertIn("qt_thing", why)
+
+    def test_state_roundtrip_and_take_outcome_once(self):
+        prev = {'sha': 'a' * 40, 'ref': 'v0.5.6', 'version': '0.5.6'}
+        cur = {'sha': 'b' * 40, 'ref': 'v0.5.7', 'version': '0.5.7'}
+        self.assertIsNone(updates.take_outcome())
+        self.assertIsNone(updates.go_back_offer('0.5.7'))
+        updates.save_state(prev, cur, 'switching')
+        self.assertIsNone(updates.go_back_offer('0.5.7'))     # not finished
+        updates.save_state(prev, cur, 'updated')
+        self.assertEqual(updates.read_state()['current'], cur)
+        self.assertEqual(updates.go_back_offer('0.5.7'), prev)
+        self.assertIsNone(updates.go_back_offer('0.5.6'))     # not the copy that runs
+        got = updates.take_outcome()
+        self.assertEqual((got['outcome'], got['previous'], got['current']),
+                         ('updated', prev, cur))
+        self.assertIsNone(updates.take_outcome())             # once
+        self.assertEqual(updates.go_back_offer('0.5.7'), prev)   # the button stays
+        updates.save_state(prev, cur, 'rolled-back', "it didn't start", back=None)
+        self.assertEqual(updates.take_outcome()['message'], "it didn't start")
+        self.assertIsNone(updates.go_back_offer('0.5.7'))
+        updates.save_state(prev, cur, 'updated')
+        updates.record_outcome('failed', "Nexus didn't close")    # an abort keeps Go back
+        self.assertEqual(updates.go_back_offer('0.5.7'), prev)
+        self.assertEqual(updates.take_outcome()['message'], "Nexus didn't close")
+        updates.STATE.write_text('not json')
+        self.assertIsNone(updates.take_outcome())
+
+
+class CliGit(GitFixture):
+    """nexus-cli --update-prepare (a job: nothing changes) and --update-apply
+    (the switch, in a process of its own once the window is gone)."""
+
+    def setUp(self):
+        super().setUp()
+        for name, val in (('ROOT', self.clone),):
+            p = mock.patch.object(updates, name, val)
+            p.start()
+            self.addCleanup(p.stop)
+        p = mock.patch.object(updates, '_installed_pyqt', return_value='6.11.0')
+        p.start()
+        self.addCleanup(p.stop)
+
+    def cli(self, fn, *args):
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as ex:
+            fn(*args)
+        return ex.exception.code, out.getvalue()
+
+    def prepare(self, rel, state='available'):
+        """--update-prepare with the release check answering `rel` (forced:
+        it never depends on the daily cache or [updates] check)."""
+        from nexus.cli import selfupdate
+        with mock.patch.object(updates, 'check',
+                               return_value={'state': state, **(rel or {})}) as check, \
+                mock.patch.object(updates, 'available', return_value=None):
+            out = self.cli(selfupdate.cmd_update_prepare)
+        self.check_calls = check.call_args_list
+        return out
+
+    def test_prepare_emits_update_ready(self):
+        sha = self.publish('0.5.8')
+        code, out = self.prepare({'version': '0.5.8', 'url': PAGE})
+        self.assertEqual(code, 0, out)
+        ready = json.loads(out.split('@nexus update-ready ', 1)[1].splitlines()[0])
+        self.assertEqual(ready, {'version': '0.5.8', 'sha': sha, 'mode': 'tag'})
+        self.assertEqual(self.check_calls, [mock.call(force=True)])
+        self.assertEqual(self.version(), '0.5.6')           # prepare never touches the tree
+
+    def test_prepare_refuses_with_reason(self):
+        self.publish('0.5.8', qt='6.99')
+        code, out = self.prepare({'version': '0.5.8', 'url': PAGE})
+        self.assertEqual(code, 1)
+        self.assertIn("[!] Nexus 0.5.8 needs PyQt6 6.99 or newer", out)
+        self.assertNotIn('update-ready', out)
+        (self.clone / 'nexus/__init__.py').write_text('__version__ = "9.9.9"\n')
+        code, out = self.prepare({'version': '0.5.8', 'url': PAGE})
+        self.assertEqual(code, 1)
+        self.assertIn("[!] This copy has local changes.", out)
+
+    def test_prepare_says_why_the_check_found_nothing(self):
+        for state, want in (('current', "up to date"), ('failed', "Couldn't check")):
+            code, out = self.prepare({'version': '0.5.6'}, state)
+            self.assertEqual(code, 1)
+            self.assertIn(want, out)
+
+    def test_flags_are_linux_only(self):
+        from nexus.cli import entry
+        self.assertEqual(entry._FEATURE_OF['update_prepare'], 'git_update')
+        self.assertEqual(entry._FEATURE_OF['update_apply'], 'git_update')
+        args = entry.build_parser().parse_args(['--update-apply', 'abc'])
+        self.assertEqual(args.update_apply, 'abc')
+
+    # ---- --update-apply ----
+
+    def apply(self, sha, window=None, units=('enabled', 'active'), starts=True, restart_rc=0):
+        """Run --update-apply with the window socket, systemctl and the new
+        window's process faked. `window`: what window_running() says, given
+        the processes started so far (default: none before, up once one
+        starts if `starts`)."""
+        from nexus.cli import selfupdate
+        self.spawned, self.systemctl, self.seen = [], [], []
+
+        def running():
+            if window is not None:
+                return window(self.spawned)
+            return bool(self.spawned) and starts
+
+        def systemctl(*args):
+            self.systemctl.append(args)
+            out = {'is-enabled': units[0], 'is-active': units[1]}.get(args[0], '')
+            return mock.Mock(returncode=restart_rc if args[0] == 'restart' else 0,
+                             stdout=out + '\n')
+
+        def spawn(argv, **kw):
+            self.spawned.append(argv)
+            self.seen.append(updates.read_state().get('outcome'))   # what that window reads
+            return mock.Mock(**{'poll.return_value': None if starts else 1})
+        with mock.patch.object(selfupdate.instance, 'window_running', side_effect=running), \
+                mock.patch.object(selfupdate.agent, '_systemctl', side_effect=systemctl), \
+                mock.patch.object(selfupdate.platform, 'spawn_detached', side_effect=spawn), \
+                mock.patch.object(selfupdate.time, 'sleep'), \
+                mock.patch.object(features, 'FEATURES', features.ALL):
+            return self.cli(selfupdate.cmd_update_apply, sha)
+
+    def fetched(self, version='0.5.8', **kw):
+        sha = self.publish(version, **kw)
+        updates.git_target(updates.git_copy(self.clone), {'version': version}, self.clone)
+        return sha
+
+    def test_apply_waits_switches_restarts_agent_and_starts_window(self):
+        old = self.head()
+        sha = self.fetched()
+        code, out = self.apply(sha)
+        self.assertEqual(code, 0, out)
+        self.assertEqual((self.head(), self.version()), (sha, '0.5.8'))
+        self.assertIn(('restart', updates_agent_unit()), self.systemctl)
+        self.assertEqual(len(self.spawned), 1)
+        self.assertEqual(self.spawned[0], [sys.executable, str(self.clone / 'bin' / 'nexus')])
+        st = updates.read_state()
+        self.assertEqual(st['outcome'], 'updated')
+        self.assertEqual(st['previous'], {'sha': old, 'ref': 'v0.5.6', 'version': '0.5.6'})
+        self.assertEqual(st['current'], {'sha': sha, 'ref': 'v0.5.8', 'version': '0.5.8'})
+        self.assertEqual(updates.go_back_offer('0.5.8')['sha'], old)
+        self.assertEqual(self.seen, ['updated'])            # the new window sees how it went
+        # Go back: the same command with the previous commit.
+        code, out = self.apply(old)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.version(), '0.5.6')
+        self.assertEqual(updates.read_state()['outcome'], 'went-back')
+        self.assertEqual(self.seen, ['went-back'])
+        self.assertIsNone(updates.go_back_offer('0.5.6'))
+
+    def test_agent_not_restarted_unless_enabled_and_active(self):
+        for units in (('disabled', 'active'), ('enabled', 'inactive')):
+            self.run_(self.clone, 'checkout', '-q', '--detach', 'v0.5.6')
+            sha = self.fetched('0.5.8') if units[0] == 'disabled' else \
+                self.run_(self.clone, 'rev-parse', 'v0.5.8')
+            code, out = self.apply(sha, units=units)
+            self.assertEqual(code, 0, out)
+            self.assertNotIn('restart', [a[0] for a in self.systemctl])
+
+    def test_window_exit_rolls_back_and_records(self):
+        old = self.head()
+        sha = self.fetched()
+        code, out = self.apply(sha, starts=False)
+        self.assertEqual(code, 1)
+        self.assertEqual((self.head(), self.version()), (old, '0.5.6'))
+        self.assertEqual(len(self.spawned), 2)                  # the new one, then the old one
+        self.assertEqual(self.seen[-1], 'rolled-back')          # the old window says so
+        st = updates.read_state()
+        self.assertEqual(st['outcome'], 'rolled-back')
+        self.assertIn("exited", st['message'])
+        self.assertEqual(updates.take_outcome()['current']['version'], '0.5.8')
+
+    def test_broken_checkout_rolls_back_before_starting_it(self):
+        old = self.head()
+        sha = self.fetched(window='raise ImportError("no such module: qt_thing")\n')
+        code, out = self.apply(sha)
+        self.assertEqual(code, 1)
+        self.assertEqual(self.head(), old)
+        self.assertEqual(len(self.spawned), 1)                  # only the old one
+        self.assertIn("qt_thing", updates.read_state()['message'])
+        self.assertNotIn('restart', [a[0] for a in self.systemctl])   # never restarted forward
+
+    def test_window_still_up_aborts_untouched(self):
+        old = self.head()
+        sha = self.fetched()
+        code, out = self.apply(sha, window=lambda spawned: True)
+        self.assertEqual(code, 1)
+        self.assertIn("[!]", out)
+        self.assertEqual(self.head(), old)
+        self.assertEqual(self.spawned, [])
+        self.assertEqual(updates.read_state()['outcome'], 'failed')
+
+    def test_failed_go_back_keeps_go_back(self):
+        old = self.head()
+        sha = self.fetched()
+        self.apply(sha)
+        self.run_(self.clone, 'checkout', '-q', '--detach', sha)
+        code, out = self.apply(old, window=lambda spawned: True)    # Nexus didn't close
+        self.assertEqual(code, 1)
+        self.assertEqual(self.version(), '0.5.8')
+        self.assertEqual(updates.go_back_offer('0.5.8')['sha'], old)
+        self.assertIn("didn't close", updates.take_outcome()['message'])
+
+    def test_stale_switching_reads_as_failed_and_keeps_go_back(self):
+        old = self.head()
+        sha = self.fetched()
+        self.apply(sha)
+        st = updates.read_state()
+        updates._write_state({**st, 'outcome': 'switching', 'shown': False,
+                              'at': st['at'] - 3600})          # a crash mid-apply, long ago
+        self.assertEqual(updates.read_state()['outcome'], 'failed')
+        self.assertTrue(updates.read_state()['message'])
+        self.assertEqual(updates.go_back_offer('0.5.8')['sha'], old)
+        updates._write_state({**st, 'outcome': 'switching', 'at': __import__('time').time()})
+        self.assertIsNone(updates.go_back_offer('0.5.8'))          # one under way right now
+
+    def test_apply_rechecks_the_floors(self):
+        sha = self.fetched(qt='6.99')
+        code, out = self.apply(sha)
+        self.assertEqual(code, 1)
+        self.assertIn("PyQt6 6.99", out)
+        self.assertEqual(self.version(), '0.5.6')
+        self.assertEqual(self.spawned, [])
+
+    def test_failed_agent_restart_is_reported_false(self):
+        from nexus.cli import selfupdate
+        self.apply(self.fetched(), restart_rc=1)
+        with mock.patch.object(selfupdate.agent, '_systemctl', side_effect=lambda *a: mock.Mock(
+                returncode=1 if a[0] == 'restart' else 0,
+                stdout={'is-enabled': 'enabled', 'is-active': 'active'}.get(a[0], ''))), \
+                mock.patch.object(features, 'FEATURES', features.ALL):
+            self.assertFalse(selfupdate._restart_agent())
+
+    def test_apply_refuses_a_dirty_copy(self):
+        old = self.head()
+        sha = self.fetched()
+        (self.clone / 'nexus/__init__.py').write_text('__version__ = "9.9.9"\n')
+        code, out = self.apply(sha)
+        self.assertEqual(code, 1)
+        self.assertIn("local changes", out)
+        self.assertEqual(self.head(), old)
+
+
+def updates_agent_unit():
+    from nexus.cli import agent
+    return agent.UNIT_NAME
 
 
 if __name__ == '__main__':

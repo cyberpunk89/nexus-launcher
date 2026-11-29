@@ -63,6 +63,36 @@ Optional: copy [`config.example.toml`](../config.example.toml) to `~/.config/nex
 for a SteamGridDB key (cover art), install folders, torrent client and so on — or set them
 in the app's Settings page.
 
+### Updating
+
+When a new release is out, the start-up toast, Health and Settings → About say **Update to
+X.Y.Z**. One click updates a clean clone, either at a release tag (`git checkout vX.Y.Z`) or
+on `main`:
+
+1. Nexus runs `git fetch --tags` and checks that the new release's Python and PyQt6 floors
+   (its `pyproject.toml`) are met here. If they aren't, it stops and nothing is changed.
+2. Nexus closes. A separate `nexus-cli` process switches the clone (it checks out the new
+   tag, or fast-forwards `main`), checks that the new copy imports, restarts the background
+   agent if its unit is enabled and running, and starts Nexus again. What's new shows once.
+3. If the new version doesn't import, or its window closes within a few seconds, the clone
+   goes back to the previous commit, Nexus starts on it and says why.
+
+If a download, install or game is running, Nexus asks before it closes. After an update,
+Settings → About has **Go back to <previous version>**, which runs the same switch in
+reverse. The output goes to `~/.cache/nexus/update-git.log`.
+
+Some copies can't update in place, and they show the reason with a link to the release page:
+a copy with changes to tracked files, no `git`, a copy that isn't a git clone (a tarball), an
+origin other than this repo, another branch, a detached HEAD that isn't at a release tag,
+`main` with local commits or no `origin/main`, and the `nexus-dev` profile. Untracked files
+(a venv in the clone, say) don't block an update; if the new version would overwrite one, git
+refuses and nothing changes. To update one of these by hand:
+
+```bash
+git fetch --tags && git checkout vX.Y.Z      # or, on main: git pull --ff-only
+systemctl --user restart nexus-agent.service  # if the background agent is on
+```
+
 ### Requirements
 
 | | What | Needed for |

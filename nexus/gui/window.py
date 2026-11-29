@@ -497,6 +497,7 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self.repacks.start()
         QTimer.singleShot(4000, self.protonpage.refresh)  # GE update badge (6 h cache)
         QTimer.singleShot(6000, self._check_update)        # new Nexus release (daily, [updates] check)
+        self._check_outcome()                               # how a git update went (Linux)
         self._stats_timer = QTimer(self)                    # the install count, if it's on
         self._stats_timer.setInterval(3600_000)
         self._stats_timer.timeout.connect(self._stats_ping)
@@ -578,6 +579,7 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         st.whats_new_wanted.connect(self.show_whats_new)
         st.update_found.connect(self.updater.offer)
         st.update_wanted.connect(self.updater.act)
+        st.go_back_wanted.connect(self.updater.go_back)
         st.show_update(self.updater.view())
         st.sound_test_wanted.connect(self.sounds.test)
         # Sounds on: look now (QtMultimedia, outputs), so the note is there before a test.
@@ -733,20 +735,44 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
     def _update_checked(self, rel, _err):
         """A newer Nexus release (updates.available): a toast, and Health's
         row (the Updater) that stays until it's installed. On the installed
-        Windows edition the toast's button updates in place; elsewhere it
-        links the installer or the release page. Nothing newer: drop an old
-        download."""
+        Windows edition and a clean Linux git clone the toast's button updates
+        in place; elsewhere it links the installer or the release page (Linux:
+        with the reason). Nothing newer: drop an old download."""
         if not rel:
             in_thread(updates.prune, lambda *_: None)
             return
         self.updater.offer(rel)
-        if self.updater.in_app:
+        git = updates.git_info(rel)                     # Linux: a clone (w-168)
+        if self.updater.in_app or git.get('ok'):
             self.toast(f"Version {rel['version']} is available.", 'info', [
-                ("Update", self.updater.act)], 12000)
+                (f"Update to {rel['version']}" if git.get('ok') else "Update",
+                 self.updater.act)], 12000)
             return
         name = "Installer" if rel['url'].endswith('.exe') else "Release page"   # Windows: setup
-        self.toast(f"Version {rel['version']} is available.", 'info', [
+        why = f" Can't update in place: {git['reason']}" if git.get('reason') else ''
+        self.toast(f"Version {rel['version']} is available.{why}", 'info', [
             (name, lambda: QDesktopServices.openUrl(QUrl(rel['url'])))], 12000)
+
+    def _check_outcome(self):
+        """Linux: the last one-click update of the git clone (updates.STATE),
+        said once on the start after it (w-168)."""
+        if has('git_update'):
+            in_thread(updates.take_outcome, self._update_outcome)
+
+    def _update_outcome(self, st, _err):
+        """A successful update needs no toast (What's new shows); the rest do."""
+        if not st:
+            return
+        new = (st.get('current') or {}).get('version') or "the new version"
+        old = (st.get('previous') or {}).get('version') or "the previous version"
+        msg = st.get('message') or ''
+        if st.get('outcome') == 'rolled-back':
+            self.toast(f"Nexus {new} didn't start ({msg}), so Nexus went back to {old}.",
+                       'error', None, 12000)
+        elif st.get('outcome') == 'failed':
+            self.toast(f"Couldn't update Nexus: {msg}", 'error', None, 12000)
+        elif st.get('outcome') == 'went-back':
+            self.toast(f"Back on Nexus {new}.", 'info', None, 8000)
 
     def _update_changed(self):
         """The Updater moved on: Health's row and, once built, Settings' About."""

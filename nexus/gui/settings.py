@@ -811,6 +811,7 @@ class SettingsPage(QWidget):
     whats_new_wanted = pyqtSignal()              # About: "What's new"
     update_found = pyqtSignal(dict)              # "Check for updates" found one (the Updater)
     update_wanted = pyqtSignal()                 # About: Update / Restart to update
+    go_back_wanted = pyqtSignal()                # About: Go back to <version> (Linux git clone)
     sound_test_wanted = pyqtSignal()             # Controls: "Test sound"
 
     NAV_W, RAIL_W = 228, 60
@@ -1659,6 +1660,15 @@ class SettingsPage(QWidget):
                                     keywords="new release upgrade version install",
                                     key='update')
         self.update_row.set_available(False)
+        # Linux, after a one-click update of a git clone: back to the copy it
+        # updated from (updates.go_back_offer; the Updater asks first).
+        self.back_btn = QPushButton("Go back")
+        set_glyph_icon(self.back_btn, G['refresh'], 14)
+        self.back_btn.clicked.connect(self.go_back_wanted)
+        self.back_row = self._row(sec, "Go back", "", self.back_btn,
+                                  keywords="previous version downgrade rollback undo update",
+                                  key='go_back')
+        self.show_go_back()
         self.upd_btn = QPushButton("Check for updates")
         set_glyph_icon(self.upd_btn, G['refresh'], 14)
         self.upd_btn.clicked.connect(self._check_updates)
@@ -1680,6 +1690,16 @@ class SettingsPage(QWidget):
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(t)) if t else "never"
         self.version_row.set_description(f"Nexus {__version__} · last checked {when}")
 
+    def show_go_back(self):
+        """The Go back row: only after an update of a git clone (Linux)."""
+        prev = updates.go_back_offer() if has('git_update') else None
+        if prev:
+            name = prev.get('version') or prev.get('ref')
+            self.back_row.title.setText(f"Go back to Nexus {name}")
+            self.back_row.set_description("If this version gives you trouble: Nexus closes, "
+                                          "switches back and opens again.")
+        self.back_row.set_available(bool(prev))
+
     def show_update(self, view: dict | None):
         """The Updater's state (Updater.view()); None hides the row."""
         self.update_row.set_available(view is not None)
@@ -1700,10 +1720,13 @@ class SettingsPage(QWidget):
         self.upd_btn.setEnabled(True)
         r = r or {'state': 'failed'}
         state = r.get('state')
-        if state == 'available' and updates.in_app():
+        git = updates.git_info(r)                       # Linux: a clone (w-168)
+        if state == 'available' and (updates.in_app() or git.get('ok')):
             text = f"Nexus {html.escape(r['version'])} is available: Update is just above."
         elif state == 'available':
-            text = (f"Nexus {html.escape(r['version'])} is available: "
+            why = f". Can't update in place: {html.escape(git['reason'])} " \
+                if git.get('reason') else ': '
+            text = (f"Nexus {html.escape(r['version'])} is available{why}"
                     f"<a href=\"{html.escape(r['url'], quote=True)}\">"
                     f"{'Download the installer' if r['url'].endswith('.exe') else 'Release page'}"
                     f"</a>")
@@ -1716,8 +1739,9 @@ class SettingsPage(QWidget):
         self.upd_row.set_description(text)
         self._show_version()
         if state == 'available':
-            self.update_found.emit({k: r.get(k, '') for k in
-                                    ('version', 'url', 'page', 'installer', 'sums')})
+            self.update_found.emit({**{k: r.get(k, '') for k in
+                                       ('version', 'url', 'page', 'installer', 'sums')},
+                                    **({'git': r['git']} if 'git' in r else {})})
 
     def _export(self):
         """Export…: a modal (w-67) with what goes in the file, both off each

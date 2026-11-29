@@ -559,7 +559,8 @@ class SettingsCategories(unittest.TestCase):
     # Rows whose only control is a button (they run something, not save).
     ACTION_ROWS = {'library.fill_art', 'installing.torrent_test', 'alerts.test',
                    'system.backup', 'system.setup', 'system.version', 'system.update',
-                   'system.check_updates', 'system.whats_new', 'system.config_file',
+                   'system.check_updates', 'system.go_back', 'system.whats_new',
+                   'system.config_file',
                    'accounts.friends_whose', 'accounts.friends_status',
                    'accounts.friends_gamedb',
                    'accounts.friends_privacy', 'system.stats_preview', 'system.stats_sent'}
@@ -575,8 +576,9 @@ class SettingsCategories(unittest.TestCase):
         self.assertEqual(len(rows), len(set(map(id, rows))))
         from nexus import features
         # w-150: "Read Steam's game log" is a Linux-only row (steam_log feature);
-        # w-151: "Estimate play from play-time totals" is on both editions
-        self.assertEqual(len(page.rows), 79 + features.has('steam_log'))
+        # w-151: "Estimate play from play-time totals" is on both editions;
+        # w-168: "Go back to <version>" is on both, shown on Linux only
+        self.assertEqual(len(page.rows), 80 + features.has('steam_log'))
         self.assertEqual(sorted(page.rows.values(), key=id), sorted(rows, key=id))
         for key, row in page.rows.items():
             cat, _, short = key.partition('.')

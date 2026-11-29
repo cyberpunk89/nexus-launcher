@@ -398,6 +398,12 @@ def build_parser() -> argparse.ArgumentParser:
     g2.add_argument('--update-fetch', action='store_true', dest='update_fetch',
                     help="Internal (used by the app): download the newer Nexus installer and "
                          "check it against the release's SHA256SUMS (Windows: Update)")
+    g2.add_argument('--update-prepare', action='store_true', dest='update_prepare',
+                    help="Internal (used by the app): fetch the newer release into this git "
+                         "clone and check it can run here; changes nothing (Linux: Update)")
+    g2.add_argument('--update-apply', metavar='SHA', dest='update_apply',
+                    help="Internal (used by the app): once the window has closed, switch this "
+                         "git clone to SHA and start Nexus again; goes back if it won't start")
     g3 = parser.add_argument_group('cleanup')
     g3.add_argument('--cleanup-scan', action='store_true', dest='cleanup_scan',
                     help='List what can be cleaned up (stray prefixes, caches, old logs, '
@@ -662,6 +668,7 @@ GATED = {
     'btrfs': ('snapshots', 'snapshot', 'rollback', 'delete_snapshot', 'snapshots_enable'),
     'sunshine': ('sunshine', 'remove_sunshine'),
     'pause': ('pause', 'resume', 'pause_toggle'),
+    'git_update': ('update_prepare', 'update_apply'),
 }
 _FEATURE_OF = {dest: f for f, dests in GATED.items() for dest in dests}
 
@@ -1025,6 +1032,8 @@ COMMANDS = (
     ('running', lambda a, base: cmd_running(base, a.json)),
     ('open_url', lambda a, base: cmd_open_url(a.open_url)),
     ('update_fetch', _cmd_update_fetch),
+    ('update_prepare', lambda a, base: cmd_update_prepare()),
+    ('update_apply', lambda a, base: cmd_update_apply(a.update_apply)),
     ('track_session', lambda a, base: cmd_track_session(*a.track_session)),
     ('orphans', _cmd_orphans),
     ('list_protons', lambda a, base: cmd_list_protons(load_config(), as_json=a.json)),
@@ -1099,6 +1108,7 @@ from .apply import (cmd_apply, cmd_from_protongen, cmd_keep_try, cmd_perf,
     cmd_protongen_default, cmd_set_launch, cmd_set_proton, cmd_show_launch)  # noqa: E402
 from .config import load_config, resolve_install_base, resolve_scan_dirs  # noqa: E402
 from .setupfacts import cmd_setup_facts  # noqa: E402
+from .selfupdate import cmd_update_apply, cmd_update_prepare  # noqa: E402
 from .doctor import (cmd_clean_orphan_compatdata, cmd_cleanup, cmd_cleanup_scan, cmd_doctor,
     cmd_list_steam_accounts, cmd_prune, cmd_quarantine_restore, find_orphan_compatdata)  # noqa: E402
 from .downloads import (cmd_check_repack, cmd_repack_catalogue, cmd_repack_feed,
