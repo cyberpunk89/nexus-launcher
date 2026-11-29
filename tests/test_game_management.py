@@ -368,6 +368,7 @@ class GalaxyStub(unittest.TestCase):
             self.assertEqual(IG.import_source(self._args(f)), (f.resolve(), True))
 
 
+@linux_only                     # --try-proton is Linux only (has('proton'))
 class TryProton(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
