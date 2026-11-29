@@ -2,6 +2,7 @@
 unfinished installs (Resume / Discard), the download watcher, repack updates
 and the install command line. Offscreen, with every CLI call stubbed."""
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -636,10 +637,10 @@ class InstallFacts(unittest.TestCase):
 
     def test_footer_minutes_only_with_eta(self):
         from nexus.gui.install import footer_line
-        self.assertEqual(footer_line(self.INFO, False), "Goes to ~/Games/FitGirl/hollow-pines"
-                         " · about 9 minutes")
+        self.assertEqual(footer_line(self.INFO, False), "Goes to " + os.path.join("~", "Games", "FitGirl", "hollow-pines")
+                         + " · about 9 minutes")
         self.assertEqual(footer_line(dict(self.INFO, eta_s=None), False),
-                         "Goes to ~/Games/FitGirl/hollow-pines")
+                         "Goes to " + os.path.join("~", "Games", "FitGirl", "hollow-pines"))
         self.assertEqual(footer_line({}, False), "")
 
     def test_footer_admin_line_on_windows_only(self):

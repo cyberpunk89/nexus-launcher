@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 KINDS = ('folder', 'torrent', 'magnet', 'exe', 'installer')
 LINKS = ('torrent', 'magnet')            # go to the torrent client
@@ -23,7 +24,7 @@ def _local(s: str) -> str | None:
         u = urlparse(s)
         if u.netloc not in ('', 'localhost'):
             return None
-        return unquote(u.path)
+        return url2pathname(u.path)             # 'C:\\Games' on Windows, unquoted
     if '://' in s or s.lower().startswith('magnet:'):
         return None
     return s

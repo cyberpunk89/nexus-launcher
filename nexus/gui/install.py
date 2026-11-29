@@ -11,7 +11,7 @@ import html
 from datetime import datetime
 from pathlib import Path
 
-from PyQt6.QtCore import pyqtSignal, QFileSystemWatcher, QObject, QSize, Qt, QTimer
+from PyQt6.QtCore import pyqtSignal, QEvent, QFileSystemWatcher, QObject, QSize, Qt, QTimer
 from PyQt6.QtGui import QFont, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup,
     QCheckBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
@@ -437,6 +437,7 @@ class InstallPage(QWidget):
         bl.addLayout(self.lanes)
         bl.addStretch(1)
         self.scroll.setWidget(body)
+        self.scroll.viewport().installEventFilter(self)   # refit once the viewport is sized
         # Ctrl+V on this page adds what the clipboard holds (a magnet, a
         # .torrent, a folder); a text field with focus pastes as usual.
         paste = QShortcut(QKeySequence(QKeySequence.StandardKey.Paste), self)
@@ -471,9 +472,11 @@ class InstallPage(QWidget):
         hr.setSpacing(SP['3'])
         self.scan_label = label("READY TO INSTALL", "StatLabel")
         self.ready_count = label("", "Muted")
+        # Gives way first in a narrow lane (big fonts, Size 150 %): it may be
+        # cut, but never pushes the page wider than the window.
+        self.ready_count.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         hr.addWidget(self.scan_label)
-        hr.addWidget(self.ready_count)
-        hr.addStretch(1)
+        hr.addWidget(self.ready_count, 1)
         self.btn_all = QPushButton("Install all")
         self.btn_all.setObjectName("Ghost")
         self.btn_all.setToolTip("Queue every finished download that isn't installed yet, "
@@ -730,6 +733,11 @@ class InstallPage(QWidget):
         super().resizeEvent(ev)
         self._fit()
 
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Type.Resize and obj is self.scroll.viewport():
+            self._size_lane()
+        return super().eventFilter(obj, ev)
+
     def _fit(self):
         narrow = self.width() < WIDE
         if narrow != self._narrow:
@@ -765,7 +773,13 @@ class InstallPage(QWidget):
     def lane_width(self) -> int:
         """How wide the left lane is (the whole width when stacked)."""
         bar = self.style().pixelMetric(QStyle.PixelMetric.PM_ScrollBarExtent)
+        # The narrower of the style's guess and the real viewport: on Windows
+        # the styled scroll bar is wider than the metric (an 8 px overflow at
+        # 1100 wide), and the viewport is only right once the page is laid out.
         w = self.width() - 2 * SP['5'] - bar
+        view = self.scroll.viewport().width()
+        if view > 0:
+            w = min(w, view - 2 * SP['5'])
         return w if self._narrow else w - PANEL_W - SP['4']
 
     def _size_lane(self):

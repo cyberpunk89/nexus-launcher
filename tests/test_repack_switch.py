@@ -2,6 +2,7 @@
 page (w-22, w-23, w-171), plus the first-run setup fixes that came with
 them (w-15). Offscreen, every CLI call stubbed."""
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -193,7 +194,7 @@ class InstallPage(unittest.TestCase):
         self.assertFalse(p.facts.isHidden())
         self.assertEqual(p.facts.text(), "18.4 GB · needs about 31 GB · 212 GB free")
         from nexus import features
-        self.assertEqual(p.footer.text(), "Goes to ~/Games/x · about 9 minutes"
+        self.assertEqual(p.footer.text(), "Goes to " + os.path.join("~", "Games", "x") + " · about 9 minutes"
                          + ("" if features.has('proton') else " · Windows asks for admin once"))
         self.assertEqual(p.title_btn.text(), "Hollow Pines")
         p._detected_now(('/d/hp', ''), {'name': 'Hollow Pines', 'size_bytes': 18.4e9,
