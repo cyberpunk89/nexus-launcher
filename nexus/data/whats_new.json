@@ -4,40 +4,40 @@
       "kind": "new",
       "icon": "download",
       "title": "A new Install page",
-      "text": "Drop or paste a repack folder, .torrent or magnet link. Ready repacks show as covers, with size, free space and the safety check."
-    },
-    {
-      "kind": "improved",
-      "icon": "download",
-      "title": "Downloads on the Install page",
-      "text": "Downloads you started show their progress on the Install page, with an Installs when done switch you can turn off."
+      "text": "Drop or paste a game folder, .torrent or magnet link. Downloads you started show their progress there."
     },
     {
       "kind": "new",
-      "icon": "update",
-      "platform": "linux",
-      "title": "One-click update",
-      "text": "On a git copy of Nexus, Update switches to the new release, restarts Nexus and goes back by itself if it fails to start."
+      "icon": "search",
+      "title": "Ctrl+K searches everything",
+      "text": "Games, single settings, pages, collections, deals and news, in one box."
     },
     {
       "kind": "new",
       "icon": "palette",
       "title": "Festive and Frost looks",
-      "text": "Two new themes, Evergreen and Frost, and one-click Festive and Frost looks in Settings. They stay all year."
+      "text": "Two new looks and two new themes, Evergreen and Frost. They stay all year."
     },
     {
       "kind": "new",
       "icon": "tune",
       "platform": "linux",
       "title": "A base launch profile",
-      "text": "Settings › Playing › Base launch profile holds the switches every game starts from. Changes reach following games at their next launch."
+      "text": "Settings › Playing › Base launch profile holds the switches every game starts from."
     },
     {
       "kind": "improved",
       "icon": "tune",
       "platform": "linux",
       "title": "Launch tiles on the game page",
-      "text": "Manage › Launch is now grouped switches for what this PC can run. Open one with › for MangoHud, Gamescope, frame cap and more."
+      "text": "Manage › Launch is now grouped switches for what this PC can run, with pages for MangoHud, Gamescope, frame cap and more."
+    },
+    {
+      "kind": "new",
+      "icon": "update",
+      "platform": "linux",
+      "title": "One-click update",
+      "text": "Update a git copy of Nexus with one click. Theatre sounds now play in both ears."
     }
   ],
   "0.5.6": [

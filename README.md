@@ -150,6 +150,7 @@ run natively on Windows and need a compatibility layer on Linux.
 | One library for Steam and Epic games, with artwork, play time and achievements | ✓ (Epic through Heroic) | ✓ |
 | Install a game from its `setup.exe` | ✓ (runs under Proton) | ✓ (runs natively) |
 | Smart shelves, collections, game pages, Home widgets | ✓ | ✓ |
+| Ctrl+K search across games, settings, pages, deals and news | ✓ | ✓ |
 | Steam friends: who owns a game, who plays now, Friends own filter, Play together | ✓ | ✓ |
 | Theatre mode and controller support | ✓ | ✓ |
 | Now playing: Resume and Quit game | ✓ | ✓ |
@@ -161,7 +162,7 @@ run natively on Windows and need a compatibility layer on Linux.
 | Runs in the background | systemd user service | tray, started with Windows |
 | App-menu entries | `.desktop` launchers | Start Menu shortcuts |
 | Proton manager, ProtonDB, per-game Proton choice, umu | ✓ | not needed |
-| Launch profiles: env vars, wrappers, per-game tuning | ✓ | — |
+| Launch profiles: a base profile games follow, per-game tiles, suggestions for this PC | ✓ | — |
 | Performance presets: gamescope, MangoHud, lsfg-vk | ✓ | — |
 | protongen integration | ✓ | — |
 | Heroic games and shortcuts | ✓ | — (skipped) |
