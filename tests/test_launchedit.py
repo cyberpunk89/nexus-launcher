@@ -106,6 +106,7 @@ class MangoRoundTrip(unittest.TestCase):
                                  sorted(le.items(value)))
 
 
+@unittest.skipIf(os.name == 'nt', "wrappers are POSIX paths: launch profiles are Linux only")
 class WrapperPath(unittest.TestCase):
     def test_absolute_program_must_exist(self):
         import tempfile
@@ -183,6 +184,7 @@ class Check(unittest.TestCase):
                 self.assertIn(words, got['reason'])
         self.assertEqual(le.check_entry('LD_PRELOAD=', self.KNOWN)['value'], '')
 
+    @unittest.skipIf(os.name == 'nt', "wrappers are POSIX paths: launch profiles are Linux only")
     def test_wrapper_states(self):
         pc = {'tools': {'gamemoderun': True, 'obs-gamecapture': True, 'pw-jack': False}}
         prof = {'wrappers': ['game-performance', 'mangohud']}

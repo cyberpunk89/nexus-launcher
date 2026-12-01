@@ -1062,7 +1062,9 @@ class GitTarget(GitFixture):
 
     def test_unreachable_repo_says_so(self):
         copy = updates.git_copy(self.clone)
-        __import__('shutil').rmtree(self.bare)
+        def _writable(fn, path, _exc):          # git objects are read-only on Windows
+            os.chmod(path, 0o700); fn(path)
+        __import__('shutil').rmtree(self.bare, onexc=_writable)
         with self.assertRaises(updates.UpdateError) as e:
             updates.git_target(copy, {'version': '0.5.7'}, self.clone)
         self.assertIn("Couldn't get", str(e.exception))

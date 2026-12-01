@@ -129,7 +129,10 @@ class Sounds(unittest.TestCase):
         """A mono WAV opens as a Mono layout, not Unknown: PipeWire plays an
         unnamed channel (aux0) on the left speaker only."""
         from PyQt6.QtCore import QUrl
-        from PyQt6.QtMultimedia import QAudioFormat
+        try:
+            from PyQt6.QtMultimedia import QAudioFormat
+        except ImportError as e:                # CI runners lack libva and the like
+            self.skipTest(f"no QtMultimedia: {e}")
         e = sounds.WavEffect(self.host)
         e.setSource(QUrl.fromLocalFile(str(sounds.SOUND_DIR / 'move.wav')))
         self.assertEqual(e.status(), sounds.WavEffect.Status.Ready)
