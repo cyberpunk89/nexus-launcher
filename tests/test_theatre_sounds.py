@@ -125,6 +125,17 @@ class Sounds(unittest.TestCase):
         total = sum((sounds.SOUND_DIR / f'{n}.wav').stat().st_size for n in NAMES)
         self.assertLess(total, 200_000)
 
+    def test_wav_format_names_its_channels(self):
+        """A mono WAV opens as a Mono layout, not Unknown: PipeWire plays an
+        unnamed channel (aux0) on the left speaker only."""
+        from PyQt6.QtCore import QUrl
+        from PyQt6.QtMultimedia import QAudioFormat
+        e = sounds.WavEffect(self.host)
+        e.setSource(QUrl.fromLocalFile(str(sounds.SOUND_DIR / 'move.wav')))
+        self.assertEqual(e.status(), sounds.WavEffect.Status.Ready)
+        self.assertEqual(e._format.channelCount(), 1)
+        self.assertEqual(e._format.channelConfig(), QAudioFormat.ChannelConfig.ChannelConfigMono)
+
     def test_make_sounds_matches_shipped(self):
         """tools/make_sounds.py is deterministic and the shipped WAVs are its
         output, byte for byte (an original synthesis, no samples)."""

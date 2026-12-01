@@ -118,6 +118,9 @@ class WavEffect(QObject):
         f.setSampleRate(rate)
         f.setChannelCount(channels)
         f.setSampleFormat(fmt[width])
+        # Without a channel layout Qt opens the stream as aux0.. and PipeWire
+        # plays aux0 on the first speaker only: the mono WAVs were left-ear only.
+        f.setChannelConfig(QAudioFormat.defaultChannelConfigForChannelCount(channels))
         self._format, self._data = f, QByteArray(frames)
         self._set_status(self.Status.Ready)
 
