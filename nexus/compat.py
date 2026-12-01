@@ -33,7 +33,9 @@ DECK = {0: None, 1: 'Unsupported', 2: 'Playable', 3: 'Verified'}
 # PCGamingWiki template fields shown, as (wikitext key, label).
 PCGW_FIELDS = (('ultrawidescreen', 'Ultrawide'), ('4k ultra hd', '4K'), ('hdr', 'HDR'),
                ('high frame rate', 'High frame rate'), ('upscaling', 'Upscaling'),
-               ('ray tracing', 'Ray tracing'), ('frame gen', 'Frame generation'))
+               ('ray tracing', 'Ray tracing'), ('framegen', 'Frame generation'))
+# Comma lists of what a game ships (w-182): "DLSS 4, FSR 3.1, XeSS 1.3".
+PCGW_TECH = (('upscaling tech', 'upscaling_tech'), ('framegen tech', 'framegen_tech'))
 PCGW_VALUES = {'true', 'false', 'limited', 'hackable', 'n/a', 'always on'}
 
 
@@ -129,7 +131,18 @@ def parse_pcgw(wikitext: str) -> dict:
     if m:
         fixes = [h.strip() for h in re.findall(r'^===\s*([^=\n]+?)\s*===\s*$', m.group(1),
                                                re.M)]
-    return {'support': support, 'apis': apis, 'fixes': fixes[:8]}
+    out = {'support': support, 'apis': apis, 'fixes': fixes[:8]}
+    for key, name in PCGW_TECH:
+        m = re.search(r'^\|\s*' + re.escape(key) + r'\s*=[ \t]*([^\n|]*)', wikitext,
+                      re.I | re.M)
+        items = [t.strip() for t in (m.group(1) if m else '').split(',')]
+        out[name] = [t for t in items if t and t.lower() not in ('unknown', 'false', 'n/a')]
+    return out
+
+
+def pcgw_valid(info) -> bool:
+    """A cached page parsed before the tech lists existed is refetched."""
+    return not isinstance(info, dict) or all(name in info for _k, name in PCGW_TECH)
 
 
 def _pcgw_one(appid: int, refresh: bool) -> dict | None:
@@ -147,7 +160,20 @@ def _pcgw_one(appid: int, refresh: bool) -> dict | None:
         info['page'] = page.replace('_', ' ')
         info['url'] = PCGW_PAGE.format(page=quote(page.replace(' ', '_'), safe=":'()"))
         return info
-    return net.cached_json(CACHE_DIR / 'pcgw' / f"{appid}.json", 7 * DAY, fetch, refresh)
+    return net.cached_json(CACHE_DIR / 'pcgw' / f"{appid}.json", 7 * DAY, fetch, refresh,
+                           valid=pcgw_valid)
+
+
+def pcgw_cached(appid: int | None) -> dict | None:
+    """The last PCGamingWiki answer for a game, never fetched (launch tiles
+    on the game page read this; --game-tips refreshes it)."""
+    if not appid:
+        return None
+    try:
+        v = json.loads((CACHE_DIR / 'pcgw' / f"{int(appid)}.json").read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    return v if isinstance(v, dict) else None
 
 
 def pcgw(appids, refresh: bool = False) -> dict[int, dict]:

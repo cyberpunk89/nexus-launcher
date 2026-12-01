@@ -71,7 +71,7 @@ def save_registry(reg: dict) -> None:
 # Registry keys that register_game() doesn't compute itself; carried over from
 # the existing entry so re-registering (add-steam, add-heroic, reindex, ...)
 # doesn't wipe data written elsewhere.
-_CARRIED_KEYS = ('disk_bytes', 'disk_bytes_at', 'last_played', 'launch', 'proton',
+_CARRIED_KEYS = ('disk_bytes', 'disk_bytes_at', 'last_played', 'launch', 'launch_base', 'proton',
                  'playtime_seconds', 'repack_fingerprint', 'repack_version',
                  'repack_source', 'repack_installed_at', 'umu_gameid', 'local',
                  'import_source', 'launch_via',

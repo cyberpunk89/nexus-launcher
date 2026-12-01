@@ -56,9 +56,10 @@ from .sgdb import (
     SGDB_KINDS, sgdb_search, VARIANTS_TTL)  # noqa: F401
 from .launchprofile import (
     _check_shared_config, _DEFAULT_WRAPPER_RANK, _env_get, _ENV_KEY_RE, _env_set,
-    _GAMESCOPE_RE, _is_env_token, _lsfg_name, _rank, _RESERVED_ENV, _toml_chunks,
+    _CHANGE_KEYS, _GAMESCOPE_RE, _is_env_token, _lsfg_name, _rank, _RESERVED_ENV, _toml_chunks,
     _UNSAFE_ENV_RE, _UPSCALER_KEYS, apply_perf, decode_protongen_code, empty_profile,
     format_launch_options, FPS_ENV, gamescope_argv, heroic_launch_fields, LaunchParseError,
+    changed_keys, COMPOUND_ENV, count_changes, diff_profile, merge_fields, merge_profile,
     LSFG_CONF, lsfg_installed, LSFG_LAYER, LSFG_PREFIX, lsfg_set, lsfg_state, parse_gamescope,
     parse_launch_options, parse_perf_args, PERF_MODES, perf_state,
     profile_from_protongen_config, profile_is_empty, protongen_bin, PROTONGEN_CODE_PREFIX,
@@ -110,6 +111,14 @@ from .apply import (
     cmd_set_proton,
     cmd_show_launch, latest_install_log, profile_owns_options, regen_launch_sh, sync_heroic,
     sync_steam)  # noqa: F401
+from .launchbase import (
+    apply_base_all, base_for_install, base_info, base_path, changes_for, cmd_apply_base_all,
+    cmd_base_edit, cmd_base_new_games, cmd_base_perf, cmd_base_profile, cmd_base_seen,
+    cmd_follow_base,
+    cmd_reset_to_base, cmd_set_base, cmd_this_pc, cmd_this_pc_set, counts as base_counts,
+    ensure_base, ensure_launchers_current, follow, following, game_state, game_tiles,
+    load_base, mark_applied, materialize, offer_base_on_install, reset_to_base, save_base,
+    stale as base_stale, store_profile, this_pc_facts)  # noqa: F401
 from .protoncmds import (
     _heroic_proton_bins, _pacman_version, _valve_protons, cmd_list_protons,
     cmd_proton_install, cmd_proton_migrate, cmd_proton_releases, cmd_proton_remove,

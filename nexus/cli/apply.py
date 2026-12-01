@@ -121,6 +121,8 @@ def cmd_apply(slug: str, config: dict, steam: bool | None = None,
     if proton and not entry.get('proton'):
         update_registry_entry(slug, proton=proton.parent.name)
         entry['proton'] = proton.parent.name
+    # The base rev these launchers are built from (w-181), read before writing them.
+    rev = load_base()['rev'] if features.has('launch_profiles') and following(entry) else None
     log.print(f"Applying settings for '{slug}' (Proton: "
               f"{proton.parent.name if proton else 'none found'})")
     sh = regen_launch_sh(entry, config, proton)
@@ -132,6 +134,7 @@ def cmd_apply(slug: str, config: dict, steam: bool | None = None,
         write_desktop_entry(entry['display_name'], slug, Path(entry['exe']), None)
     if steam is None:
         steam = bool(entry.get('steam_appid')) or game_has_steam_shortcut(slug)
+    appid = None
     if steam:
         appid = sync_steam(entry, config, proton)
         if appid:
@@ -142,13 +145,20 @@ def cmd_apply(slug: str, config: dict, steam: bool | None = None,
         app_name = sync_heroic(entry, config, proton)
         if app_name:
             update_registry_entry(slug, heroic_app_name=app_name)
+    if features.has('launch_profiles') and following(entry):
+        # Its launchers now carry the base as it is (Steam only if it took).
+        mark_applied(slug, everywhere=not steam or bool(appid), rev=rev)
+
+
+def _stamp(prof: dict, source: str) -> dict:
+    return {**prof, 'source': source,
+            'updated_at': datetime.now().isoformat(timespec='seconds')}
 
 
 def _save_profile(slug: str, prof: dict, source: str) -> dict:
-    prof = {**prof, 'source': source,
-            'updated_at': datetime.now().isoformat(timespec='seconds')}
-    update_registry_entry(slug, launch=prof)
-    return prof
+    """The one way a game's launch profile is stored. A game that follows
+    the base profile keeps it as changes over the base (launchbase)."""
+    return store_profile(slug, _stamp(prof, source))
 
 
 def cmd_set_launch(slug: str, text: str, config: dict) -> None:
@@ -292,34 +302,18 @@ def cmd_from_protongen(slug: str, config: dict) -> None:
 
 
 def cmd_protongen_default(target: str, config: dict) -> None:
-    """Apply protongen's default profile to one game (replacing its launch
-    options), or with 'all' to every game that has no launch options of its
-    own yet — tuned games are left alone."""
-    if protongen_default_config() is None:
-        print("protongen has no default profile. Set one in protongen (build a "
-              "command, then Settings → Save as default profile).", file=sys.stderr)
+    """The old --protongen-default (w-181): a game starts following the base
+    profile from the base itself (its own options replaced, as before);
+    'all' is --apply-base-all."""
+    if target == 'all':
+        cmd_apply_base_all(config)
+    elif protongen_default_config() is None:
+        print("protongen has no default profile. Set one in protongen (build a command, "
+              "then Settings → Save as default profile), or use --follow-base.",
+              file=sys.stderr)
         sys.exit(1)
-    if target != 'all':
-        slugs = [target]
     else:
-        games = load_registry()['games']
-        slugs = sorted(s for s, e in games.items()
-                       if not profile_owns_options(e.get('launch')))
-        tuned = len(games) - len(slugs)
-        if tuned:
-            print(f"Leaving {tuned} game(s) that already have launch options alone.")
-        if not slugs:
-            print("Every game already has launch options — nothing to do.")
-            return
-    for slug in slugs:
-        entry = _require_entry(slug)
-        prof = _save_profile(slug, protongen_default_profile(entry),
-                             "protongen default profile")
-        print(f"Applied protongen's default profile to '{slug}':")
-        print(f"  {format_launch_options(prof) or '(no options)'}")
-        if prof.get('proton'):
-            print(f"  Proton: {prof['proton']}")
-        cmd_apply(slug, config)
+        cmd_follow_base(target, 'on', config, reset=True)
 
 
 def cmd_show_launch(slug: str, config: dict, as_json: bool = False) -> None:
@@ -352,6 +346,7 @@ def cmd_show_launch(slug: str, config: dict, as_json: bool = False) -> None:
         'launch_via': entry.get('launch_via') or 'nexus',
         'in_steam': bool(steam_shortcut_url(entry)),
         'lsfg': lsfg_state(entry),
+        'lsfg_dll': lsfg_dll(),
         'perf_tools': {t: bool(shutil.which(t)) for t in
                        ('gamescope', 'mangohud', *PERF_MODES)},
         'niri': bool(os.environ.get('NIRI_SOCKET')),
@@ -360,7 +355,20 @@ def cmd_show_launch(slug: str, config: dict, as_json: bool = False) -> None:
         'exe': str(_entry_paths(entry)[0] or '') or None,
         'install_log': str(latest_install_log(slug) or '') or None,
         'launch_log': str(launch_log_path(slug)) if launch_log_path(slug).exists() else None,
+        'base': None, 'this_pc': None, 'game_facts': None, 'tiles': [],
     }
+    if features.has('launch_profiles'):
+        base = ensure_base()
+        lb = entry.get('launch_base')
+        info['base'] = {'state': game_state(entry), 'changes': changed_keys(lb),
+                        'profile': merge_profile(base['profile'], {}),
+                        'fields': {v: sorted(f) for v, f in
+                                   ((lb or {}).get('fields') or {}).items()},
+                        'counts': base_counts(),
+                        'n_changes': count_changes(lb), 'stale': base_stale(entry, base),
+                        'base_launch_options': format_launch_options(
+                            merge_profile(base['profile'], {}))}
+        info.update(game_tiles(entry, prof, info['lsfg']))
     if as_json:
         print(json.dumps(info))
         return
@@ -380,7 +388,7 @@ def cmd_show_launch(slug: str, config: dict, as_json: bool = False) -> None:
         print(f"                   import with: nexus-cli --from-protongen {slug}")
     if info['protongen_default'] and not info['protongen_default']['applied']:
         print(f"  protongen default profile: {info['protongen_default']['launch_options']}")
-        print(f"                   apply with: nexus-cli --protongen-default {slug}")
+        print(f"                   apply with: nexus-cli --follow-base {slug} on")
 
 
 def latest_install_log(slug: str) -> Path | None:
@@ -392,13 +400,17 @@ def latest_install_log(slug: str) -> Path | None:
 # below is inside a function, so the cycle resolves at call time.
 from .desktop import write_desktop_entry  # noqa: E402
 from .gamecmds import _local_artwork  # noqa: E402
+from .launchbase import (cmd_apply_base_all, cmd_follow_base, counts as base_counts,
+    ensure_base, following, game_state, game_tiles, load_base, mark_applied, stale as base_stale,
+    store_profile)  # noqa: E402
 from .heroic import add_heroic_entry  # noqa: E402
-from .launchprofile import (apply_perf, decode_protongen_code, format_launch_options,
-    LaunchParseError, lsfg_set, lsfg_state, parse_launch_options, parse_perf_args, PERF_MODES,
-    perf_state, profile_from_protongen_config, protongen_bin, PROTONGEN_CODE_PREFIX,
-    protongen_default_config, protongen_default_profile, protongen_memory_for,
+from .launchprofile import (apply_perf, changed_keys, count_changes, decode_protongen_code,
+    format_launch_options, LaunchParseError, lsfg_dll, lsfg_set, lsfg_state, merge_profile,
+    parse_launch_options, parse_perf_args, PERF_MODES, perf_state, profile_from_protongen_config,
+    protongen_bin, PROTONGEN_CODE_PREFIX, protongen_default_config, protongen_default_profile,
+    protongen_memory_for,
     try_profile)  # noqa: E402
-from .registry import (load_registry, registry_get, set_registry_steam_appid,
+from .registry import (registry_get, set_registry_steam_appid,
     update_registry_entry)  # noqa: E402
 from .repack import find_exe_in_dir, find_game_exe  # noqa: E402
 from .runner import (list_protons, proton_by_name, resolve_game_proton, resolve_umu_gameid,

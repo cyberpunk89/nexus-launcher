@@ -41,6 +41,12 @@ except ImportError:          # Steam sandbox tests need python-vdf
     vdf = None
 
 
+# The base launch profile's flags exist where launch profiles do (Linux); the
+# Windows feature set refuses them (test_windows_refuses_base_flags_...).
+needs_profiles = unittest.skipUnless(__import__('nexus').features.has('launch_profiles'),
+                                     "launch profiles are Linux-only")
+
+
 class LaunchOptionsParsing(unittest.TestCase):
     def test_steam_string(self):
         p = fi.parse_launch_options(
@@ -891,11 +897,13 @@ class Sandbox(unittest.TestCase):
         self.assertEqual(state.read_bytes(), before)
 
     @linux_only
-    def test_protongen_default_profile(self):
+    @needs_profiles
+    def test_protongen_default_alias(self):
+        """w-181: --protongen-default is the old name of following the base
+        profile, which protongen's default profile seeds once."""
         r = self.cli('--protongen-default', 'test-game', check=False)
-        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(r.returncode, 1)
         self.assertIn('no default profile', r.stderr)
-
         self.cli('--heroic', 'test-game')
         state = self.home / '.config/protongen/state.toml'
         state.parent.mkdir(parents=True)
@@ -908,26 +916,29 @@ class Sandbox(unittest.TestCase):
         before = state.read_bytes()
         info = json.loads(self.cli('--show-launch', 'test-game', '--json').stdout)
         self.assertFalse(info['protongen_default']['applied'])
+        self.assertEqual(info['base']['state'], 'plain')
 
         self.cli('--protongen-default', 'test-game')
         launch = self.registry()['launch']
         self.assertEqual(launch['env'], [['PROTON_FSR4_UPGRADE', '1']])
         self.assertEqual(launch['wrappers'], ['game-performance', 'mangohud'])
         self.assertEqual(launch['proton'], 'proton-custom')
-        self.assertEqual(launch['source'], 'protongen default profile')
+        self.assertTrue(self.registry()['launch_base']['follow'])
         self.assertIn('proton-custom', (self.game_dir / 'launch.sh').read_text())
         app = self.registry()['heroic_app_name']
         gc = json.loads((self.heroic / 'GamesConfig' / f'{app}.json').read_text())[app]
         self.assertTrue(gc['showMangohud'])
         info = json.loads(self.cli('--show-launch', 'test-game', '--json').stdout)
         self.assertTrue(info['protongen_default']['applied'])
+        self.assertEqual((info['base']['state'], info['base']['stale']), ('follow', False))
         self.assertEqual(state.read_bytes(), before)
 
         # 'all' never overwrites a game that has options of its own.
+        self.cli('--follow-base', 'test-game', 'off')
         self.cli('--set-launch', 'test-game', 'MINE=1 %command%')
-        r = self.cli('--protongen-default', 'all')
-        self.assertIn('nothing to do', r.stdout)
+        self.cli('--protongen-default', 'all')
         self.assertEqual(self.registry()['launch']['env'], [['MINE', '1']])
+        self.assertNotIn('launch_base', self.registry())
 
     def test_uninstall_keeps_going_only_when_safe(self):
         self.cli('--uninstall', 'test-game', '--yes')
@@ -1347,6 +1358,158 @@ class Sandbox(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class BaseProfile(unittest.TestCase):
+    """w-181: the base launch profile's flags, run as the real CLI against
+    the Sandbox home (its game, Steam, Heroic and Protons)."""
+    setUp, tearDown, cli, registry = Sandbox.setUp, Sandbox.tearDown, Sandbox.cli, Sandbox.registry
+    ACCOUNT, OTHER = Sandbox.ACCOUNT, Sandbox.OTHER
+
+    def base_json(self):
+        return json.loads(self.cli('--base-profile', '--json').stdout)
+
+    def show(self):
+        return json.loads(self.cli('--show-launch', 'test-game', '--json').stdout)
+
+    @linux_only
+    @needs_profiles
+    def test_show_json_counts(self):
+        state = self.home / '.config/protongen/state.toml'
+        state.parent.mkdir(parents=True)
+        state.write_text('[global_profile]\nruntime = "GE-Proton10-1"\n'
+                         'env = [["PROTON_FSR4_UPGRADE", "1"]]\nwrappers = [["mangohud", ""]]\n')
+        info = self.base_json()
+        self.assertEqual(info['counts'], {'follow': 0, 'own_changes': 0, 'not_following': 1})
+        self.assertEqual(info['games'], {'test-game': 'plain'})
+        self.assertEqual(info['launch_options'], 'PROTON_FSR4_UPGRADE=1 mangohud %command%')
+        self.assertEqual((info['rev'], info['new_games'], info['profile']['proton']),
+                         (1, True, 'GE-Proton10-1'))
+        self.assertEqual(info['imported']['from'], 'protongen')
+        self.assertLessEqual({'this_pc', 'tiles'}, set(info))
+        self.assertTrue((tests.sandbox.data_dir(self.home) / 'launch_base.json').is_file())
+        self.cli('--base-new-games', 'off')
+        self.assertFalse(self.base_json()['new_games'])
+        self.assertFalse(info['imported']['seen'])
+        self.cli('--base-seen')                       # Settings' "Got it" (w-186)
+        self.assertTrue(self.base_json()['imported']['seen'])
+
+    @linux_only
+    @needs_profiles
+    def test_follow_on_off(self):
+        self.cli('--set-base', 'NEW=1 gamemoderun %command%')
+        r = self.cli('--follow-base', 'test-game', 'on')
+        self.assertIn('follows your base profile', r.stdout)
+        self.assertEqual(self.registry()['launch']['env'], [['NEW', '1']])
+        self.assertIn('NEW=', (self.game_dir / 'launch.sh').read_text())
+        self.assertEqual(self.show()['base']['state'], 'follow')
+        r = self.cli('--base-perf', 'fps=60')
+        self.assertIn('reaches 1 game', r.stdout)
+        show = self.show()
+        self.assertTrue(show['base']['stale'])
+        self.assertIn('DXVK_FRAME_RATE=60', show['launch_options'])
+        self.cli('--base-edit', '--try-unset', 'NEW')
+        self.assertNotIn('NEW', dict(self.registry()['launch']['env']))
+        self.cli('--follow-base', 'test-game', 'off')
+        self.assertNotIn('launch_base', self.registry())
+        self.assertIn('DXVK_FRAME_RATE', dict(self.registry()['launch']['env']))
+
+    @linux_only
+    @needs_profiles
+    def test_reset_to_base_keys(self):
+        self.cli('--follow-base', 'test-game', 'on')
+        self.cli('--keep-try', 'test-game', '--try-env', 'A=1', '--try-env', 'B=2')
+        self.assertEqual(self.show()['base']['changes'], ['A', 'B'])
+        self.cli('--reset-to-base', 'test-game', 'A')
+        self.assertEqual(self.show()['base']['changes'], ['B'])
+        r = self.cli('--reset-to-base', 'test-game', 'NOPE', check=False)
+        self.assertEqual(r.returncode, 1)
+        self.cli('--reset-to-base', 'test-game')
+        self.assertEqual(self.show()['base']['n_changes'], 0)
+
+    @linux_only
+    @needs_profiles
+    def test_apply_base_all_keeps_game_owned(self):
+        path = tests.sandbox.data_dir(self.home) / 'games.json'
+        reg = json.loads(path.read_text())
+        reg['games']['other'] = {'slug': 'other', 'display_name': 'Other', 'exe': None,
+                                 'compatdata': None, 'wine_prefix': None, 'launcher': None,
+                                 'source': 'install', 'steam_appid': None, 'has_desktop': False}
+        path.write_text(json.dumps(reg))
+        self.cli('--set-launch', 'test-game', 'MINE=1 %command%')
+        self.cli('--set-base', 'NEW=1 %command%')
+        res = json.loads(self.cli('--apply-base-all', '--json').stdout)
+        self.assertEqual(res, {'followed': ['other'], 'kept_plain': ['test-game']})
+        reg = json.loads(path.read_text())['games']
+        self.assertEqual(reg['test-game']['launch']['env'], [['MINE', '1']])
+        self.assertNotIn('launch_base', reg['test-game'])
+        self.assertEqual(reg['other']['launch']['env'], [['NEW', '1']])
+        self.assertEqual(self.base_json()['counts']['follow'], 1)
+
+    @linux_only
+    @needs_profiles
+    def test_show_launch_has_tiles(self):
+        """w-182: the game page's tiles, This PC and the game's facts, from cached
+        PCGamingWiki only (nothing fetched)."""
+        path = tests.sandbox.data_dir(self.home) / 'games.json'
+        reg = json.loads(path.read_text())
+        reg['games']['test-game']['umu_gameid'] = 'umu-4321'
+        path.write_text(json.dumps(reg))
+        cache = tests.sandbox.cache_dir(self.home) / 'pcgw'
+        cache.mkdir(parents=True)
+        (cache / '4321.json').write_text(json.dumps(
+            {'support': {'Ray tracing': 'true'}, 'apis': [], 'fixes': [],
+             'upscaling_tech': ['FSR 3'], 'framegen_tech': []}))
+        (self.exe.parent / 'nvngx_dlss.dll').write_bytes(b'')
+        self.cli('--set-launch', 'test-game', 'DXVK_FRAME_RATE=60 %command%')
+        info = self.show()
+        self.assertEqual([c['id'] for c in info['tiles']],
+                         ['display', 'upscaling', 'raytracing', 'performance', 'overlays',
+                          'input', 'fixes', 'debug'])
+        tiles = {t['key']: t for c in info['tiles'] for t in c['tiles']}
+        self.assertEqual((tiles['framecap']['value'], tiles['framecap']['owner']), ('60', 'game'))
+        self.assertTrue(info['game_facts']['rt'])
+        self.assertEqual(info['game_facts']['upscalers'], ['dlss', 'fsr'])
+        self.assertIn('tools', info['this_pc'])
+        base = self.base_json()
+        self.assertIn('rt', base['this_pc'])
+        self.assertEqual(len(base['tiles']), 8)
+        # w-184: the base profile itself (the game page previews Reset to base
+        # from it) and lsfg-vk's dll path (for its environment mode).
+        self.assertEqual(set(info['base']['profile']), {'env', 'wrappers', 'args', 'proton'})
+        self.assertIn('lsfg_dll', info)
+
+    @linux_only
+    @needs_profiles
+    def test_this_pc_set(self):
+        self.cli('--this-pc-set', 'hdr=on', 'gpu_gen=rdna4')
+        pc = json.loads(self.cli('--this-pc', '--json').stdout)
+        self.assertEqual((pc['hdr'], pc['gen'], pc['rdna4'], pc['rt']), (True, 'rdna4', True, True))
+        self.assertEqual(pc['overrides'], {'hdr': True, 'gpu_gen': 'rdna4'})
+        self.assertEqual(self.base_json()['this_pc']['hdr'], True)
+        self.cli('--this-pc-set', 'hdr=auto')
+        pc = json.loads(self.cli('--this-pc', '--json').stdout)
+        self.assertEqual(pc['overrides'], {'gpu_gen': 'rdna4'})
+        for bad in (['hdr=maybe'], ['nope=on'], ['gpu_gen=rdna9'], ['hdr']):
+            r = self.cli('--this-pc-set', *bad, check=False)
+            self.assertEqual(r.returncode, 2, bad)
+
+    def test_windows_refuses_base_flags_and_creates_nothing(self):
+        env = {**os.environ, **tests.sandbox.home_env(self.home),
+               'NEXUS_FEATURES': '-launch_profiles'}
+        for args in (['--base-profile'], ['--set-base', 'A=1 %command%'],
+                     ['--base-perf', 'fps=60'], ['--base-new-games', 'off'],
+                     ['--follow-base', 'test-game', 'on'], ['--reset-to-base', 'test-game'],
+                     ['--apply-base-all'], ['--base-edit', '--try-env', 'A=1'],
+                     ['--protongen-default', 'all'], ['--this-pc'], ['--this-pc-set', 'hdr=on'],
+                     ['--base-seen']):
+            r = subprocess.run([sys.executable, str(CLI), *args], env=env, text=True,
+                               capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+            self.assertEqual(r.returncode, 2, (args, r.stdout, r.stderr))
+        r = subprocess.run([sys.executable, str(CLI), '--show-launch', 'test-game', '--json'],
+                           env=env, text=True, capture_output=True, timeout=60)
+        self.assertIsNone(json.loads(r.stdout)['base'])
+        self.assertFalse((tests.sandbox.data_dir(self.home) / 'launch_base.json').exists())
 
 
 class SteamGridDB(unittest.TestCase):

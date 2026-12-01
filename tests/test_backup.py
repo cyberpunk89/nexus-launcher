@@ -39,7 +39,7 @@ class Backup(unittest.TestCase):
         common._BACKED_UP.clear()          # one .bak per file per minute and process
         self.saved = {}
         for p in (NX.CONFIG_PATH, NX.CONFIG_DIR / 'library.json', NX.REGISTRY_PATH,
-                  NX.DATA_DIR / 'sessions.jsonl'):
+                  NX.DATA_DIR / 'sessions.jsonl', NX.DATA_DIR / 'launch_base.json'):
             self.saved[p] = p.read_bytes() if p.exists() else None
         self.addCleanup(self._restore)
         NX.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
@@ -86,6 +86,17 @@ class Backup(unittest.TestCase):
         self.assertTrue(list(NX.CONFIG_DIR.glob('library.json.bak*')))
         self.assertEqual(why_not_private(NX.CONFIG_PATH), '')
         self.assertEqual(plan['keep_secrets'], ['steamgriddb.api_key'])
+
+    def test_base_launch_profile_goes_along(self):
+        # w-181: following games need the base they follow on the new machine.
+        base = NX.DATA_DIR / 'launch_base.json'
+        base.write_text(json.dumps({'version': 1, 'rev': 3, 'profile': {'env': [['A', '1']]}}))
+        r = B.export_settings(self.t / 'out')
+        with tarfile.open(r['path']) as tf:
+            self.assertIn('data/launch_base.json', tf.getnames())
+        base.unlink()
+        B.import_settings(Path(r['path']))
+        self.assertEqual(json.loads(base.read_text())['rev'], 3)
 
     def test_steam_web_api_key_is_a_secret(self):
         text = (CONFIG + '\n[steam]\nweb_api_key = "STEAMKEY0123"\n\n[friends]\n'

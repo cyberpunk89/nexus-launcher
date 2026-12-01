@@ -231,10 +231,41 @@ class InstallPage(unittest.TestCase):
         if QApplication.activeWindow() is not None:
             self.assertIs(QApplication.focusWidget(), p.title_btn)
 
-    def test_protongen_row_says_why_it_is_off(self):
+    def test_base_row_only_when_there_is_a_base(self):
+        """"Use my base profile" (w-186): nothing to offer, no switch; with a
+        base, its switches as chips and what unticking means."""
+        from nexus import features as _f
+        if not _f.has('launch_profiles'):
+            self.skipTest('base launch profile is Linux only')
+        from nexus import features
+        from nexus.gui import install
         p = self.picked()
-        self.assertFalse(p.pg_row.desc.isHidden() and p.pg_row.desc.text() == "")
-        self.assertTrue(p.pg_row.desc.text())
+        with mock.patch.object(install, 'base_offer', return_value=(False, False, [])):
+            p._sync_base()
+        self.assertTrue(p.use_base_row.isHidden())
+        self.assertFalse(p.use_base.isChecked())
+        from nexus import launchtiles
+        tiles = launchtiles.tiles({}, None, {'env': [['PROTON_FSR4_UPGRADE', '1'],
+                                                     ['PROTON_USE_NTSYNC', '1']],
+                                             'wrappers': ['mangohud', 'game-performance']},
+                                  None, 'base')
+        with mock.patch.object(install, 'base_offer', return_value=(True, True, tiles)):
+            p._sync_base()
+        self.assertEqual(p.use_base_row.isHidden(), False)
+        self.assertTrue(p.use_base.isChecked())
+        chips = [w.text() for i in range(p.use_base_chips.count())
+                 if (w := p.use_base_chips.itemAt(i).widget()) is not None]
+        self.assertEqual(chips[:1], ["FSR 4"])
+        self.assertTrue(chips[-1].startswith("+"))
+        self.assertIn("starts plain", p.use_base_row.desc.text())
+        p.use_base.setChecked(False)                  # unticked: a plain launch
+        self.assertNotIn('--use-base-profile', p._command('/d/hp', ''))
+        p.use_base.setChecked(True)
+        self.assertIn('--use-base-profile', p._command('/d/hp', ''))
+        with mock.patch.object(install, 'base_offer', return_value=(True, False, tiles)):
+            p._sync_base()                            # new games start plain: unticked
+        self.assertFalse(p.use_base.isChecked())
+        self.assertTrue(features.has('launch_profiles'))
 
     def test_untouched_rename_stays_as_detected(self):
         p = self.picked()
@@ -274,7 +305,7 @@ class InstallPage(unittest.TestCase):
             w = InstallPage()
             self.addCleanup(w.deleteLater)
             self.assertEqual(w.more.summary.text(), "4 more")
-            for sw in (w.heroic, w.pg_default, w.deps, w.pg_row, w.deps_row):
+            for sw in (w.heroic, w.use_base, w.deps, w.use_base_row, w.deps_row):
                 self.assertTrue(sw.isHidden(), sw)
 
     def test_button_names_the_game_and_variants(self):
@@ -289,7 +320,8 @@ class InstallPage(unittest.TestCase):
         p.pick_import('/g/Some Game')
         self.assertEqual(p.btn_go.text(), "Add game")
         self.assertFalse(p.silent_row.isVisibleTo(p) or p.more.isVisibleTo(p))
-        self.assertTrue(p.steam.isVisibleTo(p) and p.pg_row.isVisibleTo(p) == features.has('protongen'))
+        self.assertTrue(p.steam.isVisibleTo(p))
+        self.assertEqual(p.use_base_row.isVisibleTo(p), not p.use_base_row.isHidden())
 
     def test_long_name_is_cut_with_the_whole_text_as_tooltip(self):
         p = self.page

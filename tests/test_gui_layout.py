@@ -2235,24 +2235,41 @@ class ProtongenDefault(unittest.TestCase):
         set_gui('cli_json', self._cli_json)
         self.panel.deleteLater()
 
-    def test_button_follows_the_default_profile(self):
-        base = {'protons': [], 'protongen_installed': True}
-        self.panel._apply_info({**base, 'protongen_default': None}, None)
-        self.assertFalse(self.panel.btn_pg_default.isEnabled())
-        pd = {'launch_options': 'mangohud %command%', 'proton': 'p', 'applied': False}
-        self.panel._apply_info({**base, 'protongen_default': pd}, None)
-        self.assertTrue(self.panel.btn_pg_default.isEnabled())
-        self.panel._apply_info({**base, 'protongen_default': {**pd, 'applied': True}}, None)
-        self.assertFalse(self.panel.btn_pg_default.isEnabled())
+    def test_link_follows_the_base_state(self):
+        """"Use my base profile" (was protongen's "Use defaults", w-183) shows
+        for a game that doesn't follow the base, and runs the follow-base
+        action; a following game gets Reset to base instead."""
+        sent = []
+        self.panel.request.connect(lambda args, *_: sent.append(args))
+        base = {'protons': [], 'protongen_installed': True, 'tiles': []}
+        self.panel._apply_info({**base, 'base': {'state': 'own', 'n_changes': 0}}, None)
+        self.assertFalse(self.panel.perf.btn_follow.isHidden())
+        self.panel.perf.btn_follow.click()
+        self.assertEqual(sent, [['__action__', 'follow-base']])
+        # A plain game: Steam and Heroic own its options, so it asks first.
+        asked = []
+        import nexus.gui.details as det
+        real = det.ask
+        det.ask = lambda w, title, text, yes, on_yes, danger=True: asked.append(on_yes)
+        self.addCleanup(setattr, det, 'ask', real)
+        self.panel._apply_info({**base, 'base': {'state': 'plain', 'n_changes': 0}}, None)
+        self.panel.perf.btn_follow.click()
+        self.assertEqual(len(sent), 1)
+        self.assertEqual(len(asked), 1)
+        asked[0]()
+        self.assertEqual(sent[-1], ['__action__', 'follow-base'])
+        self.panel._apply_info({**base, 'base': {'state': 'follow', 'n_changes': 2}}, None)
+        self.assertTrue(self.panel.perf.btn_follow.isHidden())
+        self.assertFalse(self.panel.perf.btn_reset.isHidden())
 
     @linux_features
     def test_menu_offers_it_for_repacks_on_the_couch_too(self):
         repack = {'slug': 'x', 'source': 'nexus', 'launcher': '/x', 'exe': '/x.exe'}
         for theatre in (False, True):
             keys = [a.key for a in nx.game_actions(repack, theatre=theatre)]
-            self.assertIn('pg-default', keys)
+            self.assertIn('follow-base', keys)
         steam = {'slug': 's', 'source': 'steam', 'appid': 1, 'launcher': 'steam://'}
-        self.assertNotIn('pg-default', [a.key for a in nx.game_actions(steam)])
+        self.assertNotIn('follow-base', [a.key for a in nx.game_actions(steam)])
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")

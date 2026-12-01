@@ -229,6 +229,7 @@ class AgentTasks(unittest.TestCase):
         self.row = {'hash': 'c' * 40, 'name': 'Game', 'path': str(self.folder), 'done': True,
                     'tracked': True, 'auto_install': True, 'installed': False}
         self.agent = A.Agent(Path(self.tmp.name))
+        self.new_games = True
 
     def _torrents(self, forwarded: bool):
         spawned, sent = [], []
@@ -241,7 +242,7 @@ class AgentTasks(unittest.TestCase):
                                   mock.Mock(pid=1, poll=lambda: None)), \
                 mock.patch.object(A, '_desktop'), mock.patch.object(A, '_say'), \
                 patch_cli('load_config', return_value={'unattended': True}), \
-                patch_cli('protongen_default_config', return_value=None):
+                patch_cli('offer_base_on_install', return_value=self.new_games):
             delay = self.agent.task_torrents()
             self.agent.task_torrents()                           # never twice
         return delay, spawned, sent
@@ -301,9 +302,13 @@ class AgentTasks(unittest.TestCase):
         cmd = spawned[0]
         cli = NX.cli_command()
         self.assertEqual(cmd[:len(cli)], cli)
+        # New games follow the base launch profile (w-181) where there is one.
+        base = ['--use-base-profile'] if features.has('launch_profiles') else []
         self.assertEqual(cmd[len(cli):], [str(self.folder), '--yes', '--log', '--defer-steam',
-                                   '--from-torrent', 'c' * 40])
+                                   *base, '--from-torrent', 'c' * 40])
         self.assertEqual([n for _p, n in self.agent.children], ['Game'])
+        with patch_cli('offer_base_on_install', return_value=False):
+            self.assertNotIn('--use-base-profile', A.install_cmd('/x', 'c' * 40, {}))
 
     def test_a_task_that_raises_doesnt_stop_the_loop(self):
         ag = A.Agent(Path(self.tmp.name))

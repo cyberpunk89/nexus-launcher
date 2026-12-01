@@ -431,25 +431,50 @@ except ImportError:
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")
-class PerfPanelRoundTrip(unittest.TestCase):
-    def test_items_reproduce_the_state(self):
+class PerfTilesRoundTrip(unittest.TestCase):
+    """The game page's tiles (w-183) replace PerfPanel: every former switch
+    is a tile, and flipping it writes the same --perf item, which the CLI
+    turns into a profile whose tile reads back flipped."""
+    PC = {'amd': True, 'wayland': True, 'fsr4': True, 'rt': True, 'hdr': True,
+          'ntsync': True, 'tools': {'gamescope': True, 'mangohud': True, 'lsfg': True,
+                                    'game-performance': True, 'gamemoderun': True}}
+
+    def info(self, prof, lsfg=None):
+        from nexus import launchtiles
+        return {'profile': prof, 'perf': cli.perf_state(prof), 'lsfg': lsfg,
+                'this_pc': self.PC, 'game_facts': None, 'base': None,
+                'tiles': launchtiles.tiles(self.PC, None, {**prof, 'lsfg': lsfg}, None)}
+
+    def test_every_switch_is_a_tile_with_the_same_perf_item(self):
+        from nexus import launchtiles
+        from nexus.gui import launchpanel as lpanel
         prof = cli.apply_perf(PG_PROFILE, cli.parse_perf_args(
             ['fps=144', 'gamescope=2560x1440@165,fsr,render=1920x1080', 'wayland=on']))
-        st = cli.perf_state(prof)
-        panel = nx.PerfPanel()
-        panel.set_state(st, {'gamescope': True, 'mangohud': True, 'gamemoderun': True,
-                             'game-performance': True}, niri=True, lsfg={'multiplier': 3})
-        items = panel.items()
-        self.assertIn('lsfg=3', items)
-        again = cli.apply_perf(PG_PROFILE, {k: v for k, v in cli.parse_perf_args(items).items()
-                                            if k != 'lsfg'})
-        self.assertEqual(cli.perf_state(again), st)
-        self.assertFalse(panel.ck_hdr.isEnabled())          # niri: no HDR
-        panel.set_state({}, {}, lsfg=None)
-        self.assertFalse(panel.cb_fg.isEnabled())
-        self.assertNotIn('lsfg', ' '.join(panel.items()))
-        self.assertIn('gamescope=off', panel.items())
-        panel.deleteLater()
+        info = self.info(prof, lsfg={'multiplier': 3})
+        tiles = {t['key']: t for c in info['tiles'] for t in c['tiles']}
+        perf_key = {'fps': 'fps', 'mode': 'mode', 'mangohud': 'mangohud',
+                    'wayland': 'wayland', 'no_hidraw': 'hidraw', 'upscaler': 'upscaler',
+                    'gamescope': 'gamescope', 'lsfg': 'lsfg'}
+        for switch, key in launchtiles.PERF_TILE.items():
+            with self.subTest(switch=switch):
+                t = tiles[key]
+                self.assertNotEqual(t['state'], 'hidden')
+                ops = lpanel.tile_ops('g', info, {key: not t['on']}, False)
+                self.assertEqual(ops[0][0][:2], ['--perf', 'g'])
+                item = ops[0][0][2]
+                self.assertEqual(item.split('=')[0], perf_key[switch])
+                if switch == 'lsfg':
+                    continue                    # lsfg-vk lives in its own conf file
+                again = cli.apply_perf(prof, cli.parse_perf_args([item]))
+                after = {x['key']: x for c in launchtiles.tiles(self.PC, None, again, None)
+                         for x in c['tiles']}
+                self.assertEqual(after[key]['on'], not t['on'])
+        # Gamescope off and on again keeps its size, refresh and FSR.
+        off = cli.apply_perf(prof, cli.parse_perf_args(['gamescope=off']))
+        on = lpanel.tile_ops('g', {**info, 'perf': cli.perf_state(prof)},
+                             {'gamescope': True}, False)[0][0][2]
+        self.assertEqual(on, 'gamescope=2560x1440@165,fsr,render=1920x1080')
+        self.assertIsNone(cli.perf_state(off)['gamescope'])
 
 
 if __name__ == '__main__':

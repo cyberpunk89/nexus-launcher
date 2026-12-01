@@ -40,8 +40,8 @@ class DownloadsMixin:
         cmd = [*CLI, path, '--yes', '--log', '--defer-steam']
         if not self.config.get('unattended', True):
             cmd.append('--interactive')
-        if has('protongen') and protongen_has_default():
-            cmd.append('--use-protongen-default')
+        if has('launch_profiles') and base_new_games():
+            cmd.append('--use-base-profile')
         return cmd
 
     def _repack_ready(self, c: dict):
@@ -979,7 +979,7 @@ class DownloadsMixin:
 # below is inside a method, so the cycle resolves at call time.
 from .config import ConfigError, load_config, save_config  # noqa: E402
 from .gameinfo import is_installed  # noqa: E402
-from .install import protongen_has_default  # noqa: E402
+from .install import base_new_games  # noqa: E402
 from .jobs import cli_json, in_thread, Job  # noqa: E402
 from .settings import SettingsPage, torrent_problem  # noqa: E402
 from .widgets import notify_desktop, start_steam  # noqa: E402

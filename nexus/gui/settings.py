@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from PyQt6.QtCore import (pyqtSignal, QEasingCurve, QPointF, QPropertyAnimation, QRectF,
-    Qt, QTimer, QUrl)
+    Qt, QTimer, QUrl, QVariantAnimation)
 from PyQt6.QtGui import (QBrush, QColor, QDesktopServices, QIcon, QKeySequence, QLinearGradient,
     QPainter, QPen, QRadialGradient, QShortcut)
 from PyQt6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QFileDialog, QFrame,
@@ -25,7 +25,7 @@ from nexus.features import has
 
 from .common import ATTRACT_MINUTES, CONFIG_PATH, HOME, INSTALL_BASE_DEFAULT, VOLUME_STEPS
 from .theme import (_hex_ok, _mix, accent_hex, accent_pair, ACCENTS, APPEARANCE_DEFAULT,
-    CORNERS, G, normalize_appearance, P, pill, PRESET_KEYS, PRESETS, R_BASE, SCALES, SP,
+    CORNERS, G, normalize_appearance, P, pill, PRESET_KEYS, PRESETS, R, R_BASE, SCALES, SP,
     THEMES)
 
 SGDB_KEY_URL = 'https://www.steamgriddb.com/profile/preferences/api'
@@ -223,6 +223,57 @@ class SettingRow(QWidget):
         self.desc.setHidden(not desc)
         self.error.hide()
         self.note.hide()
+
+    FLASH_MS = 1200
+
+    def flash(self):
+        """Light the row up for a moment: the one a link or Ctrl+K opened
+        (w-189). It fades out; without motion it holds, then goes."""
+        self._lit = 1.0
+        anim = getattr(self, '_flash', None)
+        if anim is None:                       # children, so they die with the row
+            anim = self._flash = QVariantAnimation(self)
+            anim.setDuration(self.FLASH_MS)
+            anim.setStartValue(1.0)
+            anim.setEndValue(0.0)
+            anim.setEasingCurve(QEasingCurve.Type.InQuad)
+            anim.valueChanged.connect(self._flash_step)
+            self._flash_off = QTimer(self)
+            self._flash_off.setSingleShot(True)
+            self._flash_off.setInterval(self.FLASH_MS)
+            self._flash_off.timeout.connect(self._flash_end)
+        anim.stop()
+        self._flash_off.stop()
+        if MOTION:
+            anim.start()
+        else:
+            self._flash_off.start()
+        self.update()
+
+    def _flash_step(self, v):
+        self._lit = float(v)
+        self.update()
+
+    def _flash_end(self):
+        self._lit = 0.0
+        self.update()
+
+    def lit(self) -> float:
+        return getattr(self, '_lit', 0.0)
+
+    def paintEvent(self, ev):
+        lit = self.lit()
+        if lit > 0:
+            c = qcolor(P['accent_16'])
+            c.setAlphaF(c.alphaF() * lit)
+            pt = QPainter(self)
+            pt.setRenderHint(QPainter.RenderHint.Antialiasing)
+            pt.setPen(Qt.PenStyle.NoPen)
+            pt.setBrush(c)
+            r = QRectF(self.rect()).adjusted(0, 1, 0, 0)    # under the hairline
+            pt.drawRoundedRect(r, R['control'], R['control'])
+            pt.end()
+        super().paintEvent(ev)
 
     def set_note(self, text: str | None):
         self.note.setText(text or "")
@@ -825,6 +876,7 @@ class SettingsPage(QWidget):
     sound_test_wanted = pyqtSignal()             # Controls: "Test sound"
 
     NAV_W, RAIL_W = 228, 60
+    COL_W, BASE_COL_W = 780, 1040  # the column; wider for the base profile's two (w-186)
     COMPACT_BELOW = 960            # narrower: the list becomes an icon rail
 
     def __init__(self, parent: QWidget | None = None):
@@ -843,8 +895,8 @@ class SettingsPage(QWidget):
         center = QHBoxLayout(host)
         center.setContentsMargins(SP['6'], SP['4'], SP['6'], SP['8'])
         center.addStretch(1)
-        col = QWidget()
-        col.setMaximumWidth(780)
+        col = self.col = QWidget()
+        col.setMaximumWidth(self.COL_W)
         col.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         center.addWidget(col, 6)
         center.addStretch(1)
@@ -865,6 +917,7 @@ class SettingsPage(QWidget):
         self.categories: dict[str, SettingsCategory] = {}
         self.groups: dict[str, SettingsSection] = {}    # 'installing.torrent'
         self.row_of: dict[QWidget, SettingRow] = {}
+        self.base_page = None                   # Playing › Base launch profile (Linux)
         self.appearance = AppearanceCard()
         self._build_look()
         self._build_library()
@@ -878,6 +931,7 @@ class SettingsPage(QWidget):
             if not has(feature):                # a Linux-only setting
                 self.row_of[control].set_available(False)
         self._index_rows()
+        self._build_base_page()
         self.overview = SettingsOverview(self.categories)
         self.content.insertWidget(2, self.overview)
         self.overview.wanted.connect(self.open_at)
@@ -1132,6 +1186,46 @@ class SettingsPage(QWidget):
         self._row(cat.adv_body, "Runner", "How Windows games start. Automatic uses umu-run "
                   "with Proton when it's installed, then Proton, then Wine.", self.runner,
                   keywords="umu wine backend", key='runner')
+        # The base launch profile has a page of its own (w-186); the CLI keeps
+        # it (launch_base.json), so nothing here goes near config.toml.
+        sec = self._group(cat, 'launch', "Launch settings", 'tune', config_backed=False)
+        self.btn_base = QPushButton("Open")
+        self.btn_base.setAccessibleName("Open the base launch profile")
+        self.btn_base.clicked.connect(lambda: self.open_at('base'))
+        base_row = self._row(sec, "Base launch profile", "The switches every game starts "
+                             "from: HDR, upscaling, frame cap, MangoHud and the rest.",
+                             self.btn_base, key='base_profile',
+                             keywords="launch options profile protongen defaults variables "
+                                      "wrappers gamescope mangohud fsr hdr ntsync this pc "
+                                      "detected tools new games apply all")
+        base_row.set_available(has('launch_profiles'))
+
+    def _build_base_page(self):
+        """Playing › Base launch profile: a page beside the categories, made
+        only where launch profiles exist (Linux), shown by open_at('base')."""
+        if not has('launch_profiles'):
+            return
+        from .baseprofile import BaseProfilePage
+        page = self.base_page = BaseProfilePage(load=False)
+        page.request.connect(self.request)
+        page.back.connect(self._base_back)
+        self.content.addWidget(page)             # parented first, then hidden
+        page.hide()
+
+    def _base_back(self):
+        """The "Playing" crumb: Playing, at the row the page opens from."""
+        self.open_at('playing')
+        self._scroll_row = self.rows.get('playing.base_profile')
+        QTimer.singleShot(0, self._scroll_to_row)
+        self.btn_base.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def owns_base_job(self, argv: list) -> bool:
+        return self.base_page is not None and self.base_page.owns_base_job(argv)
+
+    def base_job_done(self, argv: list, ok: bool, detail: str = ''):
+        """The window: a base profile job finished (the page reads it again)."""
+        if self.base_page is not None:
+            self.base_page.job_done(argv, ok, detail)
 
     def _sync_ribbon_row(self, _i=None):
         """The Ribbon's background only means something under Ribbon."""
@@ -1861,11 +1955,15 @@ class SettingsPage(QWidget):
     def open_at(self, cat: str = 'overview', row: str | None = None):
         """Show a category (old section keys work too: 'gamedb', 'torrent');
         with `row`, scroll it into view, opening Advanced if it lives there.
-        Deals, Downloads, the art picker and Theatre link here."""
+        Deals, Downloads, the art picker and Theatre link here. False when
+        the category isn't here or the row doesn't apply (Ctrl+K then
+        doesn't remember the pick)."""
         cat, alias = OLD_KEYS.get(cat, (cat, None))
         row = row or alias
+        if (cat, row) == ('playing', 'base_profile') or cat == 'base':
+            return self._open_base()
         if cat != 'overview' and cat not in self.categories:
-            return
+            return False
         self._current = cat
         if self.search.text():
             self.search.blockSignals(True)
@@ -1878,7 +1976,7 @@ class SettingsPage(QWidget):
             self._refresh_overview()
         target = self.rows.get(f'{cat}.{row}') if row else None
         if target is None or not target.available:
-            return                              # the category still opens
+            return not row                      # the category still opens
         c = self.categories[cat]
         if target in c.adv_body.rows and not c.adv.is_open:
             c.adv.set_open(True, remember=False)
@@ -1886,6 +1984,22 @@ class SettingsPage(QWidget):
         # Once the layout has settled: a page just shown may not have its
         # final geometry yet.
         QTimer.singleShot(0, self._scroll_to_row)
+        return True
+
+    def _open_base(self) -> bool:
+        if self.base_page is None:
+            return False
+        self._current = 'base'
+        if self.search.text():
+            self.search.blockSignals(True)
+            self.search.clear()
+            self.search.blockSignals(False)
+        self._apply_filter()
+        self._anim.stop()
+        self.scroll.verticalScrollBar().setValue(0)
+        self._fit_base()
+        self.base_page.load()
+        return True
 
     def _scroll_to_row(self):
         """The linked row a third of the way down the view."""
@@ -1903,6 +2017,7 @@ class SettingsPage(QWidget):
             self._anim.start()
         else:
             bar.setValue(target)
+        row.flash()                               # which row it was (w-189)
 
     def current_category(self) -> str:
         return self._current
@@ -1924,6 +2039,9 @@ class SettingsPage(QWidget):
         new ones first, and focus out of one going away (else Qt throws it
         to the next focusable widget, wherever that is)."""
         pages = {'overview': self.overview, **self.categories}
+        if self.base_page is not None:
+            pages['base'] = self.base_page
+        self.col.setMaximumWidth(self.BASE_COL_W if keys == ['base'] else self.COL_W)
         for k in keys:
             pages[k].show()
         fw = QApplication.focusWidget()
@@ -1945,8 +2063,9 @@ class SettingsPage(QWidget):
                 b.show()
             self.no_match.hide()
             self._show([self._current])
+            here = 'playing' if self._current == 'base' else self._current
             for k, b in self.nav_btns.items():
-                b.setChecked(k == self._current)
+                b.setChecked(k == here)
             return
         found = [k for k, n in counts.items() if n]
         # Every match, each under its category's heading; the list keeps
@@ -1966,6 +2085,12 @@ class SettingsPage(QWidget):
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
         self._set_compact(self.width() < self.COMPACT_BELOW)
+        self._fit_base()
+
+    def _fit_base(self):
+        if self.base_page is not None:
+            nav = self.RAIL_W if self._compact else self.NAV_W
+            self.base_page.fit(min(self.BASE_COL_W, self.width() - nav - 2 * SP['6']))
 
     def _set_compact(self, on: bool):
         if on == self._compact:
@@ -2505,6 +2630,7 @@ from .dashboard import ClickRow, GlyphBadge  # noqa: E402
 from .details import Disclosure, ElideLabel  # noqa: E402
 from .friends import FRIENDS  # noqa: E402
 from .jobs import cli_cache_forget, cli_json, in_thread  # noqa: E402
+from .ribbon import qcolor  # noqa: E402
 from .tray import tray_available  # noqa: E402
 from .widgets import (amp, clear_layout, FlowLayout, glyph_pixmap, icon_label,  # noqa: E402
     label, NoWheelCombo, open_modal, plain_label, secret_field, SegmentedControl, set_glyph_icon)

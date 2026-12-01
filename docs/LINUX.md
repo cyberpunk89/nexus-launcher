@@ -508,7 +508,7 @@ press **Apply**: the bar says how many changes wait, and *Discard* puts them bac
 whose tool isn't installed say so. Wine tools and the rest live in ⋮. F2 opens Manage →
 Game and files on the name.
 
-Shortcuts: **Ctrl+K command palette** (games, pages, Settings sections and commands, fuzzy —
+Shortcuts: **Ctrl+K search everything** (games, owned games too, single settings, pages, commands, categories and collections, wishlist deals and News, in sections; fuzzy —
 "hk", "move noc"; Tab on a game lists its actions) · `/` search · Esc back · Ctrl+N install · Ctrl+R refresh (also retries art that
 failed to download) · Ctrl+D surprise me · F11 Theatre mode ·
 Ctrl+1–4 tabs · Ctrl+5 System (Activity) · Ctrl+, Settings · Ctrl+` debug log.
@@ -860,7 +860,8 @@ into all three launchers at once (Steam `LaunchOptions`, Heroic `enviromentOptio
 nexus-cli --set-launch <slug> "PROTON_ENABLE_WAYLAND=1 game-performance mangohud %command% -dx11"
 nexus-cli --set-launch <slug> "protongen:v1:…"   # a protongen preset code works too
 nexus-cli --set-launch <slug> ""                 # clear (Proton pin is kept)
-nexus-cli --protongen-default <slug>             # protongen's default profile ('all': untuned games)
+nexus-cli --follow-base <slug> on                # follow your base profile (off: keep the options)
+nexus-cli --reset-to-base <slug> [KEY…]          # drop its changes over the base (all, or these)
 nexus-cli --proton <slug> GE-Proton11-5-x86_64   # pin a build ('default' to unpin)
 nexus-cli --show-launch <slug>                   # what's set, and protongen's view
 nexus-cli --achievements 1145360 --json        # a Steam game's achievements ('recent': newest unlocks)
@@ -872,6 +873,42 @@ nexus-cli --prefix-tool <slug> winecfg           # also: regedit, winetricks, ki
 Until a game has a profile, the launch options you set in Steam/Heroic yourself are left
 alone. In the GUI all of this is on the game's page (click its tile) under *Launch*.
 
+**The base launch profile** is one profile your games can follow: a game that follows it
+runs the base plus its own changes (a variable, a wrapper, MangoHud items), and a change
+to the base reaches every following game — `launch.sh` at its next launch, Steam and Heroic
+at the next apply. The first use imports protongen's default profile once (read-only), and
+games already set up with exactly that default follow it; every other game keeps exactly
+what it has. A game whose wrappers are in an order of their own stops following when you
+edit it, and keeps its options.
+
+```bash
+nexus-cli --base-profile [--json]                # the base, who follows it, who has changes
+nexus-cli --set-base "PROTON_FSR4_UPGRADE=1 game-performance %command%"
+nexus-cli --base-perf fps=60 mangohud=on         # the --perf switches, on the base ('show' alone)
+nexus-cli --base-edit --try-env PROTON_LOG=1 --try-unset mangohud
+nexus-cli --base-new-games off                   # new installs start plain (default on)
+nexus-cli --apply-base-all                       # untuned games follow it; rewrite every follower
+nexus-cli --this-pc [--json]                     # GPU, ray tracing, HDR, Wayland, tools found
+nexus-cli --this-pc-set hdr=on gpu_gen=rdna4     # correct it (auto: back to detection)
+```
+
+The game page groups these settings in eight categories and shows only what this PC can
+run: a setting the game has and this PC runs is suggested, one set but useless here (DLSS on
+AMD) is marked, a wrapper that isn't installed is flagged as breaking the launch. What a game
+has comes from its cached PCGamingWiki page (ray tracing, HDR, upscalers, frame generation)
+and the upscaler DLLs in its folder. Nexus can't detect an HDR display on niri; set it with
+`--this-pc-set hdr=on`. The variable catalog is protongen's (`~/.config/protongen/params.toml`,
+else a bundled copy).
+
+In the GUI the base lives in **Settings › Playing › Base launch profile** (it saves as you
+change it, and shows what this PC can run, the counts of following games and *Apply base to
+all games…*, which asks first and leaves games with options of their own alone, including
+options set in Steam or Heroic). On a game's page, *Manage › Launch* shows the same tiles
+with a *Base* / *This game* badge; **›** opens a tile's settings (MangoHud, Gamescope, Frame
+cap, Frame generation, Upscaling), and *+ Add variable or wrapper* adds anything else or
+takes a whole launch line. Changes there wait for *Apply*. The Install page's *Use my base
+profile* switch decides whether a new game follows it.
+
 ### protongen
 
 protongen builds tuned Proton launch commands. The two tools stay loosely
@@ -881,9 +918,8 @@ wholesale), and protongen never needs to know about FitGirl:
 - FitGirl games already show up in protongen through their Heroic entry / Steam shortcut.
 - `nexus-cli --from-protongen <slug>` reads the tuning protongen remembered for that
   game (read-only, from `~/.config/protongen/state.toml`, matched by Steam appid, Heroic id
-  or exe) and applies it to all three launchers. GUI: **Pull tuning from protongen**.
-- A preset code copied from protongen can be pasted into `--set-launch` / the launch
-  options field.
+  or exe) and applies it to all three launchers. GUI: *+ Add variable or wrapper › Launch line › Pull from protongen*.
+- A preset code copied from protongen can be pasted into `--set-launch` / *Paste a launch line*.
 - `--doctor` lists which games protongen has tuning for.
 
 **Performance switches** (Game settings → Launch settings → Performance, or `--perf`):
@@ -1028,7 +1064,7 @@ list. Flags whose help says *Internal* are the app's own plumbing and may change
 | `--no-steam`, `--no-heroic`, `--no-desktop` | Don't add the game to Steam / Heroic / the app menu |
 | `--no-artwork` | Don't fetch cover, hero, logo and icon art from SteamGridDB |
 | `--import-save` | Put back an earlier save backup of this game, if there is one |
-| `--use-protongen-default` | Set the game up with protongen's default profile unless it has its own |
+| `--use-base-profile` | Have the game follow your base launch profile unless it has options of its own (`--use-protongen-default` is the old name) |
 | `--log` | Keep the full install log in `~/.local/share/nexus/logs/<game>-<time>.log` |
 | `--trash-repack-dir PATH` | Move a repack folder to the Trash, without installing |
 | `--setup-facts` | What first-run Setup shows, read-only (nothing is created, not even the install folder): drives with free space and filesystem, the torrent client and its download folder, what blocks an install with the fix. Add `--json` for the app's copy |

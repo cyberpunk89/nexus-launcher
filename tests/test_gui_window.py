@@ -1607,6 +1607,266 @@ class Window(unittest.TestCase):
         self.assertFalse(p.isVisible())
         self.assertEqual(w.prefs.palette_recent[0], 'cmd:surprise')
 
+    # ---- Ctrl+K universal search (w-189) ----
+    def _palette(self, text=''):
+        """Open Ctrl+K, run its late pass now, type `text`."""
+        w = self.win
+        w.open_palette()
+        p = w.palette
+        p._late_timer.stop()
+        p._run_late()
+        if text:
+            QTest.keyClicks(p.edit, text)
+        p.flush()
+        return p
+
+    @staticmethod
+    def _entries(p, kind=None):
+        p.flush()
+        es = [p.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(p.list.count())]
+        return [e for e in es if kind is None or e.kind == kind]
+
+    def _wish_and_news(self):
+        w = self.win
+        w.nav[w.DEALS].setVisible(True)
+        w.nav[w.NEWS].setVisible(True)
+        w.dealspage.res = {'summary': {'wishlist': [
+            {'appid': 10, 'title': "Lantern Quest",
+             'price': {'current': 6.0, 'currentStr': "€6.00", 'onSale': True, 'cutPct': 40,
+                       'atHistoricalLow': True}}]}}
+        w.dealspage._loaded = True
+        w.newspage.items = [{'title': "Lantern Quest gets a sequel", 'source': "Gaming News",
+                             'link': 'https://example.invalid/lq'}]
+        w.newspage._loaded = True
+
+    def test_palette_headings_skipped_by_arrows(self):
+        p = self._palette()
+        self.assertEqual(p.headings(), ["PAGES & COMMANDS"])
+        p.edit.clear()
+        p = self._palette("a")
+        self.assertGreaterEqual(len(p.headings()), 2)
+        self.assertTrue(p.list.item(0).data(nx.palette.HEAD))
+        self.assertFalse(p.list.item(0).flags() & Qt.ItemFlag.ItemIsEnabled)
+        self.assertNotEqual(p.current().kind, 'heading')
+        seen = set()
+        for _ in range(p.list.count() + 2):
+            QTest.keyClick(p.edit, Qt.Key.Key_Down)
+            e = p.current()
+            self.assertNotEqual(e.kind, 'heading')
+            seen.add(e.kind)
+        self.assertGreaterEqual(len(seen), 2)                   # crossed a heading
+        QTest.keyClick(p.edit, Qt.Key.Key_Up)
+        self.assertNotEqual(p.current().kind, 'heading')
+
+    def test_palette_setting_row_opens_scrolled_and_flashes(self):
+        w = self.win
+        row = w.settings.rows['look.corners']
+        p = self._palette(row.title.text())
+        self.assertIn("SETTINGS", p.headings())
+        es = [e for e in self._entries(p, 'setting') if e.key == 'set:look.corners']
+        self.assertEqual(len(es), 1)
+        self.assertEqual(es[0].hint, w.settings.categories['look'].title)
+        p.list.setCurrentRow(next(i for i in range(p.list.count())
+                                  if self._entries(p)[i].key == 'set:look.corners'))
+        QTest.keyClick(p.edit, Qt.Key.Key_Return)
+        self.assertFalse(p.isVisible())
+        self.assertEqual(w.current(), w.SETTINGS)
+        self.assertEqual(w.settings.current_category(), 'look')
+        QApplication.processEvents()                            # the scroll waits a pass
+        self.assertIsNone(w.settings._scroll_row)
+        self.assertEqual(row.lit(), 1.0)                        # no motion: held...
+        row._flash_off.timeout.emit()
+        self.assertEqual(row.lit(), 0.0)                        # ...then gone
+        self.assertEqual(w.prefs.palette_recent[0], 'set:look.corners')
+        self.assertIn('set:look', [e.key for e in self._entries(self._palette("look and feel"))])
+
+    def test_palette_owned_games_listed(self):
+        w = self.win
+        games = fake_games() + [
+            {'slug': 'owned-1', 'display_name': 'Ownly Thing', 'source': 'steam', 'appid': 7,
+             'installed': False},
+            {'slug': 'alpha-2', 'display_name': 'Alpha', 'source': 'steam', 'appid': 8,
+             'dup_of': 'alpha'}]
+        w._on_library({'games': games, 'disks': []}, '')
+        p = self._palette("ownly")
+        e = p.current()
+        self.assertEqual(e.key, 'game:owned-1')
+        self.assertEqual(e.hint, "Steam  ·  not installed")
+        p.edit.clear()
+        QTest.keyClicks(p.edit, "alpha")
+        self.assertEqual([e.key for e in self._entries(p, 'game')], ['game:alpha'])  # not the dup
+        p.edit.clear()
+        QTest.keyClicks(p.edit, "ownly")
+        QTest.keyClick(p.edit, Qt.Key.Key_Return)                # still its actions
+        self.assertEqual(p._game['slug'], 'owned-1')
+
+    def test_palette_category_and_collection_open_page(self):
+        w = self.win
+        w.prefs.collections = {'Cosy': ['alpha', 'gamma']}
+        w._on_library({'games': fake_games(), 'disks': []}, '')
+        p = self._palette("cosy")
+        self.assertIn("CATEGORIES", p.headings())
+        e = p.current()
+        self.assertEqual((e.key, e.kind), ('cat:col:Cosy', 'category'))
+        QTest.keyClick(p.edit, Qt.Key.Key_Return)
+        self.assertEqual(w.current(), w.LIBRARY)
+        self.assertEqual(w._cat_key, 'col:Cosy')
+        self.assertEqual(w.prefs.palette_recent[0], 'cat:col:Cosy')
+        p = self._palette("steam")
+        self.assertIn('cat:src:steam', [e.key for e in self._entries(p, 'category')])
+
+    def test_palette_categories_memoised(self):
+        w = self.win
+        with mock.patch.object(w, '_hub_groups', wraps=w._hub_groups) as hub:
+            w._palette_memo = None
+            first = w._palette_groups()
+            self.assertIs(w._palette_groups(), first)
+            self._palette("a")
+            self.assertEqual(hub.call_count, 1)
+            w._on_library({'games': fake_games(), 'disks': []}, '')   # a new library list
+            w._palette_groups()
+            self.assertEqual(hub.call_count, 2)
+            w.prefs.collections = {'New': []}
+            w._palette_groups()
+            self.assertEqual(hub.call_count, 3)
+
+    def test_palette_deals_and_news_from_loaded_data(self):
+        w = self.win
+        self._wish_and_news()
+        p = self._palette("lantern")
+        self.assertEqual(p.headings()[:2], ["DEALS", "NEWS"])
+        deal = self._entries(p, 'deal')[0]
+        self.assertEqual(deal.hint, "-40%  ·  €6.00  ·  lowest ever")
+        self.assertEqual(self._entries(p, 'news')[0].hint, "Gaming News")
+        self.assertEqual([e.kind for e in self._entries(self._palette("lq"))
+                          if e.kind in ('deal', 'news')], [])     # word starts only
+        before = list(w.prefs.palette_recent)
+        p = self._palette("lantern")
+        QTest.keyClick(p.edit, Qt.Key.Key_Return)                 # the deal
+        self.assertEqual(w.current(), w.DEALS)
+        self.assertEqual(w.dealspage.search.text(), "Lantern Quest")
+        self.assertEqual((w.dealspage._view, w.dealspage._query), ('grid', "lantern quest"))
+        with mock.patch.object(w.newspage, 'open_item') as open_item:
+            p = self._palette("lantern sequel")
+            self.assertEqual(p.current().kind, 'news')
+            QTest.keyClick(p.edit, Qt.Key.Key_Return)
+        self.assertEqual(w.current(), w.NEWS)
+        open_item.assert_called_once_with(w.newspage.items[0])
+        self.assertEqual(w.prefs.palette_recent, before)          # not remembered
+
+    def test_palette_warms_unloaded_sources_once(self):
+        w = self.win
+        w.nav[w.DEALS].setVisible(True)
+        w.nav[w.NEWS].setVisible(True)
+        with mock.patch.object(w.dealspage, 'refresh') as deals, \
+                mock.patch.object(w.newspage, 'refresh') as news:
+            p = self._palette()
+            p._run_warm()
+            deals.assert_not_called()                             # nothing typed yet
+            QTest.keyClicks(p.edit, "lan")
+            self.assertTrue(p._warm_timer.isActive())             # once typing pauses
+            p._warm_timer.stop()
+            p._run_warm()
+            QTest.keyClicks(p.edit, "t")
+            self.assertFalse(p._warm_timer.isActive())
+            p._run_warm()
+            deals.assert_called_once_with()
+            news.assert_called_once_with()
+        w.dealspage._busy = True
+        p.edit.clear()
+        QTest.keyClicks(p.edit, "lantern")
+        p.flush()
+        self.assertEqual(p.list.item(p.list.count() - 1).text(), "Loading deals…")
+        w.dealspage._busy = False
+        top = p.current().key
+        QTest.keyClick(p.edit, Qt.Key.Key_Down)                   # chosen: kept on reload
+        kept = p.current().key
+        self.assertNotEqual(kept, top)                            # the palette's, not SpatialNav's
+        self._wish_and_news()
+        w.dealspage.loaded.emit()                                 # the answer: listed now
+        self.assertTrue(self._entries(p, 'deal'))
+        self.assertEqual(p.current().key, kept)
+        self.assertNotIn("Loading deals…", [p.list.item(i).text() for i in range(p.list.count())])
+
+    def test_palette_top_hit_chosen_unless_you_moved(self):
+        w = self.win
+        p = self._palette("lantern")
+        self._wish_and_news()
+        w.dealspage.loaded.emit()
+        first = next(e for e in self._entries(p) if e.enabled)
+        self.assertEqual(p.current().key, first.key)              # the top hit, not a stale row
+        QTest.keyClick(p.edit, Qt.Key.Key_Down)
+        moved = p.current().key
+        self.assertNotEqual(moved, first.key)
+        w.newspage.loaded.emit()
+        self.assertEqual(p.current().key, moved)
+        QTest.keyClicks(p.edit, " q")                             # a new query: top hit again
+        self.assertEqual(p.current().key, next(e for e in self._entries(p) if e.enabled).key)
+
+    def test_palette_enter_right_after_open_sees_late_rows(self):
+        w = self.win
+        self.assertFalse(w.page_built(w.SETTINGS))
+        w.open_palette()
+        p = w.palette
+        self.assertTrue(p._late_timer.isActive())
+        QTest.keyClicks(p.edit, "corners")
+        QTest.keyClick(p.edit, Qt.Key.Key_Return)                 # before the late pass ran
+        self.assertEqual(w.current(), w.SETTINGS)
+        self.assertTrue(w.settings._loaded)                       # loaded, not only built
+        self.assertEqual(w.prefs.palette_recent[0], 'set:look.corners')
+
+    def test_palette_late_pass_loads_settings(self):
+        w = self.win
+        self._palette()
+        self.assertTrue(w.page_built(w.SETTINGS))
+        self.assertTrue(w.settings._loaded)
+
+    def test_palette_pick_that_cannot_open_not_remembered(self):
+        w = self.win
+        w.prefs.collections = {'Cosy': ['alpha', 'gamma']}
+        w._on_library({'games': fake_games(), 'disks': []}, '')
+        before = list(w.prefs.palette_recent)
+        with mock.patch.object(w, 'open_category', return_value=False):
+            p = self._palette("cosy")
+            QTest.keyClick(p.edit, Qt.Key.Key_Return)
+        self.assertEqual(w.prefs.palette_recent, before)
+        p = self._palette("corners")
+        w.settings.rows['look.corners'].set_available(False)      # stopped applying meanwhile
+        QTest.keyClick(p.edit, Qt.Key.Key_Return)
+        self.assertEqual(w.prefs.palette_recent, before)
+
+    def test_palette_category_memo_follows_members_and_friends(self):
+        w = self.win
+        w.prefs.collections = {'Cosy': ['alpha']}
+        w._on_library({'games': fake_games(), 'disks': []}, '')
+        with mock.patch.object(w, '_hub_groups', wraps=w._hub_groups) as hub:
+            w._palette_groups()
+            w._palette_groups()
+            self.assertEqual(hub.call_count, 1)
+            w.prefs.collections['Cosy'].append('gamma')          # in place, same names
+            w._collections_changed()
+            w._palette_groups()
+            self.assertEqual(hub.call_count, 2)
+            with mock.patch.object(nx.FRIENDS, 'public_ids', return_value={'765'}):
+                w._palette_groups()
+            self.assertEqual(hub.call_count, 3)
+
+    def test_palette_hides_sources_that_are_off(self):
+        w = self.win
+        self._wish_and_news()
+        w.nav[w.DEALS].setVisible(False)
+        w.nav[w.NEWS].setVisible(False)
+        w.dealspage._loaded = w.newspage._loaded = False
+        with mock.patch.object(w.dealspage, 'refresh') as deals, \
+                mock.patch.object(w.newspage, 'refresh') as news:
+            p = self._palette("lantern")
+            p._warm_timer.stop()
+            p._run_warm()
+        deals.assert_not_called()
+        news.assert_not_called()
+        self.assertEqual(self._entries(p, 'deal') + self._entries(p, 'news'), [])
+        self.assertNotIn('page:deals', [e.key for e in self._entries(self._palette("deals"))])
+
     def test_settings_import_shows_the_plan_then_restarts(self):
         w = self.win
         calls = []

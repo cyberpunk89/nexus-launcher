@@ -518,10 +518,21 @@ class SearchMixin:
             self.open_results(self.search.text().strip() if kind == 'all'
                               else payload.get('title') or '')
         else:                                     # a wishlist game: the grid, searched
-            self._view, self._filter = 'grid', 'all'
-            self._query = (payload.get('title') or '').casefold()
-            self._fill_tabs()
-            self._fill()
+            self.show_wish(payload)
+
+    def show_wish(self, item: dict):
+        """A wishlist game on its own: today's grid, every deal, searched for
+        its title (the search box says so; Ctrl+K and the suggestions)."""
+        title = item.get('title') or ''
+        self._section, self._view, self._filter = 'deals', 'grid', 'all'
+        self.search.blockSignals(True)
+        self.search.setText(title)
+        self.search.blockSignals(False)
+        self._query = title.casefold()
+        self.suggest.close()
+        self._fill_tabs()
+        self._fill()
+        self.scroll.verticalScrollBar().setValue(0)
 
     def open_results(self, query: str = '') -> bool:
         """The FitGirl results for `query` (False with repack features off

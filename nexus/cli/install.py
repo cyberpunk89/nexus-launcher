@@ -509,16 +509,20 @@ def _finish_install(args, *, slug: str, display_name: str, game_dir: Path, wine_
     config = load_config()
     prev = registry_get(slug) or {}
     prof = prev.get('launch')
-    pg_default = None
-    if args.use_protongen_default and not profile_owns_options(prof):
-        pg_default = protongen_default_profile(prev)
-        if pg_default:
-            prof = pg_default
-            prev = {**prev, 'launch': prof}
-            log.print(f"\nUsing protongen's default profile: "
-                      f"{format_launch_options(prof) or '(no options)'}")
-        else:
-            log.print("\n  [!] protongen has no default profile — launch options left empty.")
+    base = None
+    if getattr(args, 'use_base_profile', False) or getattr(args, 'use_protongen_default', False):
+        # A new game follows the base launch profile (w-181), its Proton too;
+        # an update keeps what it has (Steam's / Heroic's own options too).
+        base = base_for_install(prev)
+    if base:
+        merged = merge_profile(base['profile'], {})
+        pin = (prof or {}).get('proton') or (base['profile']['proton']
+                                             if proton_by_name(base['profile']['proton']) else None)
+        prof = {'proton': pin,
+                'env': merged['env'], 'wrappers': merged['wrappers'], 'args': merged['args']}
+        prev = {**prev, 'launch': prof}
+        log.print(f"\nUsing your base launch profile: "
+                  f"{format_launch_options(prof) or '(no options)'}")
     play_proton = resolve_game_proton(prev, config) or proton
     umu_gameid = prev.get('umu_gameid')
     if runner == 'umu' and not umu_gameid:
@@ -576,8 +580,10 @@ def _finish_install(args, *, slug: str, display_name: str, game_dir: Path, wine_
         proton=play_proton.parent.name if play_proton else None,
         umu_gameid=umu_gameid, repack=repack, extra=extra)
     clear_incomplete_marker(game_dir)
-    if pg_default:
-        _save_profile(slug, pg_default, "protongen default profile")
+    if base:
+        update_registry_entry(slug, launch=_stamp(prof, FOLLOW_SOURCE),
+                              launch_base={'follow': True, 'rev': base['rev'],
+                                           'sh_rev': base['rev']})
     return {'config': config, 'launch': launch, 'desktop_path': desktop_path,
             'steam_appid': steam_appid_val, 'steam_pending': steam_pending,
             'heroic_app_name': heroic_app_name}
@@ -585,20 +591,21 @@ def _finish_install(args, *, slug: str, display_name: str, game_dir: Path, wine_
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
-from .apply import _proton_is_explicit, _save_profile, profile_owns_options  # noqa: E402
+from .apply import _proton_is_explicit, _stamp, profile_owns_options  # noqa: E402
 from .config import load_config  # noqa: E402
 from .desktop import write_desktop_entry  # noqa: E402
 from .heroic import add_heroic_entry  # noqa: E402
-from .launchprofile import format_launch_options, protongen_default_profile  # noqa: E402
-from .registry import register_game, registry_get  # noqa: E402
+from .launchbase import base_for_install, FOLLOW_SOURCE  # noqa: E402
+from .launchprofile import format_launch_options, merge_profile  # noqa: E402
+from .registry import register_game, registry_get, update_registry_entry  # noqa: E402
 from .repack import (_install_session, clear_incomplete_marker, DISK_SPACE_WARN_MULTIPLIER,
     exe_candidates, existing_install_root, find_setup_exe, inno_args, InstallReport,
     MAX_SETUP_RETRIES, preflight_hard_disk_check, preflight_hard_memory_check,
     read_meminfo, repack_fingerprint, repack_info, setup_redists, silent_setup_overrides,
     silent_target, verify_bins, write_incomplete_marker)  # noqa: E402
 from .runner import (_umu_env, browser_muted, damaged_protons, find_proton, init_prefix,
-    install_deps, proton_repair_tag, resolve_game_proton, resolve_umu_gameid, select_runner,
-    write_launch_script)  # noqa: E402
+    install_deps, proton_by_name, proton_repair_tag, resolve_game_proton, resolve_umu_gameid,
+    select_runner, write_launch_script)  # noqa: E402
 from .sgdb import fetch_artwork  # noqa: E402
 from .snapshots import auto_snapshot, make_game_dir  # noqa: E402
 from .steam import add_steam_shortcut_native, steam_is_running  # noqa: E402

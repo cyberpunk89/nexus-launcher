@@ -27,23 +27,12 @@ PROTONGEN_STATE = Path.home() / ".config/protongen/state.toml"
 PROTONGEN_CODE_PREFIX = "protongen:v1:"
 
 # Wrapper programs a flat wrapper argv is split on (for Heroic's per-wrapper
-# list), with protongen's outer->inner rank (params.toml `order`).
-WRAPPER_RANK = {
-    'gamescope': 0, 'prime-run': 10, 'game-performance': 20, 'gamemoderun': 30,
-    'dlss-swapper': 40, 'obs-gamecapture': 45, 'strangle': 45, 'pw-jack': 45,
-    'mangohud': 50,
-}
-_DEFAULT_WRAPPER_RANK = 45
-
-# Env vars the launchers set themselves; a profile must not override them or
-# the game would run against a different prefix / Steam root.
-_RESERVED_ENV = {'WINEPREFIX', 'STEAM_COMPAT_DATA_PATH',
-                 'STEAM_COMPAT_CLIENT_INSTALL_PATH', 'PROTONPATH'}
-_ENV_KEY_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
-# Env vars a shared preset code may not set: each one can make the loader, a
-# shell, Python (Proton and umu-run are Python) or GIO run something else.
-_UNSAFE_ENV_RE = re.compile(r'^(LD_|PYTHON|PERL5|GIO_|DYLD_)|^(BASH_ENV|ENV|BROWSER|PATH|'
-                            r'SHELL|IFS|PROMPT_COMMAND|NODE_OPTIONS|RUBYOPT|GCONV_PATH)$')
+# list), with protongen's outer->inner rank; the names the launchers own and
+# the env vars a shared preset may not set. Shared with the GUI (launchedit).
+from nexus.launchedit import (DEFAULT_WRAPPER_RANK as _DEFAULT_WRAPPER_RANK,  # noqa: E402
+    ENV_KEY_RE as _ENV_KEY_RE, field_diff, frame_limit, frame_limit_env,
+    RESERVED_ENV as _RESERVED_ENV,
+    UNSAFE_ENV_RE as _UNSAFE_ENV_RE, WRAPPER_RANK)
 
 
 class LaunchParseError(ValueError):
@@ -203,12 +192,11 @@ def perf_state(prof: dict | None) -> dict:
     prof = prof or {}
     segs = split_wrappers(prof.get('wrappers', []))
     names = [os.path.basename(s[0]) for s in segs]
-    fps = _env_get(prof, 'DXVK_FRAME_RATE') or _env_get(prof, 'VKD3D_FRAME_RATE')
     up = ('optiscaler' if _env_get(prof, 'PROTON_USE_OPTISCALER') == '1' else
           'fsr4' if _env_get(prof, 'PROTON_FSR4_UPGRADE') == '1' else 'off')
     gs = next((parse_gamescope(s) for s in segs if os.path.basename(s[0]) == 'gamescope'),
               None)
-    return {'fps': int(fps) if fps and fps.isdigit() else 0,
+    return {'fps': frame_limit({k: v for k, v in prof.get('env', [])})['fps'],
             'mode': next((m for m in PERF_MODES if m in names), 'off'),
             'mangohud': 'mangohud' in names or _env_get(prof, 'MANGOHUD') == '1',
             'wayland': _env_get(prof, 'PROTON_ENABLE_WAYLAND') == '1',
@@ -241,6 +229,17 @@ def try_profile(prof: dict | None, env=(), unset=(), wrappers=()) -> dict:
     shell-quoted program each: it replaces a wrapper of the same program and
     the list stays in protongen's outer-to-inner order. Raises ValueError for
     a malformed item or a name the launcher owns (`_RESERVED_ENV`)."""
+    argvs = []
+    for w in wrappers:
+        seg = shlex.split(w)
+        if not seg:
+            raise ValueError("--try-wrapper got an empty program")
+        argvs.append(seg)
+    return _vary(prof, env, unset, argvs)
+
+
+def _vary(prof: dict | None, env, unset, wrappers) -> dict:
+    """try_profile's merge, with each wrapper already one argv."""
     prof = {**empty_profile(), **(prof or {})}
     out = [list(e) for e in prof.get('env', [])]
     segs = split_wrappers(prof.get('wrappers', []))
@@ -258,17 +257,156 @@ def try_profile(prof: dict | None, env=(), unset=(), wrappers=()) -> dict:
             raise ValueError(f"--try-env wants KEY=VALUE, got '{item}'")
         _check_try_key(key)
         out = _env_set(out, key, value)
-    for w in wrappers:
-        seg = shlex.split(w)
+    for seg in wrappers:
+        seg = [str(t) for t in seg]
         if not seg:
-            raise ValueError("--try-wrapper got an empty program")
+            raise ValueError("a wrapper can't be an empty program")
         name = os.path.basename(seg[0])
         if name == 'gamescope' and seg[-1] != '--':
             seg.append('--')                      # gamescope's own options end here
         segs = [x for x in segs if os.path.basename(x[0]) != name]
         segs.append(seg)
     segs.sort(key=_rank)
-    return {**prof, 'env': out, 'wrappers': [t for x in segs for t in x]}
+    return {**prof, 'env': out, 'wrappers': [t for x in segs for t in x],
+            'args': list(prof.get('args') or [])}
+
+
+# ---------------------------------------------------------------------------
+# The base profile: a game's own changes over the Nexus-owned base (w-181)
+# ---------------------------------------------------------------------------
+#
+# A following game's registry entry carries `launch_base`:
+#   {"follow": true, "rev": N, "env": [[K, V]], "unset": [name|program],
+#    "wrappers": [[argv]], "args": [argv] (absent = the base's),
+#    "fields": {"MANGOHUD_CONFIG": {"position": "top-right", "fps": null}}}
+# and its `launch` stays the full effective profile: merge_profile(base, it).
+
+# Variables that hold a list of items; a game's `fields` change single items
+# (text before '=' is the item's key, a bare flag is its own key).
+COMPOUND_ENV = {'MANGOHUD_CONFIG': ',', 'VKD3D_CONFIG': ','}
+_CHANGE_KEYS = ('env', 'unset', 'wrappers', 'args', 'fields')
+
+
+def _field_item(key: str, value) -> str:
+    return key if value is True or value == '' else f"{key}={value}"
+
+
+def merge_fields(value: str | None, fields: dict, sep: str = ',') -> str:
+    """`value` (a compound variable's items) with `fields` applied: an item
+    of the same key is replaced where it stands, None/False drops it, new
+    ones go at the end."""
+    out, seen = [], set()
+    for item in (value or '').split(sep):
+        if not item.strip():
+            continue
+        key = item.partition('=')[0].strip()
+        if key not in fields:
+            out.append(item)
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        if fields[key] is not None and fields[key] is not False:
+            out.append(_field_item(key, fields[key]))
+    out += [_field_item(k, v) for k, v in fields.items()
+            if k not in seen and v is not None and v is not False]
+    return sep.join(out)
+
+
+def merge_profile(base: dict | None, changes: dict | None) -> dict:
+    """The profile a following game runs with: the base with its changes
+    merged in like a try run (try_profile), then its args, then `fields`
+    per item of a COMPOUND_ENV variable. Raises ValueError for a change the
+    launcher owns. The result always has `env`; the base's Proton is kept
+    (a game's own pin is put back by the caller)."""
+    changes = changes or {}
+    prof = _vary(base, [f"{k}={v}" for k, v in changes.get('env') or []],
+                 changes.get('unset') or (), changes.get('wrappers') or ())
+    if changes.get('args') is not None:
+        prof['args'] = [str(a) for a in changes['args']]
+    for var, fields in (changes.get('fields') or {}).items():
+        if var not in COMPOUND_ENV or not isinstance(fields, dict):
+            continue
+        cur = _env_get(prof, var)
+        value = merge_fields(cur, fields, COMPOUND_ENV[var])
+        if not value:
+            prof['env'] = _env_set(prof['env'], var, None)
+        elif cur is None:
+            prof['env'].append([var, value])
+        else:                                       # in place: the line reads the same
+            prof['env'] = [[k, value if k == var else v] for k, v in prof['env']]
+    return prof
+
+
+def diff_profile(base: dict | None, prof: dict | None) -> dict | None:
+    """The changes that turn `base` into `prof` (env compared as a set of
+    variables, wrappers and args exactly), or None when no changes can say
+    it: hand-ordered wrappers, a variable the launcher owns."""
+    base = {**empty_profile(), **(base or {})}
+    prof = {**empty_profile(), **(prof or {})}
+    be, pe = dict(map(tuple, base['env'])), dict(map(tuple, prof['env']))
+    ch: dict = {}
+    env = [[k, v] for k, v in pe.items() if be.get(k) != v]
+    # A compound variable both have (MANGOHUD_CONFIG): per item, when that
+    # says it, so a later base edit to another item still reaches the game.
+    fields = {}
+    for k, v in list(env):
+        if k in COMPOUND_ENV and be.get(k):
+            f = field_diff(be[k], v, COMPOUND_ENV[k])
+            if merge_fields(be[k], f, COMPOUND_ENV[k]) == v:
+                fields[k] = f
+                env.remove([k, v])
+    unset = [k for k in be if k not in pe]
+    bsegs = {os.path.basename(s[0]): s for s in split_wrappers(base['wrappers'])}
+    psegs = split_wrappers(prof['wrappers'])
+    pnames = {os.path.basename(s[0]) for s in psegs}
+    wrappers = [s for s in psegs if bsegs.get(os.path.basename(s[0])) != s]
+    unset += [n for n in bsegs if n not in pnames and n not in unset]
+    for key, val in (('env', env), ('unset', unset), ('wrappers', wrappers),
+                     ('fields', fields)):
+        if val:
+            ch[key] = val
+    if list(prof['args']) != list(base['args']):
+        ch['args'] = list(prof['args'])
+    try:
+        m = merge_profile(base, ch)
+    except ValueError:
+        return None
+    if dict(map(tuple, m['env'])) != pe or m['wrappers'] != list(prof['wrappers']) \
+            or m['args'] != list(prof['args']):
+        return None
+    return ch
+
+
+def changed_keys(changes: dict | None) -> list[str]:
+    """What a game changes over the base, by name: variables, wrapper
+    programs, 'args', and a compound variable whose fields it changes."""
+    changes = changes or {}
+    out: list[str] = []
+
+    def add(k):
+        if k not in out:
+            out.append(k)
+    for k, _v in changes.get('env') or []:
+        add(k)
+    for k in changes.get('unset') or []:
+        add(k)
+    for seg in changes.get('wrappers') or []:
+        add(os.path.basename(seg[0]))
+    if changes.get('args') is not None:
+        add('args')
+    for var, fields in (changes.get('fields') or {}).items():
+        if fields:
+            add(var)
+    return out
+
+
+def count_changes(changes: dict | None) -> int:
+    """How many changes ("Base + N changes"): each field item counts."""
+    changes = changes or {}
+    return (len(changes.get('env') or []) + len(changes.get('unset') or [])
+            + len(changes.get('wrappers') or []) + (changes.get('args') is not None)
+            + sum(len(f) for f in (changes.get('fields') or {}).values()))
 
 
 def apply_perf(prof: dict | None, changes: dict) -> dict:
@@ -279,9 +417,18 @@ def apply_perf(prof: dict | None, changes: dict) -> dict:
     env = [list(e) for e in prof.get('env', [])]
     segs = split_wrappers(prof.get('wrappers', []))
     if 'fps' in changes:
+        # One limiter: the one frame_limit reports (MangoHud's fps_limit, or
+        # the game's own layer); the other goes, so there are never two caps.
         n = int(changes['fps'] or 0)
-        for k in FPS_ENV:
-            env = _env_set(env, k, str(n) if n > 0 else None)
+        cur = {k: v for k, v in env}
+        put, drop = frame_limit_env(cur, n, frame_limit(cur)['limiter'] or 'game')
+        for k in drop:
+            env = _env_set(env, k, None)
+        for k, v in put.items():
+            if k in {e[0] for e in env}:
+                env = [[ek, v if ek == k else ev] for ek, ev in env]      # in place
+            else:
+                env.append([k, v])
     if 'mode' in changes:
         segs = [s for s in segs if os.path.basename(s[0]) not in PERF_MODES]
         if changes['mode'] in PERF_MODES:
@@ -418,6 +565,18 @@ def lsfg_state(entry: dict) -> dict | None:
     hit = next((p for p in data.get('profile', []) if p.get('name') == name), None)
     return ({k: hit.get(k) for k in ('multiplier', 'flow_scale', 'performance_mode')}
             if hit else {})
+
+
+def lsfg_dll() -> str | None:
+    """conf.toml's Lossless.dll path ([global] dll), for lsfg-vk's
+    environment mode, which doesn't read conf.toml."""
+    import tomllib
+    try:
+        data = tomllib.loads(LSFG_CONF.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    dll = (data.get('global') or {}).get('dll')
+    return str(dll) if dll else None
 
 
 def lsfg_set(entry: dict, multiplier: int | None, flow: float = 1.0,

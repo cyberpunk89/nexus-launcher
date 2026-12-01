@@ -345,6 +345,10 @@ def cmd_launch(install_base: Path, slug: str, force: bool = False, wait: bool = 
             print(f"'{slug}' is already running (pass --force to start it again).",
                   file=sys.stderr)
             sys.exit(3)
+    if features.has('launch_profiles') and entry.get('launch_base'):
+        # The base profile changed since launch.sh was written (w-181).
+        if ensure_launchers_current(slug, load_config()):
+            entry = registry_get(slug) or entry
     if entry.get('launch_via') == 'steam' and steam_shortcut_url(entry) \
             and not os.environ.get('NEXUS_MANGOHUD_EXTRA') \
             and not trying and not (wait and as_json):
@@ -664,3 +668,4 @@ from .registry import (load_registry, registry_get, registry_lock, save_registry
 from .steam import (_shortcut_uid, _wait_for_steam_closed, _write_compat_mapping,
     load_shortcuts, save_shortcuts, split_game_shortcuts)  # noqa: E402
 from .runner import proton_by_name  # noqa: E402
+from .launchbase import ensure_launchers_current  # noqa: E402

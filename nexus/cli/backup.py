@@ -32,6 +32,7 @@ SIMPLE = {                             # archive name -> where it lives
     'config/config.toml': NX.CONFIG_PATH,
     'config/news.toml': NX.NEWS_CONFIG,
     'config/library.json': NX.CONFIG_DIR / 'library.json',
+    'data/launch_base.json': NX.DATA_DIR / 'launch_base.json',     # the base launch profile
 }
 REGISTRY = 'data/games.json'
 SESSIONS = 'data/sessions.jsonl'

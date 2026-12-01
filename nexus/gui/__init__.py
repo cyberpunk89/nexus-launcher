@@ -97,8 +97,10 @@ from .foryou import (
     ForYouList, ForYouModel, ForYouPill, ForYouWidget, foryou_mode, MomentRow,  # noqa: F401
     StripItem)
 from .details import (
-    _hero_art, AchievementRow, DetailsPanel, Disclosure, ElideLabel, HeroBanner, PerfPanel,
+    _hero_art, AchievementRow, DetailsPanel, Disclosure, ElideLabel, HeroBanner,
     StatChip, StatTile, BATCH_ACTIONS)  # noqa: F401
+from .launchpanel import (
+    CategoryGroup, LaunchPanel, LaunchTile, tile_edit, tile_ops)  # noqa: F401
 from .friends import (
     Avatar, AvatarStack, FRIENDS, FRIENDS_ARGS, FriendsBlock, FriendsData, names_text,
     paint_avatar, PersonChip, playing_now, PRESENCE_ARGS, who_text)  # noqa: F401
@@ -123,7 +125,7 @@ from .report_page import crash_title, PreviewLine, ReportPage  # noqa: F401
 from .settings import (
     AppearanceCard, SettingsPage, Swatch)  # noqa: F401
 from .install import (
-    InstallPage, protongen_has_default, RepackWatcher)  # noqa: F401
+    InstallPage, base_new_games, protongen_has_default, RepackWatcher)  # noqa: F401
 from .config import (
     _read_config_toml, _toml_literal, ConfigError, load_config, save_config, steam_running,
     toml_update)  # noqa: F401

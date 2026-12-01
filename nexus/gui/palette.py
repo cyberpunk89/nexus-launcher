@@ -1,115 +1,55 @@
-"""The command palette (Ctrl+K): one search box for games, pages, Settings
-sections and commands, and — on a game — everything its menu offers. Type
-a few letters ("hdes", "move noc", "appear"), ↑/↓ to choose, Enter to run;
-Tab (or →) on a game lists its actions. Desktop only: Theatre has its own
-search. An overlay over the window, never a dialog (niri floats those)."""
+"""The command palette (Ctrl+K): one search box for games (owned ones too),
+Settings rows, pages, commands, Library categories, wishlist deals and news
+stories, in sections; on a game, everything its menu offers. Type a few
+letters ("hdes", "move noc", "seeding"), Up/Down to choose, Enter to run;
+Tab (or Right) on a game lists its actions. Desktop only: Theatre has its
+own search. An overlay over the window, never a dialog (niri floats those).
+What matches and how it's grouped lives in palette_model (no Qt)."""
 
-from dataclasses import dataclass, field
-from typing import Callable
-
-from PyQt6.QtCore import QEvent, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QIcon, QPainter
+from PyQt6.QtCore import QEvent, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QFont, QIcon, QPainter
 from PyQt6.QtWidgets import (QFrame, QLineEdit, QListWidget, QListWidgetItem,
     QVBoxLayout, QWidget)
 
-from .theme import G, P, R, SP
+from nexus import smart
 
-RESULTS = 12                     # rows shown at once
-RECENT_MAX = 8
+from .palette_model import (Entry, fuzzy_score, grouped, rank, RECENT_MAX,  # noqa: F401
+    RESULTS)
+from .theme import FS, G, P, R, SP
 
-
-def _norm(s: str) -> str:
-    return ''.join(c for c in (s or '').casefold()
-                   if c.isalnum() or c.isspace()).strip()
-
-
-def fuzzy_score(query: str, text: str) -> float | None:
-    """How well `query` matches `text`, or None when it doesn't: every
-    letter of the query in order. Contiguous runs, word starts and an early
-    first hit score higher; a plain substring beats a scattered match."""
-    q, t = _norm(query).replace(' ', ''), _norm(text)
-    if not q:
-        return 0.0
-    if not t:
-        return None
-    flat = t.replace(' ', '')
-    if flat.startswith(q):
-        return 100.0 + len(q) / len(flat)
-    starts = {0} | {i + 1 for i, c in enumerate(t) if c == ' '}
-    score, ti, prev, first = 0.0, 0, -2, None
-    for ch in q:
-        ti = t.find(ch, ti)
-        while ti != -1 and t[ti] == ' ':
-            ti = t.find(ch, ti + 1)
-        if ti == -1:
-            return None
-        if first is None:
-            first = ti
-            # A match has to start at a word, or be there as a whole: "ho"
-            # finds Hollow Knight and Home, not "debug log".
-            if ti not in starts and q not in flat:
-                return None
-        score += 3.0 if ti in starts else 0.0
-        score += 2.0 if ti == prev + 1 else 0.0
-        prev, ti = ti, ti + 1
-    if q in flat:
-        score += 20.0
-    return score - first * 0.1 + len(q) / len(flat)
-
-
-@dataclass
-class Entry:
-    kind: str                     # game | page | setting | command | action
-    title: str
-    hint: str = ''
-    glyph: str = ''
-    run: Callable | None = None
-    game: dict | None = None
-    keywords: str = ''
-    enabled: bool = True
-    key: str = field(default='')  # remembered for "recent"
-
-    def text(self) -> str:
-        return f"{self.title} {self.keywords}"
-
-
-def rank(entries: list[Entry], query: str, recent: list[str] = (),
-         limit: int = RESULTS) -> list[Entry]:
-    """Best matches first; with no query, recent picks then the list as given."""
-    if not query.strip():
-        pos = {k: i for i, k in enumerate(recent)}
-        return sorted(entries, key=lambda e: pos.get(e.key, len(pos)))[:limit]
-    words = query.split()
-    scored = []
-    for i, e in enumerate(entries):
-        # "move noc": a command word and a game word both have to match.
-        s = fuzzy_score(query, e.text())
-        if s is None and len(words) > 1:
-            parts = [fuzzy_score(w, e.text()) for w in words]
-            s = None if None in parts else sum(parts) - 5
-        if s is None:
-            continue
-        s += 4.0 if e.key in recent else 0.0
-        s += {'game': 1.5, 'command': 1.0, 'page': 1.0}.get(e.kind, 0.0)
-        s -= 0 if e.enabled else 50
-        scored.append((-s, i, e))
-    scored.sort(key=lambda x: x[:2])
-    return [e for *_x, e in scored[:limit]]
+HEAD = Qt.ItemDataRole.UserRole + 1       # a section heading row
+COALESCE_MS = 16                          # keys typed within one frame: one refill
+WARM_MS = 300                             # typing paused: load Deals / News if not yet
+UNREMEMBERED = frozenset({'deal', 'news'})  # picks that change daily stay out of Recent
+STORE_NAMES = dict(smart.STORES)
+PLACEHOLDER = "Search games, settings, categories, deals, news and commands…"
 
 
 class CommandPalette(QFrame):
     """The overlay. `source()` gives the entries (built fresh each time it
-    opens, so nothing goes stale); `actions(game)` a game's entries."""
+    opens, so nothing goes stale); `actions(game)` a game's entries;
+    `late()` the costlier ones (Settings rows, Library categories, deals,
+    news), one event-loop pass after it shows; `warm()` runs once a search
+    is typed, to load sources not loaded yet; `busy()` names the sources
+    still loading ("deals"). Results come in sections under headings."""
     closed = pyqtSignal()
     picked = pyqtSignal(str)              # the entry's key, for "recent"
 
-    def __init__(self, parent: QWidget, source, actions):
+    def __init__(self, parent: QWidget, source, actions, late=None, warm=None, busy=None):
         super().__init__(parent)
         self.setObjectName("PaletteScrim")
         self.source, self.actions = source, actions
+        self.late, self.warm, self.busy = late, warm, busy
         self.recent: list[str] = []
         self._all: list[Entry] = []
+        self._extra: list[Entry] = []         # late()'s entries
         self._game: dict | None = None
+        self._filling = self._again = self._warmed = False
+        self._chosen = False                  # Up/Down since the query last changed
+        # Children, so they die with the palette (never a lambda on a window).
+        self._fill_timer = self._timer(COALESCE_MS, self._refill)
+        self._late_timer = self._timer(0, self._run_late)
+        self._warm_timer = self._timer(WARM_MS, self._run_warm)
         self.panel = QFrame(self)
         self.panel.setObjectName("Palette")
         lay = QVBoxLayout(self.panel)
@@ -117,16 +57,26 @@ class CommandPalette(QFrame):
         lay.setSpacing(SP['2'])
         self.edit = QLineEdit()
         self.edit.setObjectName("PaletteSearch")
-        self.edit.textChanged.connect(self._refill)
+        # Up/Down choose a row here: SpatialNav (an app filter, it sees keys
+        # first) must not move focus out to whatever lies below the overlay.
+        self.edit.NATIVE_ARROWS = 'all'
+        self.edit.textChanged.connect(self._typed)
         self.edit.installEventFilter(self)
         lay.addWidget(self.edit)
         self.list = QListWidget()
         self.list.setObjectName("PaletteList")
         self.list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.list.itemClicked.connect(lambda it: self._run(it))
+        self.list.itemClicked.connect(self._run)
         lay.addWidget(self.list)
         parent.installEventFilter(self)
         self.hide()
+
+    def _timer(self, ms: int, slot) -> QTimer:
+        t = QTimer(self)
+        t.setSingleShot(True)
+        t.setInterval(ms)
+        t.timeout.connect(slot)
+        return t
 
     def _style(self):
         self.panel.setStyleSheet(f"""
@@ -152,16 +102,23 @@ class CommandPalette(QFrame):
         if game is not None:
             self._open_game(game)
         else:
-            self._all = self.source()
-            self.edit.setPlaceholderText("Search games, pages, settings and commands…")
+            self._all, self._extra, self._warmed = self.source(), [], False
+            self._chosen = False
+            self.edit.setPlaceholderText(PLACEHOLDER)
+            self.edit.blockSignals(True)
             self.edit.clear()
+            self.edit.blockSignals(False)
             self._refill()
+            if self.late is not None:
+                self._late_timer.start()
         self.raise_()
         self.show()
         self.edit.setFocus(Qt.FocusReason.ShortcutFocusReason)
 
     def _open_game(self, game: dict):
         self._game = game
+        self._late_timer.stop()
+        self._warm_timer.stop()
         self._all = self.actions(game)
         self.edit.setPlaceholderText(f"{game.get('display_name', game['slug'])} — what to do?"
                                      "   (Backspace: back)")
@@ -169,6 +126,20 @@ class CommandPalette(QFrame):
         self.edit.clear()
         self.edit.blockSignals(False)
         self._refill()
+
+    def reload(self):
+        """A source has new data (Deals or News loaded): the entries again,
+        the same row kept chosen. While a fill runs (a source can answer
+        synchronously) only the data is stored; the fill after picks it up."""
+        if not self.isVisible() or self._game is not None:
+            return
+        self._all = self.source()
+        if self.late is not None and not self._late_timer.isActive():
+            self._extra = list(self.late())
+        if self._filling:
+            self._again = True
+            return
+        self._refill(keep=True)
 
     def escape(self):
         """Esc: from a game's actions back to everything, else close."""
@@ -182,6 +153,11 @@ class CommandPalette(QFrame):
             self.hide()
             self.closed.emit()
 
+    def hideEvent(self, ev):
+        for t in (self._fill_timer, self._late_timer, self._warm_timer):
+            t.stop()
+        super().hideEvent(ev)
+
     def _place(self):
         w = min(620, max(360, self.width() - 2 * SP['8']))
         self.panel.setFixedWidth(w)
@@ -190,29 +166,126 @@ class CommandPalette(QFrame):
                                min(rows, self.height() - 2 * SP['8']))
 
     # ---- results ----
-    def _refill(self, *_):
+    def _typed(self, text: str):
+        self._chosen = False
+        self._fill_timer.start()
+        if text.strip() and self._game is None and not self._warmed \
+                and self.warm is not None:
+            self._warm_timer.start()                # restarts: once typing pauses
+
+    def _run_late(self):
+        if self.isVisible() and self._game is None:
+            self._extra = list(self.late())
+            self._refill(keep=True)
+
+    def _run_warm(self):
+        if self.isVisible() and self._game is None and not self._warmed \
+                and self.edit.text().strip():
+            self._warmed = True
+            self.warm()
+
+    def flush(self):
+        """Fill now if typing left a refill waiting, and run the late pass
+        if it hasn't yet (keys and Enter queued right after Ctrl+K)."""
+        if self._late_timer.isActive():
+            self._late_timer.stop()
+            self._extra = list(self.late())
+            self._fill_timer.start()               # one fill below, with the late rows
+        if self._fill_timer.isActive():
+            self._refill()
+
+    def _refill(self, *_, keep: bool = False):
+        if self._filling:
+            self._again = True
+            return
+        self._fill_timer.stop()
+        self._filling = True
+        try:
+            self._fill(keep)
+        finally:
+            self._filling = False
+        if self._again:
+            self._again = False
+            self._refill(keep=True)
+
+    def _fill(self, keep: bool):
+        # The row stays chosen only when you chose it (Up/Down); else the top hit.
+        was = self._key_at(self.list.currentItem()) if keep and self._chosen else None
         q = self.edit.text()
         self.list.clear()
-        limit = len(self._all) if self._game else RESULTS      # a game's actions: all of them
-        for e in rank(self._all, q, [] if self._game else self.recent, limit):
-            it = QListWidgetItem(e.title + (f"   ·   {e.hint}" if e.hint else ''))
-            if e.glyph:
-                it.setIcon(QIcon(glyph_pixmap(e.glyph, P['accent'] if e.kind == 'game'
-                                              else P['subtext'], 16)))
-            it.setData(Qt.ItemDataRole.UserRole, e)
-            if not e.enabled:
-                it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEnabled)
-            self.list.addItem(it)
-        for i in range(self.list.count()):
-            if self.list.item(i).flags() & Qt.ItemFlag.ItemIsEnabled:
-                self.list.setCurrentRow(i)
-                break
+        if self._game is not None:                  # a game's actions: all of them
+            for e in rank(self._all, q, [], len(self._all)):
+                self._add(e)
+        else:
+            groups = grouped(self._all + self._extra, q, self.recent)
+            for title, es in groups:
+                self._heading(title)
+                for e in es:
+                    self._add(e)
+            busy = list(self.busy()) if q.strip() and self.busy is not None else []
+            if busy:
+                self._note(f"Loading {' and '.join(busy)}…")
+            elif q.strip() and not groups:
+                self._note("Nothing found")
+        rows = [i for i in range(self.list.count())
+                if self.list.item(i).flags() & Qt.ItemFlag.ItemIsEnabled]
+        pick = next((i for i in rows if was and self._key_at(self.list.item(i)) == was),
+                    rows[0] if rows else None)
+        if pick is not None:
+            self.list.setCurrentRow(pick)
+
+    @staticmethod
+    def _key_at(it) -> str | None:
+        e = it.data(Qt.ItemDataRole.UserRole) if it is not None else None
+        return e.key or e.title if e is not None else None
+
+    def _add(self, e: Entry):
+        it = QListWidgetItem(e.title + (f"   ·   {e.hint}" if e.hint else ''))
+        if e.glyph:
+            it.setIcon(QIcon(glyph_pixmap(e.glyph, P['accent'] if e.kind == 'game'
+                                          else P['subtext'], 16)))
+        it.setData(Qt.ItemDataRole.UserRole, e)
+        if not e.enabled:
+            it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEnabled)
+        self.list.addItem(it)
+
+    def _heading(self, title: str):
+        """A section's name: small, muted, never chosen."""
+        it = QListWidgetItem(title.upper())
+        it.setFlags(Qt.ItemFlag.NoItemFlags)
+        # Every row holds an Entry; this one can't be run (disabled).
+        it.setData(Qt.ItemDataRole.UserRole, Entry('heading', title, enabled=False))
+        it.setData(HEAD, True)
+        f = QFont(self.list.font())
+        f.setPixelSize(FS['2xs'])
+        f.setWeight(QFont.Weight.DemiBold)
+        f.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 108)
+        it.setFont(f)
+        it.setForeground(QColor(P['muted']))
+        it.setSizeHint(QSize(0, SP['6'] + (SP['2'] if self.list.count() else 0)))
+        it.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignBottom)
+        self.list.addItem(it)
+
+    def _note(self, text: str):
+        """A muted line that isn't a result ("Loading deals…")."""
+        it = QListWidgetItem(text)
+        it.setFlags(Qt.ItemFlag.NoItemFlags)
+        it.setData(Qt.ItemDataRole.UserRole, Entry('note', text, enabled=False))
+        it.setForeground(QColor(P['muted']))
+        self.list.addItem(it)
+
+    def headings(self) -> list[str]:
+        return [self.list.item(i).text() for i in range(self.list.count())
+                if self.list.item(i).data(HEAD)]
 
     def current(self) -> Entry | None:
+        self.flush()
         it = self.list.currentItem()
         return it.data(Qt.ItemDataRole.UserRole) if it is not None else None
 
     def _move(self, step: int):
+        self.flush()
+        self._chosen = True
         n = self.list.count()
         if not n:
             return
@@ -230,13 +303,15 @@ class CommandPalette(QFrame):
         if e.kind == 'game' and e.run is None:
             self._open_game(e.game)
             return
+        in_game = self._game is not None
         self.hide()
-        if e.key and not self._game:
+        self.closed.emit()
+        done = e.run() if e.run is not None else None
+        # A pick that couldn't open (a category gone, a Settings row that
+        # doesn't apply: run() says False) isn't remembered either.
+        if e.key and not in_game and e.kind not in UNREMEMBERED and done is not False:
             self.recent = [e.key] + [k for k in self.recent if k != e.key][:RECENT_MAX - 1]
             self.picked.emit(e.key)
-        self.closed.emit()
-        if e.run is not None:
-            e.run()
 
     # ---- keys and size ----
     def eventFilter(self, obj, ev):
@@ -254,12 +329,12 @@ class CommandPalette(QFrame):
             if k in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 self._run()
                 return True
-            e = self.current()
-            if k in (Qt.Key.Key_Tab, Qt.Key.Key_Right) and e is not None and e.game \
-                    and self._game is None and (k == Qt.Key.Key_Tab or
-                                                self.edit.cursorPosition() == len(self.edit.text())):
-                self._open_game(e.game)
-                return True
+            if k in (Qt.Key.Key_Tab, Qt.Key.Key_Right) and self._game is None and (
+                    k == Qt.Key.Key_Tab or self.edit.cursorPosition() == len(self.edit.text())):
+                e = self.current()               # (not on every key: typing is coalesced)
+                if e is not None and e.game:
+                    self._open_game(e.game)
+                    return True
             if k == Qt.Key.Key_Backspace and self._game is not None and not self.edit.text():
                 self.open()
                 return True
@@ -274,6 +349,7 @@ class CommandPalette(QFrame):
         pt = QPainter(self)
         pt.fillRect(self.rect(), QColor(0, 0, 0, 115))
         pt.end()
+
 
 
 def page_entries(win) -> list[Entry]:
@@ -313,21 +389,90 @@ def page_entries(win) -> list[Entry]:
             ('debug', "Show the debug log", G['log'],
              lambda: (win.go('activity'), win.activity.show_debug(True)), "console")):
         out.append(E('command', title, "", glyph, fn, key=f"cmd:{key}", keywords=kw))
-    st = getattr(win, 'settings', None)
-    for key, cat in (getattr(st, 'categories', None) or {}).items():
-        out.append(E('setting', cat.title, "Settings", G.get(cat.glyph, G['settings']),
-                     lambda k=key: win._open_settings(k), key=f"set:{key}",
-                     keywords="settings " + getattr(cat, '_keys', '')))
     return out
 
 
+def setting_entries(st, open_at) -> list[Entry]:
+    """Each Settings category, and each of its rows that applies here and
+    has a key; Enter opens Settings there (`open_at(cat, row)`), the row
+    scrolled to and lit. Nothing from the lazy page's placeholder."""
+    if not isinstance(st, SettingsPage):
+        return []
+    out = []
+    for key, cat in st.categories.items():
+        glyph = G.get(cat.glyph, G['settings'])
+        out.append(Entry('setting', cat.title, "Settings", glyph,
+                         lambda k=key: open_at(k), key=f"set:{key}",
+                         keywords="settings " + cat._keys))
+        for row in cat.rows:
+            short = row.key.partition('.')[2]
+            title = row.title.text()
+            if not row.available or not short or not title:
+                continue
+            out.append(Entry('setting', title, cat.title, glyph,
+                             lambda k=key, r=short: open_at(k, r), key=f"set:{key}.{short}",
+                             keywords=row._keys))
+    return out
+
+
+def category_entries(groups, open_category) -> list[Entry]:
+    """The Library's categories and collections (the hub's groups); Enter
+    opens the category's page. A key keeps its own ':'s ('cat:genre:RPG')."""
+    out, seen = [], set()
+    for grp in groups:
+        for c in grp.cats:
+            if c.key in seen:
+                continue
+            seen.add(c.key)
+            out.append(Entry('category', c.title, grp.title, c.glyph,
+                             lambda k=c.key: open_category(k), key=f"cat:{c.key}",
+                             keywords=c.kind))
+    return out
+
+
+def deal_hint(g: dict) -> str:
+    """"-40% · €11.99 · lowest ever", or the price alone off sale."""
+    p = g.get('price') or {}
+    cut = p.get('cutPct') if p.get('onSale') else 0
+    parts = [f"-{cut}%" if cut else '', p.get('currentStr') or '',
+             "lowest ever" if cut and p.get('atHistoricalLow') else '']
+    return "  ·  ".join(x for x in parts if x)
+
+
+def deal_entries(items: list[dict], open_wish) -> list[Entry]:
+    """Wishlist games from the Deals data already loaded (on sale first)."""
+    return [Entry('deal', g['title'], deal_hint(g), G['deals'],
+                  lambda it=g: open_wish(it), key=f"deal:{g.get('appid') or g['title']}",
+                  boost=1.0 if (g.get('price') or {}).get('onSale') else 0.0)
+            for g in items if g.get('title')]
+
+
+def news_entries(items: list[dict], open_story) -> list[Entry]:
+    """Stories from the News data already loaded."""
+    out = []
+    for it in items:
+        if not it.get('title'):
+            continue
+        hint = "  ·  ".join(x for x in (it.get('source') or '', fmt_relative(it.get('date')) or '')
+                            if x)
+        out.append(Entry('news', it['title'], hint, G['news'], lambda i=it: open_story(i),
+                         key=f"news:{it.get('link') or it['title']}"))
+    return out
+
+
+def game_hint(g: dict) -> str:
+    src = g.get('source', 'nexus')
+    if g.get('installed', True) is False:             # owned on a store, not installed
+        return f"{STORE_NAMES.get(src, src.title())}  ·  not installed"
+    return {'nexus': "Repack", 'steam': "Steam", 'heroic': "Heroic"}.get(src, '')
+
+
 def game_entries(games: list[dict]) -> list[Entry]:
-    """One per game; Enter (or Tab) lists its actions."""
-    return [Entry('game', g.get('display_name', g['slug']),
-                  {'nexus': "Repack", 'steam': "Steam", 'heroic': "Heroic"}.get(
-                      g.get('source', 'nexus'), ''), G['gamepad'], None, g,
+    """One per game (owned ones too, while the Library shows them; one per
+    duplicate set); Enter (or Tab) lists its actions."""
+    return [Entry('game', g.get('display_name', g['slug']), game_hint(g), G['gamepad'], None, g,
                   keywords=g['slug'].replace('-', ' '), key=f"game:{g['slug']}")
-            for g in games if not g.get('hidden')]
+            for g in games if not g.get('hidden') and not g.get('dup_of')]
 
 
 def action_entries(win, game: dict) -> list[Entry]:
@@ -341,4 +486,6 @@ def action_entries(win, game: dict) -> list[Entry]:
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
+from .fmt import fmt_relative  # noqa: E402
+from .settings import SettingsPage  # noqa: E402
 from .widgets import glyph_pixmap  # noqa: E402

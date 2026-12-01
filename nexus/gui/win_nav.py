@@ -58,6 +58,62 @@ class NavigationMixin:
         self.prefs.palette_recent = list(self.palette.recent)
         self.prefs.save()
 
+    # ---- what Ctrl+K searches (w-189; gui/palette.py builds the entries) ----
+    def _tab_on(self, key) -> bool:
+        b = self.nav.get(key)
+        return b is None or not b.isHidden()
+
+    def _palette_source(self) -> list:
+        """Built as it opens: the games and the window's pages and commands."""
+        return game_entries(self._games) + page_entries(self)
+
+    def _palette_late(self) -> list:
+        """One pass after it shows: Settings rows (the page is built the first
+        time), the Library's categories, and what Deals and News have loaded
+        while their tabs show."""
+        out = setting_entries(self._palette_settings(), self._open_settings)
+        out += category_entries(self._palette_groups(), self.open_category)
+        if self._tab_on(self.DEALS):
+            out += deal_entries(self.dealspage._data().get('wishlist') or [], self._palette_wish)
+        if self._tab_on(self.NEWS):
+            out += news_entries(self.newspage.items, self._palette_story)
+        return out
+
+    def _palette_settings(self):
+        """The Settings page with its rows' availability right: built and
+        loaded here the first time (as opening it would), so every row
+        listed is one open_at can show."""
+        st = self.settings
+        if not getattr(st, '_loaded', True) and not st.dirty:
+            st.load()
+        return st
+
+    def _palette_sources(self):
+        return ((self.DEALS, self.dealspage, "deals"), (self.NEWS, self.newspage, "news"))
+
+    def _palette_warm(self):
+        """A search typed: load Deals and News once, if on and not loaded."""
+        for key, page, _name in self._palette_sources():
+            if self._tab_on(key) and not page._loaded and not getattr(page, '_busy', False):
+                page.refresh()
+
+    def _palette_busy(self) -> list:
+        return [name for key, page, name in self._palette_sources()
+                if self._tab_on(key) and getattr(page, '_busy', False)]
+
+    def _palette_more(self):
+        """Deals or News loaded: an open palette lists them now."""
+        if self.palette.isVisible():
+            self.palette.reload()
+
+    def _palette_wish(self, item: dict):
+        self.go(self.DEALS)
+        self.dealspage.show_wish(item)
+
+    def _palette_story(self, item: dict):
+        self.go(self.NEWS)
+        self.newspage.open_item(item)
+
     # ---- navigation ----
     HISTORY = 30
 
@@ -238,6 +294,9 @@ class NavigationMixin:
             return
         focus = QApplication.focusWidget()
         in_details = focus is not None and self.details.isAncestorOf(focus)
+        if in_details and self.details.back_sub():     # a Launch sub-page closes first
+            self.sounds.play('back')
+            return
         if self._theatre:
             if self.theatre.back():           # F11 or the quick menu leave Theatre, not B
                 self.sounds.play('back')      # only when B closed something
@@ -448,6 +507,8 @@ def _hidden_between(w, top) -> bool:
 # below is inside a method, so the cycle resolves at call time.
 from .. import categories  # noqa: E402
 from .gameinfo import is_installed  # noqa: E402
+from .palette import (category_entries, deal_entries, game_entries, news_entries,  # noqa: E402
+    page_entries, setting_entries)
 from .input import focus_and_reveal  # noqa: E402
 from .library import ListView  # noqa: E402
 from .tiles import GameTile  # noqa: E402

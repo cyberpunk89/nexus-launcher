@@ -112,6 +112,142 @@ def hardware() -> dict:
             'features': features, 'hybrid': len(gpus) > 1 and bool(discrete)}
 
 
+# ---- this PC (w-182) -------------------------------------------------------
+
+RT_GENS = ('rdna2', 'rdna3', 'rdna4', 'rtx', 'arc')
+GENS = ('rdna1', 'rdna2', 'rdna3', 'rdna4', 'gtx', 'rtx', 'arc')
+# What --this-pc-set may correct: on/off facts, and the GPU generation.
+PC_FLAGS = ('amd', 'nvidia', 'intel', 'rt', 'hdr', 'wayland', 'niri', 'kde', 'ntsync',
+            'fsr4', 'rdna3', 'rdna4', 'hybrid')
+PC_KEYS = PC_FLAGS + ('gpu_gen',)
+_LAYER_DIRS = ('~/.local/share/vulkan/implicit_layer.d', '/usr/share/vulkan/implicit_layer.d',
+               '/etc/vulkan/implicit_layer.d', '~/.local/share/vulkan/explicit_layer.d',
+               '/usr/share/vulkan/explicit_layer.d')
+_EXTRA_PKGS = {'lsfg': 'lsfg-vk', 'vkbasalt': 'vkbasalt', 'strangle': 'libstrangle',
+               'obs-gamecapture': 'obs-vkcapture', 'pw-jack': 'pipewire-jack'}
+
+
+def _protongen_hdr() -> bool:
+    """protongen's "HDR display" switch (its Settings; it can't detect HDR)."""
+    try:
+        state = tomllib.loads((PROTONGEN_CONFIG / 'state.toml').read_text(encoding='utf-8'))
+        return state.get('hdr') is True
+    except (OSError, ValueError):
+        return False
+
+
+def _kde_hdr() -> bool:
+    """An enabled, connected output with HDR on, from kscreen-doctor -j."""
+    import json
+    out = _run(['kscreen-doctor', '-j'])
+    try:
+        outputs = json.loads(out).get('outputs', []) if out else []
+    except (ValueError, AttributeError):
+        return False
+    return any(o.get('enabled') and o.get('connected', True)
+               and (o.get('hdr') is True or o.get('hdrEnabled') is True)
+               for o in outputs if isinstance(o, dict))
+
+
+def _gpu_gen(gpu: dict | None) -> str | None:
+    if not gpu:
+        return None
+    if gpu.get('gen'):
+        return gpu['gen']
+    name = gpu.get('name') or ''
+    if gpu.get('vendor') == 'nvidia':
+        return 'rtx' if re.search(r'\bRTX\b', name) else 'gtx' if re.search(r'\bGTX\b', name) \
+            else None
+    if gpu.get('vendor') == 'intel' and re.search(r'\bArc\b', name):
+        return 'arc'
+    return None
+
+
+def _vulkan_layer(*names: str) -> bool:
+    return any((Path(d).expanduser() / n).exists() for d in _LAYER_DIRS for n in names)
+
+
+def this_pc(overrides: dict | None = None, hw: dict | None = None) -> dict:
+    """What this PC can run, for gating launch tiles: the GPU (vendor,
+    generation, ray tracing), the session (Wayland, niri, KDE), ntsync, an HDR
+    display (protongen's switch, else KDE's kscreen-doctor, else no — niri
+    can't tell), the launch tools installed and the package for each.
+    `overrides` (the base store's `pc`: This PC corrections, None = detected)
+    beat detection; `detected` keeps what was found."""
+    from nexus.launchtiles import wrapper_pkgs
+    hw = hw or hardware()
+    feats = hw.get('features') or {}
+    discrete = [g for g in hw.get('gpus') or [] if not g.get('integrated')]
+    main = (discrete or hw.get('gpus') or [None])[0]
+    vendors = set(hw.get('vendors') or ())
+    gen = _gpu_gen(main)
+    hdr = _protongen_hdr() or (bool(feats.get('kde')) and _kde_hdr())
+    det = {'amd': 'amd' in vendors, 'nvidia': 'nvidia' in vendors, 'intel': 'intel' in vendors,
+           'gen': gen, 'hdr': bool(hdr), 'wayland': bool(feats.get('wayland')),
+           'niri': bool(os.environ.get('NIRI_SOCKET')), 'kde': bool(feats.get('kde')),
+           'ntsync': bool(feats.get('ntsync')), 'hybrid': bool(hw.get('hybrid'))}
+    ov = {k: v for k, v in (overrides or {}).items() if k in PC_KEYS and v is not None}
+    pc = {**det}
+    for k in PC_FLAGS:
+        if k in ov and k in pc:
+            pc[k] = bool(ov[k])
+    if ov.get('gpu_gen') in GENS:
+        pc['gen'] = ov['gpu_gen']
+    pc['rdna3'], pc['rdna4'] = pc['gen'] == 'rdna3', pc['gen'] == 'rdna4'
+    pc['fsr4'] = pc['rdna3'] or pc['rdna4']
+    pc['rt'] = pc['gen'] in RT_GENS
+    for k in ('rdna3', 'rdna4', 'fsr4', 'rt'):
+        if k in ov:
+            pc[k] = bool(ov[k])
+    det.update({'rdna3': det['gen'] == 'rdna3', 'rdna4': det['gen'] == 'rdna4',
+                'rt': det['gen'] in RT_GENS})
+    det['fsr4'] = det['rdna3'] or det['rdna4']
+    from nexus.cli.launchprofile import lsfg_installed, WRAPPER_RANK
+    pkgs = {**_EXTRA_PKGS, **wrapper_pkgs()}
+    names = sorted(set(WRAPPER_RANK) | {n for n in pkgs if n not in _EXTRA_PKGS})
+    tools = {n: bool(shutil.which(n)) for n in names}
+    tools['lsfg'] = lsfg_installed()
+    # vkBasalt's layer file names are a best guess (not installed here to check).
+    tools['vkbasalt'] = _vulkan_layer('vkBasalt.json', 'vkbasalt.json',
+                                      'vkBasalt.x86_64.json')
+    return {**pc, 'tools': tools, 'pkg': {n: pkgs[n] for n in tools if n in pkgs},
+            'detected': det, 'overrides': ov}
+
+
+def scan_game_dlls(folder, max_depth: int = 3, max_entries: int = 20000) -> dict:
+    """Upscaler DLLs a game ships, from its folder: {dlss, fsr, xess,
+    optiscaler: path|None}. Breadth first, at most `max_depth` folders deep
+    and `max_entries` entries in all (a huge folder is just not finished)."""
+    pats = (('dlss', re.compile(r'^nvngx_dlss.*\.dll$', re.I)),
+            ('fsr', re.compile(r'^amd_fidelityfx_.*\.dll$', re.I)),
+            ('xess', re.compile(r'^libxess.*\.dll$', re.I)),
+            ('optiscaler', re.compile(r'^optiscaler\.(ini|dll)$', re.I)))
+    found = {k: None for k, _p in pats}
+    level, seen = [Path(folder)], 0
+    for _depth in range(max_depth + 1):
+        nxt = []
+        for d in level:
+            try:
+                entries = list(os.scandir(d))
+            except OSError:
+                continue
+            seen += len(entries)
+            if seen > max_entries:
+                return found
+            for e in entries:
+                try:
+                    if e.is_dir(follow_symlinks=False):
+                        nxt.append(Path(e.path))
+                        continue
+                except OSError:
+                    continue
+                for k, pat in pats:
+                    if found[k] is None and pat.match(e.name):
+                        found[k] = e.path
+        level = nxt
+    return found
+
+
 # ---- protongen recipes ----------------------------------------------------
 
 def load_recipes() -> tuple[list[dict], str]:

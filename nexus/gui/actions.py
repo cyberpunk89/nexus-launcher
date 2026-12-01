@@ -35,7 +35,7 @@ ACTION_GLYPHS = {'launch': 'play', 'open-folder': 'folder', 'settings': 'setting
                  'refetch-art': 'image', 'restore-saves': 'save', 'check-integrity': 'shield',
                  'tool:kill': 'stop', 'view-log': 'log', 'steam-page': 'steam',
                  'steam-props': 'settings', 'steam-verify': 'shield', 'protongen': 'tune',
-                 'pg-default': 'tune', 'discard-incomplete': 'trash',
+                 'follow-base': 'tune', 'discard-incomplete': 'trash',
                  'install-update': 'download', 'repack-page': 'update',
                  'pause-toggle': 'timer', 'benchmark': 'system',
                  'rename-local': 'pencil', 'rename-reset': 'reset',
@@ -62,7 +62,7 @@ COUCH_SKIP = ('open-folder', 'protongen', 'tool:')
 
 # Actions that need a Linux-only feature (features.has), by key or key prefix.
 NEEDS_FEATURE = {'add-heroic': 'heroic', 'remove-heroic': 'heroic',
-                 'pg-default': 'protongen', 'protongen': 'protongen',
+                 'follow-base': 'launch_profiles', 'protongen': 'protongen',
                  'restore-saves': 'save_backup', 'benchmark': 'perf',
                  'tool:': 'proton', 'pause-toggle': 'pause',
                  'add-sunshine': 'sunshine', 'remove-sunshine': 'sunshine',
@@ -78,7 +78,7 @@ def _supported(key: str) -> bool:
 # already doing that (busy), and the ones that rewrite what a running game is
 # using not while it plays.
 NOT_WHILE_BUSY = ('install-update', 'discard-incomplete', 'add-steam', 'remove-steam',
-                  'add-heroic', 'remove-heroic', 'pg-default', 'restore-saves',
+                  'add-heroic', 'remove-heroic', 'follow-base', 'restore-saves',
                   'check-integrity', 'tool:winecfg', 'tool:regedit', 'tool:winetricks',
                   'uninstall', 'move')
 NOT_WHILE_PLAYING = ('install-update', 'restore-saves', 'uninstall', 'steam-verify',
@@ -91,7 +91,7 @@ ADD_TO = "Add to"
 MAINTENANCE = "Maintenance"
 _ADD_TO = {'add-steam', 'remove-steam', 'add-heroic', 'remove-heroic', 'add-sunshine',
            'remove-sunshine'}
-_MAINTENANCE = {'pg-default', 'refetch-art', 'restore-saves', 'check-integrity', 'snapshots',
+_MAINTENANCE = {'follow-base', 'refetch-art', 'restore-saves', 'check-integrity', 'snapshots',
                 'move', 'benchmark', 'view-log', 'steam-props', 'steam-verify', 'protongen',
                 'rename-local', 'rename-reset', 'artwork'}
 # Top-level group order: play, favourite/hidden, the submenus, uninstall last.
@@ -163,7 +163,7 @@ def _game_actions(game: dict, theatre: bool) -> list[GameAction]:
                   'stores', checked=bool(game.get('steam'))),
                 A('remove-heroic' if game.get('heroic') else 'add-heroic', "In Heroic",
                   'stores', checked=bool(game.get('heroic'))),
-                A('pg-default', "Use protongen defaults", 'tools'),
+                A('follow-base', "Use my base profile", 'tools'),
                 A('refetch-art', "Re-fetch artwork", 'tools'),
                 A('restore-saves', "Restore save backup", 'tools'),
                 A('check-integrity', "Check file integrity", 'tools'),

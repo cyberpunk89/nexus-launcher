@@ -704,7 +704,8 @@ class FocusRing(QWidget):
                     'Switch'):
             return r.height() / 2
         if isinstance(w, (GameTile, ArtThumb)) or name in ('TheatreShot', 'SpineCard',
-                                                             'PosterCard'):
+                                                             'PosterCard',
+                                                             'LaunchTile'):
             return float(R['tile'])
         if name in ('Card', 'DashCard', 'TheatreNewsRow', 'StudioCard', 'OvTile') or isinstance(w, (DealCard, NewsTile, NewsFeature)):
             return float(R['card'])

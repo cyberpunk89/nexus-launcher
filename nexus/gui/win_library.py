@@ -559,6 +559,7 @@ class LibraryMixin:
         pinned or a game moved in or out: game dicts, chips, top-bar pins,
         Home, Theatre and the details panel."""
         self._mirror_collections()
+        self._collections_stamp = getattr(self, '_collections_stamp', 0) + 1   # Ctrl+K's memo
         for g in self._games:
             g['collections'] = self.prefs.collections_of(g['slug'])
         self._rebuild_collection_chips()
@@ -1613,6 +1614,24 @@ class LibraryMixin:
         rows included)."""
         return categories.categories(self._category_pool(), self._smart_facts(),
                                      self._prefs_view(), has('proton'), FRIENDS.public_ids())
+
+    def _palette_groups(self) -> list:
+        """The hub's groups for Ctrl+K (w-189), kept until the library list,
+        the facts file, the collections (names, looks or who's in them), the
+        shelves, the friends or the Installed / Not installed switch change:
+        at 3,000 games they take ~100 ms."""
+        sig = (self._facts_stamp, self._prefs_view(), self.prefs.show_owned,
+               self.prefs.owned_view, getattr(self, '_collections_stamp', 0),
+               self._friend_ids())
+        memo = getattr(self, '_palette_memo', None)
+        if memo is None or memo[0] is not self._games or memo[1] != sig:
+            memo = self._palette_memo = (self._games, sig, self._hub_groups())
+        return memo[2]
+
+    @staticmethod
+    def _friend_ids():
+        ids = FRIENDS.public_ids()
+        return None if ids is None else frozenset(ids)
 
     def _prefs_view(self) -> categories.PrefsView:
         return categories.PrefsView(

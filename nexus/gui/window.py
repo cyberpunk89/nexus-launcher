@@ -113,6 +113,7 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self.updater.changed.connect(self._update_changed)
         self.jobs.changed.connect(self._jobs_changed)
         self._quitting = False
+        self._close_when_idle = False                # quitting once a base save is in (w-186)
         self.tray = None                             # Settings → Background (tray.py)
         self._tray_quit = False
         self._tray_told = False
@@ -274,8 +275,8 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         # Y on the desktop without Steam's on-screen keyboard: Theatre's
         # D-pad keyboard, over the desk.
         self.palette = CommandPalette(
-            self.desk, lambda: game_entries(self._games) + page_entries(self),
-            lambda g: action_entries(self, g))
+            self.desk, self._palette_source, lambda g: action_entries(self, g),
+            late=self._palette_late, warm=self._palette_warm, busy=self._palette_busy)
         self.palette.recent = list(self.prefs.palette_recent)
         self.palette.picked.connect(self._palette_picked)
         self.desk_search = TheatreSearch(self.desk)
@@ -416,6 +417,8 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self.dealspage.loaded.connect(self._feed_theatre_discover)
         self.dealspage.open_settings.connect(lambda: self._open_settings('accounts', 'deals'))
         self.dealspage.repack.connect(self._deal_repack)
+        for page in (self.dealspage, self.newspage):
+            page.loaded.connect(self._palette_more)          # Ctrl+K lists them (w-189)
         self._add_page(self.DEALS, self.dealspage)
         self.topbar.mount_page_tabs(self.DEALS, self.dealspage.tabs)   # w-146
         self.downloads = DownloadsPage(game_of=self._card_game, job_of=self._card_job)
@@ -942,7 +945,7 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         """Settings at a category (Overview without one), scrolled to `row`.
         `go(SETTINGS)` alone keeps the category it was on."""
         self.go(self.SETTINGS)
-        self.settings.open_at(cat or 'overview', row)
+        return self.settings.open_at(cat or 'overview', row)
 
     def _settings_saved(self, proton_changed):
         self.config = load_config()
@@ -1389,6 +1392,10 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
                                "It's in the tray. Quit it from the tray menu.")
             return
         self._tray_quit = False
+        if not self._quitting and self._flush_base():
+            ev.ignore()                     # a base edit still waiting: saved, then closed
+            self._close_when_idle = True
+            return
         parts = self._quit_reasons()
         if self._quitting or not parts:
             self._slow_quit()
@@ -1399,6 +1406,14 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self.activateWindow()
         self.confirm("Still working", "\n\n".join(parts), "Quit anyway",
                      self.quit_after_jobs)
+
+    def _flush_base(self) -> bool:
+        """Settings › Base launch profile's debounced edit, sent now (w-186).
+        True when a save went out."""
+        if self.SETTINGS in self._lazy:
+            return False
+        page = self.settings.base_page
+        return page is not None and page.flush(force=True)
 
     def _quit_reasons(self) -> list[str]:
         """Why quitting now would lose work (running jobs, games waiting for
@@ -1483,7 +1498,7 @@ from .friends import PRESENCE_MS  # noqa: E402
 from .jobs import cli_cache_forget, cli_json, in_thread, JobManager  # noqa: E402
 from .modal import Modal  # noqa: E402
 from .setup import found_counts, SetupPage  # noqa: E402
-from .palette import action_entries, CommandPalette, game_entries, page_entries  # noqa: E402
+from .palette import action_entries, CommandPalette  # noqa: E402
 from .tray import Tray, tray_available  # noqa: E402
 from .updater import Updater  # noqa: E402
 from .library import HomeView  # noqa: E402

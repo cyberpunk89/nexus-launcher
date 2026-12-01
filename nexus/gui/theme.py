@@ -762,6 +762,70 @@ def build_stylesheet(scale: float = 1.0) -> str:
                                                border-color: $accent_35; }
     #Popover { background: $surface_solid; border: 1px solid $border;
                border-radius: ${r_card}px; }
+    /* Manage › Launch tiles (w-183, Option B2). */
+    #LaunchTile { background: $surface_2; border: 1px solid $border_card;
+                  border-radius: ${r_tile}px; }
+    #LaunchTile[state="suggested"] { border: 1px dashed $accent; }
+    #LaunchTile[state="not_here"] { border: 1px solid $warning; }
+    #LaunchTile[state="breaks"] { border: 1px solid $danger; }
+    QLabel#TileName { color: $text; font-size: ${fs_sm}px; font-weight: 600; }
+    QLabel#TileValue { color: $subtext; font-size: ${fs_xs}px; }
+    QLabel#TileValue[state="suggested"] { color: $accent; }
+    QLabel#TileValue[state="not_here"] { color: $warning; }
+    QLabel#TileValue[state="breaks"] { color: $danger; }
+    QLabel#TileValue[state="raw"] { color: $muted; }
+    QLabel#TileBadge { background: $accent_16; color: $accent; font-size: ${fs_xs}px;
+        border-radius: ${r_private}px; padding: 0 ${sp_2}px;
+        min-height: ${pill_h}px; max-height: ${pill_h}px; }
+    QLabel#TileBadge[kind="base"] { background: $surface_2; color: $subtext; }
+    QLabel#TileBadge[kind="warning"] { background: $warning_18; color: $warning; }
+    QLabel#TileBadge[kind="danger"] { background: $danger_18; color: $danger; }
+    QToolButton#TileDeep { background: transparent; border: none; color: $muted;
+        font-family: "$ui"; font-size: ${fs_base}px; font-weight: 600;
+        padding: 0 ${sp_1}px; }
+    QToolButton#TileDeep:hover { background: transparent; color: $accent; }
+    QLabel#LaunchKicker { color: $muted; font-size: ${fs_xs}px; font-weight: 600; }
+    QLabel#LaunchHint { color: $muted; font-size: ${fs_xs}px; }
+    QLabel#LaunchState { color: $subtext; font-size: ${fs_sm}px; }
+    #LaunchFold { border-top: 1px solid $border; }
+    #SuggestStrip { background: $accent_09; border: 1px solid $accent_16;
+                    border-radius: ${r_tile}px; }
+    QLabel#SuggestTitle { color: $text; font-size: ${fs_sm}px; font-weight: 500; }
+    QPushButton#LaunchLink, QPushButton#LaunchLinkStrong, QPushButton#LaunchLinkMuted {
+        background: transparent; border: none; color: $accent; font-size: ${fs_xs}px;
+        padding: ${sp_0_5}px ${sp_1}px; }
+    QPushButton#LaunchLinkStrong { font-weight: 600; }
+    QPushButton#LaunchLinkMuted { color: $subtext; font-weight: 400; }
+    QPushButton#LaunchLink:hover, QPushButton#LaunchLinkStrong:hover,
+    QPushButton#LaunchLinkMuted:hover { background: transparent; color: $text; }
+    QPushButton#LaunchOutline { background: transparent; color: $subtext;
+        border: 1px solid $border; font-size: ${fs_sm}px; font-weight: 400; }
+    QPushButton#LaunchOutline:hover { background: $surface_2; color: $text; }
+    QLineEdit#LaunchLine { font-family: "$mono"; color: $subtext; }
+    QLabel#WhyTitle { color: $text; font-size: ${fs_base}px; font-weight: 600; }
+    QLabel#WhyText { color: $subtext; font-size: ${fs_sm}px; }
+    QLabel#WhyKey { color: $muted; font-size: ${fs_xs}px; }
+    QLabel#WhyValue { color: $text; font-size: ${fs_xs}px; }
+    QLabel#ApplyText { color: $text; font-size: ${fs_sm}px; }
+    /* Launch sub-pages and Add (w-184, w-185). */
+    QLabel#PageTitle { color: $text; font-size: ${fs_lg}px; font-weight: 600; }
+    QLabel#WritesBox { background: $surface; border: 1px solid $border;
+        border-radius: ${r_control}px; padding: ${sp_2}px ${sp_3}px;
+        font-family: "$mono"; font-size: ${fs_xs}px; color: $accent; }
+    QLabel#RawLine { font-family: "$mono"; font-size: ${fs_xs}px; color: $muted; }
+    QLabel#WrapName { font-family: "$mono"; font-size: ${fs_sm}px; color: $text;
+                      font-weight: 600; }
+    QLabel#CheckLine { font-size: ${fs_xs}px; color: $success; }
+    QLabel#CheckLine[kind="risky"] { color: $warning; }
+    QLabel#CheckLine[kind="refused"] { color: $danger; }
+    #AddRow { background: transparent; border: none; border-bottom: 1px solid $border;
+              border-radius: ${r_sm}px; }
+    #PosGrid { background: $surface; border: 1px solid $border; border-radius: ${r_control}px; }
+    QPushButton#PosDot { background: $overlay; border: none; border-radius: ${r_sm}px;
+                         min-width: ${sp_3}px; max-width: ${sp_6}px; min-height: ${sp_3}px;
+                         max-height: ${sp_3}px; padding: 0; }
+    QPushButton#PosDot:checked { background: $accent; }
+    QPushButton#PosDot:hover { background: $subtext; }
     #StageArt #ShelfTitle, #StageArt #ShelfCount { color: $on_art; }
     #SmartRule { background: $border; border: none; }
     #SmartHead { color: $text; font-size: ${fs_base}px; font-weight: 600; }
@@ -1313,6 +1377,7 @@ def build_stylesheet(scale: float = 1.0) -> str:
     QLineEdit#SettingsSearch:focus { border: 1px solid $accent; background: $surface_2; }
     QLabel#SavedNote { color: $muted; font-size: ${fs_xs}px; }
     QLabel#SavedNote[ok="true"] { color: $success; }
+    QLabel#BaseToolOk { color: $success; font-size: ${fs_sm}px; }
     QLabel#RowTitle { color: $text; font-size: ${fs_sm}px; }
     QLabel#RowError { color: $danger; font-size: ${fs_xs}px; }
     #RowRule { background: $border; }
@@ -1362,7 +1427,7 @@ def build_stylesheet(scale: float = 1.0) -> str:
         r_chip=pill(int(CHIP_H * scale)), chip_h=int(CHIP_H * scale), chip_inner=int(CHIP_H * scale) - 2,
         r_glyph=pill(int(GLYPH_H * scale)), glyph_inner=int(GLYPH_H * scale) - 2,
         r_person=pill(int(round(PERSON_H * scale))),
-        r_private=pill(int(PILL_H * scale)),
+        r_private=pill(int(PILL_H * scale)), pill_h=int(PILL_H * scale),
         r_card_inner=R['card'] - 1,
         chevron=_chevron_icon_path('muted'),
         chevron_hi=_chevron_icon_path('accent'),

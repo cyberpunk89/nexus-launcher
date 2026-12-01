@@ -24,6 +24,20 @@
       "icon": "palette",
       "title": "Festive and Frost looks",
       "text": "Two new themes, Evergreen and Frost, and one-click Festive and Frost looks in Settings. They stay all year."
+    },
+    {
+      "kind": "new",
+      "icon": "tune",
+      "platform": "linux",
+      "title": "A base launch profile",
+      "text": "Settings › Playing › Base launch profile holds the switches every game starts from. Changes reach following games at their next launch."
+    },
+    {
+      "kind": "improved",
+      "icon": "tune",
+      "platform": "linux",
+      "title": "Launch tiles on the game page",
+      "text": "Manage › Launch is now grouped switches for what this PC can run. Open one with › for MangoHud, Gamescope, frame cap and more."
     }
   ],
   "0.5.6": [

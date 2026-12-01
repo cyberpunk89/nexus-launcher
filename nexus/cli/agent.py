@@ -103,8 +103,8 @@ def install_cmd(path: str, h: str, config: dict) -> list[str]:
     cmd = [*NX.cli_command(), path, '--yes', '--log', '--defer-steam']
     if not config.get('unattended', True):
         cmd.append('--interactive')
-    if protongen_default_config() is not None:
-        cmd.append('--use-protongen-default')
+    if features.has('launch_profiles') and offer_base_on_install():
+        cmd.append('--use-base-profile')
     return cmd + ['--from-torrent', h]
 
 
@@ -549,6 +549,6 @@ from .common import atomic_write, backup_file  # noqa: E402
 from .config import load_config, resolve_scan_dirs  # noqa: E402
 from .downloads import cmd_repack_index, send_alerts  # noqa: E402
 from .gamecmds import scan_repacks  # noqa: E402
-from .launchprofile import protongen_default_config  # noqa: E402
+from .launchbase import offer_base_on_install  # noqa: E402
 from .protoncmds import ge_update  # noqa: E402
 from .registry import load_registry  # noqa: E402

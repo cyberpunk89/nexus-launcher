@@ -378,8 +378,8 @@ class ActionsMixin:
                 'refetch-art': (['--refetch-art', slug], f"Fetching artwork for {name}", False),
                 'restore-saves': (['--restore-saves', slug], f"Restoring saves for {name}", False),
                 'check-integrity': (['--check-integrity', slug], f"Checking {name}'s files", False),
-                'pg-default': (['--protongen-default', slug],
-                               f"Applying protongen defaults to {name}", bool(game.get('steam'))),
+                'follow-base': (['--follow-base', slug, 'on'],
+                                f"Putting {name} on your base profile", bool(game.get('steam'))),
             }.get(action)
             if spec:
                 self.run(spec[0], spec[1], slug, 'task', spec[2])
@@ -388,7 +388,7 @@ class ActionsMixin:
     # whose busy/playing gate applies, and whether it's for repacks only.
     BATCH = {'apply': ('settings', True), 'steam': ('add-steam', True),
              'heroic': ('add-heroic', True), 'art': ('refetch-art', True),
-             'proton': ('pg-default', True), 'pg-default': ('pg-default', True),
+             'proton': ('follow-base', True), 'follow-base': ('follow-base', True),
              'collection': ('', False), 'move': ('move', True),
              'snapshot': ('snapshot-now', True), 'uninstall': ('uninstall', True)}
 
@@ -446,9 +446,9 @@ class ActionsMixin:
             each(lambda g: ['--heroic', g['slug']], lambda g: f"Adding {nm(g)} to Heroic")
         elif key == 'art':
             each(lambda g: ['--refetch-art', g['slug']], lambda g: f"Fetching art for {nm(g)}")
-        elif key == 'pg-default':
-            each(lambda g: ['--protongen-default', g['slug']],
-                 lambda g: f"Applying protongen defaults to {nm(g)}",
+        elif key == 'follow-base':
+            each(lambda g: ['--follow-base', g['slug'], 'on'],
+                 lambda g: f"Putting {nm(g)} on your base profile",
                  lambda g: bool(g.get('steam')))
         elif key == 'snapshot':
             each(lambda g: ['--snapshot', g['slug']], lambda g: f"Taking a snapshot of {nm(g)}")
@@ -702,6 +702,17 @@ class ActionsMixin:
         name = job.name
         if cli_args(job.argv)[:1] == ['--update-fetch']:   # the Updater says how it went
             return
+        if self.SETTINGS not in self._lazy and self.settings.owns_base_job(cli_args(job.argv)):
+            # Settings › Base launch profile sent it and reads the base again;
+            # a save says so there ("Saved · reaches N games"), no toast here.
+            # The game page's own base jobs (Add to the base) go on below.
+            self.settings.base_job_done(cli_args(job.argv), job.state == 'done',
+                                        job.detail or '')
+            if self._close_when_idle and not self.settings.base_page._owned:
+                QTimer.singleShot(0, self.close)       # quitting: the save is in
+            if job.state == 'done' and cli_args(job.argv)[0] != '--apply-base-all':
+                cli_cache_clear()
+                return
         if job.kind == 'open':                    # a steam:// / heroic:// hand-off
             if job.state == 'failed':
                 self.toast(f"{job.title} — failed: {job.detail or 'see the log'}", 'error',

@@ -58,6 +58,7 @@ _SLUG_OPTS = {
     'show_launch': '--show-launch', 'set_launch': '--set-launch', 'keep_try': '--keep-try',
     'set_proton': '--proton', 'from_protongen': '--from-protongen',
     'protongen_default': '--protongen-default', 'apply_launch': '--apply-launch',
+    'follow_base': '--follow-base', 'reset_to_base': '--reset-to-base',
     'set_exe': '--set-exe', 'rename': '--rename', 'prefix_tool': '--prefix-tool',
     'track_session': '--track-session', 'apply_recipe': '--apply-recipe',
     'explain_log': '--explain-log', 'move': '--move', 'snapshots': '--snapshots',
@@ -148,10 +149,13 @@ def build_parser() -> argparse.ArgumentParser:
                              "game's save folders through the Ludusavi manifest "
                              '(default: off — asks interactively unless --yes '
                              'is also given, in which case no backup is imported)')
+    parser.add_argument('--use-base-profile', action='store_true', dest='use_base_profile',
+                        help="On install, have the game follow your base launch profile "
+                             "(launch options + Proton) unless it already has options of "
+                             "its own")
     parser.add_argument('--use-protongen-default', action='store_true',
                         dest='use_protongen_default',
-                        help="On install, set the game up with protongen's default profile "
-                             "(launch options + Proton) unless it already has its own")
+                        help="Internal (used by the app): the old name of --use-base-profile")
     parser.add_argument('--interactive', action='store_true',
                         help="Show FitGirl's setup window and click through it yourself "
                              "(default: install silently into the prefix's C:\\Games\\<slug>; "
@@ -330,9 +334,43 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Import protongen's saved tuning for a game (read-only from "
                         "~/.config/protongen/state.toml) and apply it everywhere")
     g.add_argument('--protongen-default', metavar='SLUG', dest='protongen_default',
-                   help="Apply protongen's default profile (its Settings → Save as default "
-                        "profile) to a game and apply it everywhere ('all' for every game "
-                        "without launch options of its own)")
+                   help="Internal (used by the app): the old name of --follow-base SLUG on "
+                        "starting from the base ('all': --apply-base-all)")
+    g.add_argument('--base-profile', action='store_true', dest='base_profile',
+                   help="Show your base launch profile, which games follow it and which have "
+                        "changes of their own (--json for the app). The first use imports "
+                        "protongen's default profile once")
+    g.add_argument('--set-base', metavar='OPTIONS', dest='set_base',
+                   help="Set the base launch profile from a launch line (like --set-launch); "
+                        "every game following it gets it at its next launch")
+    g.add_argument('--base-perf', nargs='+', metavar='KEY=VALUE', dest='base_perf',
+                   help="Performance switches on the base profile (the keys --perf takes, "
+                        "but lsfg); 'show' alone prints them")
+    g.add_argument('--base-edit', action='store_true', dest='base_edit',
+                   help="Merge the --try-env, --try-unset and --try-wrapper given with it "
+                        "into the base profile for good")
+    g.add_argument('--base-new-games', metavar='on|off', dest='base_new_games',
+                   help="Whether new installs follow the base profile (default on)")
+    g.add_argument('--base-seen', action='store_true', dest='base_seen',
+                   help="Internal (used by the app): the one-time note about the base "
+                        "imported from protongen was read")
+    g.add_argument('--follow-base', nargs=2, metavar=('SLUG', 'on|off'), dest='follow_base',
+                   help="Make a game follow the base profile (its own options stay as its "
+                        "changes) or stop (it keeps its options), then apply it everywhere")
+    g.add_argument('--reset-to-base', nargs='+', metavar=('SLUG', 'KEY'), dest='reset_to_base',
+                   help="Drop a game's changes over the base profile: all of them, or the "
+                        "variables / wrapper programs / args named; then apply it everywhere")
+    g.add_argument('--apply-base-all', action='store_true', dest='apply_base_all',
+                   help="Every game without options of its own follows the base profile; "
+                        "then rewrite launch.sh, Steam and Heroic of every following game "
+                        "(close Steam first)")
+    g.add_argument('--this-pc', action='store_true', dest='this_pc',
+                   help="What Nexus found about this PC for launch settings: GPU and its "
+                        "generation, ray tracing, HDR display, Wayland, ntsync, the launch "
+                        "tools installed (--json for the app)")
+    g.add_argument('--this-pc-set', nargs='+', metavar='KEY=on|off|auto', dest='this_pc_set',
+                   help="Correct what was found about this PC, e.g. hdr=on (an HDR display "
+                        "Nexus can't detect) or gpu_gen=rdna4; auto goes back to detection")
     g.add_argument('--apply-launch', metavar='SLUG', dest='apply_launch',
                    help="Re-apply a game's settings to launch.sh, its desktop entry, and "
                         "its Steam shortcut / Heroic entry if it has them ('all' for "
@@ -666,10 +704,12 @@ GATED = {
                'proton_install', 'proton_remove', 'proton_migrate', 'protondb', 'prefix_tool',
                'check_integrity'),
     'launch_profiles': ('set_launch', 'apply_launch', 'try_env', 'try_unset', 'try_wrapper',
-                        'keep_try'),
+                        'keep_try', 'base_profile', 'set_base', 'base_perf', 'base_edit',
+                        'base_new_games', 'follow_base', 'reset_to_base', 'apply_base_all',
+                        'use_base_profile', 'protongen_default', 'use_protongen_default',
+                        'this_pc', 'this_pc_set', 'base_seen'),
     'perf': ('perf', 'benchmark', 'bench_results'),
-    'protongen': ('from_protongen', 'protongen_default', 'use_protongen_default',
-                  'apply_recipe'),
+    'protongen': ('from_protongen', 'apply_recipe'),
     'compatdata': ('clean_orphan', 'orphans'),
     'btrfs': ('snapshots', 'snapshot', 'rollback', 'delete_snapshot', 'snapshots_enable'),
     'sunshine': ('sunshine', 'remove_sunshine'),
@@ -1057,6 +1097,20 @@ COMMANDS = (
     ('from_protongen', lambda a, base: cmd_from_protongen(a.from_protongen, load_config())),
     ('protongen_default',
      lambda a, base: cmd_protongen_default(a.protongen_default, load_config())),
+    ('base_profile', lambda a, base: cmd_base_profile(a.json)),
+    ('set_base', lambda a, base: cmd_set_base(a.set_base)),
+    ('base_perf',
+     lambda a, base: cmd_base_perf([] if a.base_perf == ['show'] else a.base_perf)),
+    ('base_edit', lambda a, base: cmd_base_edit(a.try_env, a.try_unset, a.try_wrapper)),
+    ('base_new_games', lambda a, base: cmd_base_new_games(a.base_new_games)),
+    ('base_seen', lambda a, base: cmd_base_seen()),
+    ('follow_base',
+     lambda a, base: cmd_follow_base(a.follow_base[0], a.follow_base[1], load_config())),
+    ('reset_to_base',
+     lambda a, base: cmd_reset_to_base(a.reset_to_base[0], a.reset_to_base[1:], load_config())),
+    ('apply_base_all', lambda a, base: cmd_apply_base_all(load_config(), a.json)),
+    ('this_pc', lambda a, base: cmd_this_pc(a.json)),
+    ('this_pc_set', lambda a, base: cmd_this_pc_set(a.this_pc_set)),
     ('apply_launch', _cmd_apply_launch),
     ('set_exe', lambda a, base: cmd_set_exe(a.set_exe[0], a.set_exe[1], load_config())),
     ('rename', lambda a, base: cmd_rename(a.rename[0], a.rename[1], load_config())),
@@ -1114,6 +1168,9 @@ from .agent import (cmd_agent, cmd_agent_enable, cmd_agent_status,
 from .apply import (cmd_apply, cmd_from_protongen, cmd_keep_try, cmd_perf,
     cmd_protongen_default, cmd_set_launch, cmd_set_proton, cmd_show_launch)  # noqa: E402
 from .config import load_config, resolve_install_base, resolve_scan_dirs  # noqa: E402
+from .launchbase import (cmd_apply_base_all, cmd_base_edit, cmd_base_new_games, cmd_base_perf,
+    cmd_base_profile, cmd_base_seen, cmd_follow_base, cmd_reset_to_base, cmd_set_base,
+    cmd_this_pc, cmd_this_pc_set)  # noqa: E402
 from .setupfacts import cmd_setup_facts  # noqa: E402
 from .selfupdate import cmd_update_apply, cmd_update_prepare  # noqa: E402
 from .doctor import (cmd_clean_orphan_compatdata, cmd_cleanup, cmd_cleanup_scan, cmd_doctor,

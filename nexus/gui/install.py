@@ -149,6 +149,50 @@ def import_name_guess(path: str) -> str:
     return stem[:1].upper() + stem[1:]
 
 
+def base_new_games() -> bool:
+    """Whether new installs follow the base launch profile (w-181): the
+    CLI's launch_base.json says so (on by default); before it exists, only
+    when protongen has a default to import. Read-only here."""
+    import json
+    try:
+        data = json.loads((NX.DATA_DIR / 'launch_base.json').read_text(encoding='utf-8'))
+    except OSError:
+        return protongen_has_default()
+    except ValueError:
+        return False
+    if not isinstance(data, dict) or not data.get('new_games', True):
+        return False
+    prof = data.get('profile') if isinstance(data.get('profile'), dict) else {}
+    return any(prof.get(k) for k in ('env', 'wrappers', 'args'))     # an empty base: no
+
+
+def base_offer() -> tuple[bool, bool, list[dict]]:
+    """Install's "Use my base profile" (w-186): (offered: the base sets
+    something, or protongen has a default it will import; ticked: new games
+    follow it; the base's tiles for the chips, from launch_base.json with
+    no PC gating, [] before it exists). As launchbase.offer_base_on_install,
+    read-only here."""
+    import json
+    try:
+        data = json.loads((NX.DATA_DIR / 'launch_base.json').read_text(encoding='utf-8'))
+    except OSError:
+        has_pg = protongen_has_default()
+        return has_pg, has_pg, []
+    except ValueError:
+        return False, False, []
+    if not isinstance(data, dict):
+        return False, False, []
+    prof = data.get('profile') if isinstance(data.get('profile'), dict) else {}
+    if not any(prof.get(k) for k in ('env', 'wrappers', 'args')):
+        return False, False, []
+    from nexus import launchtiles
+    try:
+        tiles = launchtiles.tiles({}, None, prof, None, 'base')
+    except (TypeError, ValueError, KeyError):
+        tiles = []
+    return True, bool(data.get('new_games', True)), tiles
+
+
 def protongen_has_default() -> bool:
     """Whether protongen has a default profile saved (`global_profile`)."""
     try:
@@ -650,12 +694,19 @@ class InstallPage(QWidget):
         self.silent.setToolTip("FitGirl's installer runs silently with its default choices "
                                "(languages, optional parts) into the game's own folder. "
                                "Untick to click through the setup window yourself.")
-        self.pg_default = Switch("My protongen defaults")
-        self.pg_row = self._row("My protongen defaults", "", self.pg_default)
+        # Unticked: the game starts plain and doesn't follow the base (w-186).
+        self.use_base = Switch("Use my base profile")
+        self.use_base_row = self._row("Use my base profile", "Unticked: this game starts plain "
+                                      "and doesn't follow the base.", self.use_base)
+        self.use_base_chips = QHBoxLayout()
+        self.use_base_chips.setSpacing(SP['1'])
+        texts = next(lay_ for lay_ in self.use_base_row.findChildren(QVBoxLayout)
+                     if lay_.indexOf(self.use_base_row.title) >= 0)
+        texts.insertLayout(1, self.use_base_chips)          # under the name
         how = QVBoxLayout()
         how.setSpacing(0)
         how.addWidget(self.silent_row)
-        how.addWidget(self.pg_row)
+        how.addWidget(self.use_base_row)
         lay.addLayout(how)
         # the fold: checks, saves and winetricks
         body = QWidget()
@@ -687,7 +738,7 @@ class InstallPage(QWidget):
         bl2.addWidget(self.deps_row)
         self.more = Disclosure('install_more', "Checks, saves and winetricks", G['shield'], body)
         lay.addWidget(self.more)
-        for sw in (self.silent, self.pg_default, self.verify, self.import_save, self.skipmem,
+        for sw in (self.silent, self.use_base, self.verify, self.import_save, self.skipmem,
                    self.skipdisk, self.steam, self.heroic, self.desktop, self.artwork):
             sw.toggled.connect(lambda _on: self._sync_panel())
         self.deps.textChanged.connect(lambda _t: self._sync_panel())
@@ -713,9 +764,9 @@ class InstallPage(QWidget):
         # Windows: setup.exe runs as itself, no prefix, no Proton, no Heroic
         # (hide the widget and its row: these were never shown, and a
         # parentless show() is a window).
-        if not has('protongen'):
-            self.pg_default.setVisible(False)
-            self.pg_row.setVisible(False)
+        if not has('launch_profiles'):
+            self.use_base.setVisible(False)
+            self.use_base_row.setVisible(False)
         if not has('proton'):
             self.deps.setVisible(False)
             self.deps_row.setVisible(False)
@@ -845,8 +896,26 @@ class InstallPage(QWidget):
         self.add_box.setVisible(not repack)
         self.silent_row.setVisible(repack)
         self.more.setVisible(repack)
-        self.how_label.setVisible(repack or has('protongen'))
+        self.how_label.setVisible(repack or not self.use_base_row.isHidden())
         self._clear_pick()
+
+    def _sync_base(self):
+        """"Use my base profile": shown only when there is a base to offer
+        (launch profiles here, and a base that sets something), ticked when
+        new games follow it, with the base's switches as chips."""
+        offered, ticked, tiles = base_offer() if has('launch_profiles') else (False, False, [])
+        self.use_base_row.setVisible(offered)
+        self.use_base.setChecked(offered and ticked)
+        clear_layout(self.use_base_chips)
+        shown, more, every = base_chips(tiles, 3)
+        for text in shown + ([f"+{more}"] if more else []):
+            self.use_base_chips.addWidget(chip_label(text, ", ".join(every)))
+        self.use_base_chips.addStretch(1)
+        tip = ("The game starts from your base launch profile (Settings › Playing) and follows "
+               "it: " + (", ".join(every) if every else "your protongen defaults") + ". "
+               "Unticked: it starts plain.")
+        self.use_base.setToolTip(tip)
+        self.use_base_row.setToolTip(tip)
 
     def _clear_pick(self):
         self._import, self._kind = None, None
@@ -1077,21 +1146,12 @@ class InstallPage(QWidget):
             self.covers.sgdb = sgdb
             self._paint_covers()
         self.set_repacks(config.get('repacks', True))
+        self._sync_base()
         self.set_mode(mode or ('repack' if self._repacks else 'game'))
         self.steam.setChecked(config.get('steam', True))
         self.heroic.setChecked(config.get('heroic', True) and has('heroic'))
         self.desktop.setChecked(config.get('desktop', True))
         self.silent.setChecked(config.get('unattended', True))
-        has_pg = has('protongen') and protongen_has_default()
-        self.pg_default.setEnabled(has_pg)
-        self.pg_default.setChecked(has_pg)
-        tip = ("Launch options and Proton from protongen's default profile, so the game is "
-               "tuned from its first launch" if has_pg else
-               "No default profile in protongen yet (Settings → Save as default profile)")
-        self.pg_default.setToolTip(tip)
-        self.pg_row.setToolTip(tip)
-        self.pg_row.set_description("Tuned from its first launch" if has_pg else
-                                 "No default profile saved yet")
         self.show_base_warnings(config.get('install_base') or INSTALL_BASE_DEFAULT)
         if not self._repacks:
             return
@@ -1470,8 +1530,8 @@ class InstallPage(QWidget):
         for box, flag in ((self.verify, "--verify"), (self.skipmem, "--skip-mem-check"),
                           (self.skipdisk, "--skip-disk-check"),
                           (self.import_save, "--import-save"),
-                          (self.pg_default, "--use-protongen-default")):
-            if imported and flag != "--use-protongen-default":
+                          (self.use_base, "--use-base-profile")):
+            if imported and flag != "--use-base-profile":
                 continue
             if box.isChecked():
                 cmd.append(flag)
@@ -1492,4 +1552,5 @@ from .setup import ChoiceCard  # noqa: E402
 from .widgets import (clear_layout, FlowLayout, glyph_pixmap, label, plain_label,
     icon_label)  # noqa: E402
 from .details import Disclosure  # noqa: E402
+from .baseprofile import base_chips, chip_label  # noqa: E402
 from .settings import SettingRow, Switch  # noqa: E402

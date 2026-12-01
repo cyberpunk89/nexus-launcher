@@ -24,7 +24,7 @@ if nx is not None:
 
 WINDOWS = features.WINDOWS
 
-LINUX_ACTIONS = ('add-heroic', 'remove-heroic', 'pg-default', 'protongen',
+LINUX_ACTIONS = ('add-heroic', 'remove-heroic', 'follow-base', 'protongen',
                  'benchmark', 'pause-toggle', 'add-sunshine', 'remove-sunshine',
                  'check-integrity', 'snapshots')
 
@@ -326,11 +326,11 @@ class InstallPages(unittest.TestCase):
             page = self.install_page()
             page.open(dict(self.CONFIG, install_base=r'C:\Program Files\Games'))
             cmd = page._command(r'D:\Downloads\Game', '')
-        for w in (page.pg_default, page.pg_row, page.deps, page.deps_row, page.heroic):
+        for w in (page.use_base, page.use_base_row, page.deps, page.deps_row, page.heroic):
             self.assertTrue(w.isHidden(), w)
         self.assertEqual(page.desktop.text(), "Start Menu")
         self.assertEqual(page.desktop.accessibleName(), "Start Menu shortcut")
-        self.assertNotIn('--use-protongen-default', cmd)
+        self.assertNotIn('--use-base-profile', cmd)
         self.assertNotIn('--deps', cmd)
         self.assertFalse(page.base_note.isHidden())
         self.assertIn(r"C:\Program Files\Games: it's in Program Files", page.base_note.text())
@@ -342,11 +342,11 @@ class InstallPages(unittest.TestCase):
             page = self.install_page()
             page.open(self.CONFIG)
             cmd = page._command('/r/Game', '')
-        for w in (page.pg_default, page.pg_row, page.deps, page.deps_row, page.heroic):
+        for w in (page.use_base, page.use_base_row, page.deps, page.deps_row, page.heroic):
             self.assertFalse(w.isHidden(), w)
         self.assertEqual(page.desktop.text(), "App menu")
         self.assertEqual(page.desktop.accessibleName(), "Add to the app menu")
-        self.assertIn('--use-protongen-default', cmd)
+        self.assertIn('--use-base-profile', cmd)
         self.assertTrue(page.base_note.isHidden())
         self.assertEqual(page.add_cards['folder'].note.text(), "Copied into its own prefix")
 
@@ -369,19 +369,19 @@ class InstallPages(unittest.TestCase):
                 w.setChecked(not w.isChecked())
             page.silent.setChecked(False)
             for w in (page.verify, page.import_save, page.skipmem, page.skipdisk,
-                      page.pg_default):
+                      page.use_base):
                 w.setChecked(True)
             page.deps.setText('vcrun2019')
             self.assertEqual(
                 nx.cli_args(page._command('/r/G', 'My Game')),
                 ['/r/G'] + base + ['--name', 'My Game', '--interactive', '--deps', 'vcrun2019',
                  '--verify', '--skip-mem-check', '--skip-disk-check', '--import-save',
-                 '--use-protongen-default', '--no-steam', '--no-heroic', '--no-desktop',
+                 '--use-base-profile', '--no-steam', '--no-heroic', '--no-desktop',
                  '--no-artwork'])
             self.assertEqual(
                 nx.cli_args(page._command('/g/Folder', '', imported=True)),
                 ['--import', '/g/Folder'] + base + ['--interactive', '--deps', 'vcrun2019',
-                 '--use-protongen-default', '--no-steam', '--no-heroic', '--no-desktop',
+                 '--use-base-profile', '--no-steam', '--no-heroic', '--no-desktop',
                  '--no-artwork'])
             page.pick_exe('/w/drive_c/X/X.exe')
             page.in_prefix.setVisible(True)
@@ -393,7 +393,7 @@ class InstallPages(unittest.TestCase):
             self.assertEqual(
                 nx.cli_args(sent[0][0]),
                 ['--add-exe', '/w/drive_c/X/X.exe'] + base + ['--in-prefix', '--deps', 'vcrun2019',
-                 '--use-protongen-default', '--no-steam', '--no-heroic', '--no-desktop',
+                 '--use-base-profile', '--no-steam', '--no-heroic', '--no-desktop',
                  '--no-artwork'])
 
     def test_golden_argv_linux_ignore_safety(self):
@@ -635,7 +635,8 @@ class SettingsCategories(unittest.TestCase):
                    'system.config_file',
                    'accounts.friends_whose', 'accounts.friends_status',
                    'accounts.friends_gamedb',
-                   'accounts.friends_privacy', 'system.stats_preview', 'system.stats_sent'}
+                   'accounts.friends_privacy', 'system.stats_preview', 'system.stats_sent',
+                   'playing.base_profile'}
 
     def page(self):
         page = nx.SettingsPage()
@@ -651,7 +652,8 @@ class SettingsCategories(unittest.TestCase):
         # w-151: "Estimate play from play-time totals" is on both editions;
         # w-168: "Go back to <version>" is on both, shown on Linux only
         # w-177: Snowfall (Appearance)
-        self.assertEqual(len(page.rows), 81 + features.has('steam_log'))
+        # w-186: Base launch profile (Playing; shown on Linux only)
+        self.assertEqual(len(page.rows), 82 + features.has('steam_log'))
         self.assertEqual(sorted(page.rows.values(), key=id), sorted(rows, key=id))
         for key, row in page.rows.items():
             cat, _, short = key.partition('.')

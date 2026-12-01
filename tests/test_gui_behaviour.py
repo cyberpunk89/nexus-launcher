@@ -534,6 +534,61 @@ class Behaviour(unittest.TestCase):
         self.assertEqual(nx.play_label(self.win.game('alpha')), "Play")
         self.assertIn("doesn't seem to have started", self.toasts[-1][0])
 
+    def test_base_jobs_route_only_when_settings_sent_them(self):
+        """w-186 review 2: the game page's own --base-edit keeps its toast;
+        the Settings page's saves go back to it, quietly."""
+        from nexus import features as _f
+        if not _f.has('launch_profiles'):
+            self.skipTest('base launch profile is Linux only')
+        st = self.win.settings
+        st.base_page.set_data({'profile': {'env': [], 'wrappers': [], 'args': []},
+                               'tiles': [], 'counts': {'follow': 2}, 'this_pc': {}})
+        theirs = nx.Job([*nx.CLI, '--base-edit', '--try-env', 'A=1'], "Adding A", None)
+        theirs.state = 'done'
+        with mock.patch.object(self.win, 'reload_library', lambda: None), \
+                mock.patch.object(st.base_page, 'job_done') as routed:
+            self.win._job_done(theirs)
+        self.assertFalse(routed.called)
+        self.assertIn("done", self.toasts[-1][0])
+        st.base_page.new_games.setChecked(not st.base_page.new_games.isChecked())
+        args = list(st.base_page._owned[-1][0])
+        mine = nx.Job([*nx.CLI, *args], "New games", None)
+        mine.state = 'done'
+        n = len(self.toasts)
+        with mock.patch.object(self.win, 'reload_library', lambda: None), \
+                mock.patch.object(st.base_page, 'job_done') as routed:
+            self.win._job_done(mine)
+        routed.assert_called_once()
+        self.assertEqual(len(self.toasts), n)
+        st.base_page._owned.clear()
+
+    def test_quit_saves_a_pending_base_edit_first(self):
+        """w-186 review 7: a real quit flushes the debounced base save and
+        waits for it, instead of losing it."""
+        from nexus import features as _f
+        if not _f.has('launch_profiles'):
+            self.skipTest('base launch profile is Linux only')
+        from PyQt6.QtGui import QCloseEvent
+        page = self.win.settings.base_page
+        from nexus import launchtiles
+        pc = {'tools': {'mangohud': True}}
+        prof = {'env': [], 'wrappers': [], 'args': []}
+        page.set_data({'profile': prof, 'counts': {}, 'this_pc': pc,
+                       'tiles': launchtiles.tiles(pc, None, prof, None, 'base')})
+        page.panel.set_tile('mangohud', True)
+        self.assertTrue(page._save_timer.isActive())
+        ran = []
+        ev = QCloseEvent()
+        with mock.patch.object(self.win, 'run', lambda *a, **k: ran.append(a)), \
+                mock.patch.object(self.win, '_ask_tray_first_close', lambda: False):
+            self.win.closeEvent(ev)
+        self.assertFalse(ev.isAccepted())
+        self.assertEqual(ran[0][0], ['--base-perf', 'mangohud=on'])
+        self.assertTrue(self.win._close_when_idle)
+        self.win._close_when_idle = False
+        page._owned.clear()
+        page._inflight.clear()
+
     def test_open_jobs_dont_claim_a_launch(self):
         job = nx.Job(['x'], "Opening Beta in Steam", 'steam-1', 'open')
         job.state = 'done'
@@ -1282,11 +1337,25 @@ class CliErrorBodies(unittest.TestCase):
         self.assertEqual(got, [({'n': 1}, '')] * 2)
 
 
-INFO = {'proton': 'GE-Proton10-1', 'proton_pinned': None, 'protons': ['GE-Proton10-1', 'cachy'],
-        'launch_options': 'X=1 %command%', 'owns_options': True, 'profile': {'source': 'nexus'},
-        'perf': {'mangohud': True}, 'lsfg': None, 'launch_via': 'nexus', 'in_steam': True,
-        'perf_tools': {'gamescope': False, 'mangohud': True, 'game-performance': True,
-                       'gamemoderun': False}}
+_PROF = {'env': [['X', '1']], 'wrappers': ['mangohud'], 'args': []}
+_PC = {'amd': True, 'wayland': True, 'ntsync': True,
+       'tools': {'gamescope': False, 'mangohud': True, 'game-performance': True,
+                 'gamemoderun': False}}
+
+
+def _info():
+    from nexus import launchtiles
+    return {'proton': 'GE-Proton10-1', 'proton_pinned': None,
+            'protons': ['GE-Proton10-1', 'cachy'], 'launch_options': 'X=1 mangohud %command%',
+            'owns_options': True, 'profile': dict(_PROF, source='nexus'),
+            'perf': {'mangohud': True}, 'lsfg': None, 'launch_via': 'nexus', 'in_steam': True,
+            'base': {'state': 'follow', 'changes': ['mangohud'], 'n_changes': 1,
+                     'stale': False, 'base_launch_options': 'X=1 %command%'},
+            'this_pc': _PC, 'game_facts': None,
+            'tiles': launchtiles.tiles(_PC, None, _PROF, {'unset': ['mangohud']})}
+
+
+INFO = _info()
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")
@@ -1393,63 +1462,58 @@ class GamePanel(unittest.TestCase):
         self.repack()
         p = self.p
         self.assertTrue(p.apply_bar.isHidden())               # nothing changed yet
-        p.perf.ck_wayland.setChecked(True)
+        p.perf.tile('wayland').toggle()
         p.cb_proton.setCurrentIndex(p.cb_proton.findData('cachy'))
         p._proton_picked(0)
-        p.ed_opts.setText('Y=2 %command%')
-        p._opts_edited('')
+        p.perf.tile('ntsync').toggle()
         p.seg_via.set_current('steam', emit=True)
         self.assertFalse(p.apply_bar.isHidden())
-        self.assertEqual(p.pending_text.text(), "4 changes to apply")
+        self.assertEqual(p.pending_text.text(), "4 changes not applied yet")
         p.btn_apply.click()
         self.assertEqual(self.sent, [['--proton', 'r', 'cachy'],
-                                     ['--set-launch', 'r', 'Y=2 %command%'],
                                      ['--perf', 'r', 'wayland=on'],
+                                     ['--keep-try', 'r', '--try-env', 'PROTON_NO_NTSYNC=1'],
                                      ['--launch-via', 'r', 'steam']])
         self.assertTrue(p.apply_bar.isHidden())                # sent; waiting for the jobs
-        self.assertTrue(p.perf.ck_wayland.isChecked())        # the edits stay on screen
+        self.assertTrue(p.perf.tile('wayland').switch.isChecked())   # the edits stay on screen
         # The jobs run (busy) and finish: the settings are read again.
         self.asked.clear()
         p.show_games([dict(self.REPACK, busy=True)])
         p.show_games([dict(self.REPACK)])
         self.assertIn(['--show-launch', 'r', '--json'], self.asked)
         self.assertFalse(p._dirty & p.LAUNCH_KEYS)
+        p._apply_info(dict(INFO), None)                        # read again: the edits let go
+        self.assertEqual(p.perf.count(), 0)
 
     @linux_features
     def test_discard_puts_everything_back(self):
         self.repack()
         p = self.p
-        p.perf.ck_gs.setEnabled(True)
-        p.perf.ck_gs.setChecked(True)
-        self.assertFalse(p.perf.gs_box.isHidden())            # gamescope's settings show
-        p.ed_opts.setText('')
-        p._opts_edited('')
-        self.assertEqual(p.pending_text.text(), "2 changes to apply")
+        p.perf.tile('mangohud').toggle()
+        self.assertFalse(p.perf.tile('mangohud').switch.isChecked())
+        p.perf.btn_reset.click()
+        self.assertEqual(p.pending_text.text(), "1 change not applied yet")   # reset drops it
         p._discard_launch()
         self.assertTrue(p.apply_bar.isHidden())
-        self.assertFalse(p.perf.ck_gs.isChecked())
-        self.assertTrue(p.perf.gs_box.isHidden())
-        self.assertEqual(p.ed_opts.text(), 'X=1 %command%')
+        self.assertTrue(p.perf.tile('mangohud').switch.isChecked())
+        self.assertFalse(p.perf.btn_reset.isHidden())
         self.assertEqual(self.sent, [])
 
     @linux_features
-    def test_clearing_the_line_is_a_change(self):
+    def test_reset_to_base_is_a_change(self):
         self.repack()
-        self.p.ed_opts.setText('')
-        self.p._opts_edited('')
+        self.assertEqual(self.p.sec_launch.summary.text(), "Base + 1 change")
+        self.p.perf.btn_reset.click()
         self.p._apply_launch()
-        self.assertEqual(self.sent, [['--set-launch', 'r', '']])
+        self.assertEqual(self.sent, [['--reset-to-base', 'r']])
 
     @linux_features
-    def test_missing_tools_say_so(self):
+    def test_missing_tools_hide_their_tiles(self):
         self.repack()
         perf = self.p.perf
-        self.assertFalse(perf.missing.isHidden())
-        self.assertIn("gamescope", perf.missing.text())
-        self.assertIn("GameMode", perf.missing.text())
-        self.assertNotIn("MangoHud", perf.missing.text())
-        self.assertIn("isn't set up", perf.cb_fg.itemText(0))
-        self.assertFalse(perf.ck_gs.isEnabled())
+        self.assertIsNone(perf.tile('gamescope'))             # not installed, not set
+        self.assertIsNotNone(perf.tile('mangohud'))
+        self.assertIsNone(perf.tile('framegen'))              # lsfg-vk isn't set up
 
     @linux_features
     def test_steam_game_gets_advice_only(self):
@@ -1460,8 +1524,7 @@ class GamePanel(unittest.TestCase):
         p._fill_tips({'recipes': [{'name': 'Fix it', 'launch_options': 'A=1 %command%'}],
                       'protondb': {'tier': 'gold', 'total': 3, 'url': 'https://protondb.com'}})
         self.assertFalse(p.sec_launch.isHidden())
-        for w in (p.runtime_box, p.perf, p.adv_box):
-            self.assertTrue(w.isHidden(), w)
+        self.assertTrue(p.perf.isHidden())
         self.assertFalse(p.sugg_box.isHidden())
         self.assertIn("1 suggestion", p.sec_launch.summary.text())
         self.assertIn("linux", p.tiles.keys())               # ProtonDB is in the On Linux tile

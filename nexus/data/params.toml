@@ -1,0 +1,1676 @@
+# Bundled copy of protongen's parameter catalog (Proton-gui/src-tauri/params.toml).
+# Nexus prefers ~/.config/protongen/params.toml when it exists. Synced: 2026-12-01.
+# protongen parameter catalog
+# Catalog for Proton 11.0 / proton-cachyos 11.0-20261015  —  updated 2026-11-30
+#
+# Sources (refresh with the /update-proton-params Claude skill):
+#   - https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md
+#   - https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/CHANGELOG.md
+#   - https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md
+#   - https://wiki.cachyos.org/configuration/gaming/
+#   - https://wiki.cachyos.org/configuration/dual_gpu/
+#   - https://github.com/HansKristian-Work/vkd3d-proton/blob/master/README.md
+#   - https://github.com/doitsujin/dxvk/blob/master/README.md
+#   - https://github.com/pythonlover02/DXVK-Sarek  (Sarek shader-compilation / pacing knobs)
+#   - https://github.com/netborg-afps/dxvk-low-latency  ·  https://github.com/netborg-afps/vkd3d-low-latency
+#
+# Two tables:
+#   [[wrapper]]  programs placed BEFORE the target (%command% or umu-run)
+#   [[env]]      KEY=value environment variables, grouped by `category`
+#
+# Fields:
+#   key            env var name, or wrapper command
+#   label          friendly name (wrappers; optional for env)
+#   kind           wrapper only: "plain" | "gamescope"
+#   order          plain wrapper only: position in the command, outer (low) to
+#                  inner (high) — gamescope 0, game-performance 20, gamemoderun 30,
+#                  mangohud 50; unset = 45
+#   category       env only: section heading in the UI
+#   default_value  prefilled value (env) / args (gamescope)
+#   values         optional list of suggested values (combo box)
+#   requires       optional: binary that must be on PATH (drives installed/missing badge)
+#   pkg            optional: pacman package providing `requires` (drives the missing
+#                  badge's "copy install command" action; only meaningful with `requires`)
+#   gpu            optional relevance hint: nvidia | amd | intel | any
+#   needs          optional capabilities: wayland | kde | ntsync | hdr | fsr4 | rdna3 | rdna4
+#                  The last four are opt-in (Settings): `hdr` from its toggle,
+#                  and fsr4/rdna3/rdna4 derived from the AMD generation selector
+#                  — `fsr4` means either generation, rdna3/rdna4 are exclusive.
+#                  Entries not matching are hidden until "Show all".
+#   help           one-line description
+
+# Records the proton-cachyos build this catalog was last refreshed against.
+# The app compares it to your installed build and shows a banner when newer.
+# The /update-proton-params skill bumps this when it refreshes the catalog.
+[meta]
+proton_cachyos_build = "20261015"
+updated = "2026-11-30"
+
+# ============================ Wrappers ============================
+
+[[wrapper]]
+key = "game-performance"
+label = "Game Performance (CachyOS)"
+kind = "plain"
+requires = "game-performance"
+pkg = "cachyos-settings"
+help = "CachyOS wrapper: performance power profile + gaming scheduler for the game's lifetime."
+details = "CachyOS's native gaming wrapper, the modern replacement for gamemoderun on CachyOS. Switches power-profiles-daemon to the 'performance' profile and activates the CachyOS sched-ext gaming scheduler (e.g. scx_lavd) for the duration of the game, restoring the previous settings on exit. Pick this over gamemoderun on CachyOS; don't stack both."
+example = "game-performance %command%"
+url = "https://wiki.cachyos.org/configuration/gaming/"
+
+[[wrapper]]
+key = "gamemoderun"
+label = "GameMode"
+kind = "plain"
+requires = "gamemoderun"
+pkg = "gamemode"
+help = "Feral GameMode: applies CPU governor / scheduling optimizations while gaming."
+details = "Feral GameMode daemon applies CPU governor, I/O priority, process niceness, and kernel scheduler optimizations while the game runs. Particularly beneficial for systems with Intel/AMD powersave governors that throttle performance; trades power savings for consistent FPS during gameplay."
+example = "gamemoderun %command%"
+url = "https://github.com/FeralInteractive/gamemode#requesting-gamemode"
+
+[[wrapper]]
+key = "mangohud"
+label = "MangoHud"
+kind = "plain"
+requires = "mangohud"
+pkg = "mangohud"
+help = "MangoHud: in-game FPS / frametime / temperature / load overlay."
+details = "Real-time performance overlay showing FPS, frame times, CPU/GPU temps, load percentages, and memory usage. Works with both Vulkan and OpenGL with minimal performance overhead. Highly configurable via MANGOHUD_CONFIG environment variable; use for gameplay monitoring or benchmarking."
+example = "mangohud %command%"
+url = "https://github.com/flightlessmango/MangoHud#normal-usage"
+
+[[wrapper]]
+key = "gamescope"
+label = "Gamescope"
+kind = "gamescope"
+default_value = "-f"
+requires = "gamescope"
+pkg = "gamescope"
+help = "Micro-compositor. Edit args, e.g. '-W 2560 -H 1440 -f -F fsr -r 144'."
+details = "Micro-compositor that runs games in a sandboxed Wayland session with optional upscaling (integer/FSR/NIS), frame rate limiting, and windowing control. Reduces latency via async compute and DRM direct flipping. Useful for exotic displays (ultrawide, multi-monitor) or isolating unstable games from the desktop."
+example = "gamescope -f -W 1920 -H 1080 -r 60 -- %command%"
+url = "https://github.com/ValveSoftware/gamescope#options"
+
+[[wrapper]]
+key = "prime-run"
+label = "PRIME Run (NVIDIA hybrid)"
+kind = "plain"
+order = 10
+gpu = "nvidia"
+requires = "prime-run"
+pkg = "nvidia-prime"
+help = "nvidia-prime: run the game on the NVIDIA dGPU instead of the iGPU (hybrid laptops)."
+details = "Script-alias from the nvidia-prime package that sets __NV_PRIME_RENDER_OFFLOAD=1, __GLX_VENDOR_LIBRARY_NAME=nvidia and __VK_LAYER_NV_optimus=NVIDIA_only for you, so you don't have to set all three by hand. Equivalent to enabling those env vars directly under Hybrid Graphics; use whichever you find more convenient, not both."
+example = "prime-run %command%"
+url = "https://wiki.cachyos.org/configuration/dual_gpu/"
+
+[[wrapper]]
+key = "dlss-swapper"
+label = "DLSS Swapper"
+kind = "plain"
+order = 40
+gpu = "nvidia"
+requires = "dlss-swapper"
+pkg = "cachyos-settings"
+help = "CachyOS wrapper: force the latest DLSS preset for SR, RR and frame gen, and update DLSS via NGX."
+details = "A small cachyos-settings script that exports DXVK-NVAPI driver-settings overrides (DXVK_NVAPI_DRS_NGX_DLSS_{SR,RR,FG}_OVERRIDE=on, render_preset_latest for SR and RR) plus PROTON_ENABLE_NGX_UPDATER=1, so games pick up the newest DLSS DLLs and use the latest transformer preset. Works with any Proton that ships DXVK-NVAPI. If the NGX updater misbehaves, use dlss-swapper-dll instead; don't stack it with your own DXVK_NVAPI_DRS_SETTINGS overrides for the same keys."
+example = "dlss-swapper %command%"
+url = "https://wiki.cachyos.org/configuration/gaming/"
+
+[[wrapper]]
+key = "dlss-swapper-dll"
+label = "DLSS Swapper (no NGX updater)"
+kind = "plain"
+order = 40
+gpu = "nvidia"
+requires = "dlss-swapper-dll"
+pkg = "cachyos-settings"
+help = "CachyOS wrapper: force the latest DLSS preset but skip the NGX DLL updater."
+details = "Same preset overrides as dlss-swapper (latest preset for super resolution, ray reconstruction and frame gen), without PROTON_ENABLE_NGX_UPDATER. The CachyOS wiki suggests it when dlss-swapper causes problems or when you replace nvngx_dlss.dll yourself (or let PROTON_DLSS_UPGRADE do it). Pick one of the two wrappers, not both."
+example = "dlss-swapper-dll %command%"
+url = "https://wiki.cachyos.org/configuration/gaming/"
+
+# ====================== Performance / Sync =======================
+
+[[env]]
+key = "PROTON_NO_NTSYNC"
+needs = ["ntsync"]
+category = "Performance / Sync"
+default_value = "1"
+values = ["1", "0"]
+help = "Disable kernel ntsync (on by default in Proton 11); set 1 to fall back to fsync/esync."
+details = "Kernel ntsync synchronization primitives are enabled by default in Proton 11 / proton-cachyos for faster game launch and execution. The old PROTON_USE_NTSYNC enable knob was removed; the only remaining toggle is PROTON_NO_NTSYNC. Set 1 to disable ntsync and fall back to fsync/esync — do this only if a game has compatibility issues with ntsync."
+example = "PROTON_NO_NTSYNC=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+[[env]]
+key = "PROTON_DXVK_GPLASYNC"
+category = "Performance / Sync"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: enable the gplasync DXVK fork to cut shader stutter (UNSAFE for anti-cheat)."
+details = "Swaps in CachyOS's gplasync DXVK fork, which compiles pipelines asynchronously to reduce shader-compilation stutter on first encounter. It can trip kernel-level anti-cheat, so do NOT use it in EAC/BattlEye multiplayer titles — prefer PROTON_DXVK_LOWLATENCY there. CachyOS-Proton only; mutually exclusive with the low-latency fork."
+example = "PROTON_DXVK_GPLASYNC=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "PROTON_NO_FSYNC"
+tier = "advanced"
+category = "Performance / Sync"
+default_value = "1"
+values = ["1", "0"]
+help = "Disable fsync (futex-based sync). Troubleshooting only."
+details = "Disables futex-based in-process synchronization primitives (fsync), which normally provides better performance than older sync methods. Automatically disabled on systems lacking FUTEX_WAIT_MULTIPLE kernel support; use only to troubleshoot games with fsync-related issues."
+example = "PROTON_NO_FSYNC=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+[[env]]
+key = "PROTON_FORCE_LARGE_ADDRESS_AWARE"
+tier = "advanced"
+category = "Performance / Sync"
+default_value = "1"
+values = ["1", "0"]
+help = "Force 32-bit games to use >2GB address space (fixes some crashes)."
+details = "Forces Wine to enable the LARGE_ADDRESS_AWARE flag for all 32-bit executables, allowing them to use more than 2GB of address space. Enabled by default in Proton and fixes crashes in games that require more memory than the 32-bit default limit allows."
+example = "PROTON_FORCE_LARGE_ADDRESS_AWARE=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+[[env]]
+key = "PROTON_HEAP_DELAY_FREE"
+tier = "advanced"
+category = "Performance / Sync"
+default_value = "1"
+values = ["1", "0"]
+help = "Delay heap frees to work around use-after-free bugs in some games."
+details = "Delays the freeing of heap memory to work around use-after-free bugs in some games that incorrectly access freed memory. Enabled by default to improve compatibility; disable only if a game has crashes or memory-related issues that are specifically caused by this workaround."
+example = "PROTON_HEAP_DELAY_FREE=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+[[env]]
+key = "PROTON_DXVK_LOWLATENCY"
+category = "Performance / Sync"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: use the low-latency DXVK fork for better frame pacing / input lag."
+details = "Swaps in CachyOS's low-latency DXVK fork, which adds frame-pacing improvements to reduce input lag. Helpful for fast-paced or competitive games; disable if you see artifacts or regressions. CachyOS-Proton only."
+example = "PROTON_DXVK_LOWLATENCY=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "LOW_LATENCY_LAYER"
+tier = "advanced"
+category = "Performance / Sync"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: enable the open-source low_latency_layer (Reflex-like latency reduction)."
+details = "Enables the open-source low_latency_layer, a vendor-neutral latency-reduction layer (similar in spirit to NVIDIA Reflex) added in proton-cachyos 11.0-20260519. Reduces render-queue latency in supported titles. Pair with DXVK_NVAPI_VKREFLEX for NVIDIA Reflex games."
+example = "LOW_LATENCY_LAYER=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "PROTON_VKD3D_LOWLATENCY"
+tier = "advanced"
+category = "Performance / Sync"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: enable the vkd3d-low-latency fork for better D3D12 frame pacing / input lag."
+details = "CachyOS-specific (added 11.0-20260703): swaps in the vkd3d-low-latency fork, giving hardware-agnostic low-latency frame pacing for D3D12 titles — the VKD3D counterpart to PROTON_DXVK_LOWLATENCY. It natively implements the NVIDIA Reflex API inside the translation layer (bypassing conversion into VK_NV_low_latency2) and adds advanced frame pacing via waitable DXGI swapchains to cut input lag; AMD users should check the upstream discussion for caveats first. Tune it with VKD3D_LOW_LATENCY_OFFSET. Disable if you see artifacts or regressions. CachyOS-Proton only."
+example = "PROTON_VKD3D_LOWLATENCY=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/CHANGELOG.md"
+
+[[env]]
+key = "ENABLE_LAYER_MESA_ANTI_LAG"
+tier = "advanced"
+gpu = "amd"
+category = "Performance / Sync"
+default_value = "1"
+values = ["1", "0"]
+help = "Mesa: enable AMD Anti-Lag 2 via RADV's open-source VK_AMD_anti_lag layer (Mesa 25.3+)."
+details = "Turns on VkLayer_MESA_anti_lag, the open-source implicit Vulkan layer implementing VK_AMD_anti_lag that RADV merged in Mesa 25.3. It paces the CPU so it doesn't get too far ahead of the GPU, cutting input latency similarly to AMD's proprietary Radeon Anti-Lag 2 on Windows. Needs Mesa 25.3 or newer; distinct from LOW_LATENCY_LAYER (a separate Reflex-like layer) — the two address the same goal via different mechanisms, so try one at a time rather than stacking them."
+example = "ENABLE_LAYER_MESA_ANTI_LAG=1 %command%"
+url = "https://docs.mesa3d.org/envvars.html"
+
+# ======================== Render backend ========================
+
+[[env]]
+key = "PROTON_USE_WINED3D"
+category = "Render backend"
+default_value = "1"
+values = ["1", "0"]
+help = "Use OpenGL-based wined3d instead of Vulkan DXVK/VKD3D. Rarely needed."
+details = "Forces Direct3D 9, 10, and 11 games to use the OpenGL-based wined3d renderer instead of the faster Vulkan-based DXVK. Useful for older integrated GPUs with poor Vulkan support, or as a last resort if a game has rendering bugs with DXVK."
+example = "PROTON_USE_WINED3D=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md#runtime-config-options"
+
+[[env]]
+key = "PROTON_NO_D3D12"
+tier = "advanced"
+category = "Render backend"
+default_value = "1"
+values = ["1", "0"]
+help = "Disable VKD3D-Proton (D3D12). Forces D3D11 path where possible."
+details = "Disables Direct3D 12 support (vkd3d-proton) and forces affected games to use the D3D11 rendering path instead. This can work around D3D12-specific bugs, but may reduce performance or change visual quality in some titles."
+example = "PROTON_NO_D3D12=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md#runtime-config-options"
+
+[[env]]
+key = "PROTON_NO_D3D11"
+tier = "advanced"
+category = "Render backend"
+default_value = "1"
+values = ["1", "0"]
+help = "Disable DXVK for D3D11."
+details = "Disables Direct3D 11 support via DXVK; affected games fall back to the D3D9 rendering path instead. Useful for D3D11 games that have compatibility issues with DXVK but run correctly under wined3d or DXVK's D3D9 path."
+example = "PROTON_NO_D3D11=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md#runtime-config-options"
+
+[[env]]
+key = "PROTON_NO_D3D10"
+tier = "advanced"
+category = "Render backend"
+default_value = "1"
+values = ["1", "0"]
+help = "Disable DXVK for D3D10."
+details = "Disables Direct3D 10 and DXGI support (both required together); games that request D3D10 will fall back to D3D9 instead. Rarely needed, but can work around D3D10-specific compatibility issues in legacy or niche titles."
+example = "PROTON_NO_D3D10=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md#runtime-config-options"
+
+[[env]]
+key = "PROTON_NO_D3D9"
+tier = "advanced"
+category = "Render backend"
+default_value = "1"
+values = ["1", "0"]
+help = "Disable DXVK for D3D9 (falls back to wined3d)."
+details = "Disables Direct3D 9 support, forcing those games to use the OpenGL-based wined3d fallback path instead of DXVK. Enable only if a D3D9 game exhibits rendering or performance issues with DXVK but works with wined3d."
+example = "PROTON_NO_D3D9=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md#runtime-config-options"
+
+[[env]]
+key = "PROTON_DXVK_D3D8"
+tier = "advanced"
+category = "Render backend"
+default_value = "1"
+values = ["1", "0"]
+help = "Use DXVK's native d3d8 implementation for Direct3D 8 games."
+details = "Routes Direct3D 8 games through DXVK's native d3d8.dll instead of the d3d8-to-d3d9 wrapper, improving compatibility and performance for older titles. Enable for DX8-era games that misbehave on the default path."
+example = "PROTON_DXVK_D3D8=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+[[env]]
+key = "PROTON_DXVK_SAREK"
+tier = "advanced"
+category = "Render backend"
+default_value = "auto"
+values = ["auto", "1", "0"]
+help = "CachyOS: dxvk-sarek fork for older GPUs lacking Vulkan 1.3 (auto/1/0)."
+details = "Replaces DXVK with the dxvk-sarek fork, which targets older GPUs (Vulkan 1.1-1.2) that don't properly support Vulkan 1.3. As of 11.0-20260602 it accepts 'auto' (the default — fall back to sarek only when the GPU lacks Vulkan 1.3), '1' (force on), or '0' (force off). Set 1 if a game fails to start with a Vulkan 1.3 / feature-level error on legacy hardware. Sarek compiles shaders asynchronously by default (see DXVK_SHADER_COMPILATION_METHOD), which upstream warns against in anti-cheat / multiplayer games. CachyOS-Proton only."
+example = "PROTON_DXVK_SAREK=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "PROTON_D7VK_DDRAW"
+tier = "advanced"
+category = "Render backend"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: use D7VK's ddraw.dll for DirectX 7-or-lower games."
+details = "Provides a Vulkan-backed ddraw.dll (D7VK) for very old DirectX 7-and-earlier games, improving rendering over Wine's builtin. Enable for retro titles with 2D / early-3D rendering issues. CachyOS-Proton only."
+example = "PROTON_D7VK_DDRAW=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "FNA3D_FORCE_DRIVER"
+tier = "advanced"
+category = "Render backend"
+default_value = "D3D11"
+values = ["D3D11", "Vulkan", "OpenGL"]
+help = "Force the FNA3D backend for FNA/XNA games (set D3D11 to route through DXVK)."
+details = "FNA-based games (many indie titles — Stardew Valley, Celeste, Terraria, FEZ) render through FNA3D, which normally picks Vulkan. Setting D3D11 routes FNA through Wine's d3d11 → DXVK instead, which can fix rendering glitches, black screens, or crashes on drivers where FNA3D's own Vulkan path misbehaves. Leave unset for the default auto-selection; only override for a misbehaving FNA game."
+example = "FNA3D_FORCE_DRIVER=D3D11 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md#runtime-config-options"
+
+# ============= NVIDIA  +  Hybrid Graphics  +  Upscaling/frame-gen ===========
+# Three categories, deliberately: every upscaler knob used to live under a
+# heading called "NVIDIA / Upscaling", so an AMD user navigating to their
+# FSR options landed on a nav row labelled NVIDIA — with the actual NVIDIA
+# entries hidden by the `gpu` filter, the label described nothing on screen.
+# Hybrid Graphics is split out for the same reason: DRI_PRIME and
+# VK_DRIVER_FILES matter just as much on AMD/Intel Mesa hybrid laptops, so
+# they don't belong filed under a heading an AMD user would skip past.
+
+[[env]]
+key = "PROTON_DISABLE_NVAPI"
+tier = "advanced"
+gpu = "nvidia"
+category = "NVIDIA"
+default_value = "1"
+values = ["1", "0"]
+help = "Disable NVIDIA's NVAPI GPU support library (on by default; troubleshooting only)."
+details = "NVAPI (via DXVK-NVAPI) is enabled automatically on NVIDIA GPUs, giving games access to DLSS Super Resolution, Reflex, and other NVIDIA-specific features. Set this to disable it — useful only if a game crashes or misbehaves specifically because of NVAPI being present. This replaced the older opt-in PROTON_ENABLE_NVAPI naming; the real Proton 11.0 toggle is opt-out."
+example = "PROTON_DISABLE_NVAPI=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+[[env]]
+key = "PROTON_FORCE_NVAPI"
+tier = "advanced"
+gpu = "nvidia"
+category = "NVIDIA"
+default_value = "1"
+values = ["1", "0"]
+help = "Force NVAPI on even when Proton's own heuristics would normally disable it."
+details = "Forces NVAPI to load even in situations where Proton's detection would otherwise disable it (e.g. an unusual or unrecognized NVIDIA driver setup). Internally also relaxes DXVK-NVAPI's driver-version/allow-other-drivers checks. Advanced troubleshooting toggle for NVAPI-dependent features (DLSS, Reflex) that fail to activate despite a genuine NVIDIA GPU."
+example = "PROTON_FORCE_NVAPI=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+[[env]]
+key = "DXVK_ENABLE_NVAPI"
+gpu = "nvidia"
+category = "NVIDIA"
+default_value = "1"
+values = ["1", "0"]
+help = "Let DXVK expose NVAPI (NVAPI is on by default on NVIDIA)."
+details = "Tells DXVK to expose NVAPI entry points to games. This variable specifically controls whether DXVK disables its internal nvapiHack (a compatibility workaround), allowing the full DXVK-NVAPI implementation to be used. Enable (1) for NVAPI game support; disable (0) only for troubleshooting. Has no effect if NVAPI itself is turned off via PROTON_DISABLE_NVAPI."
+example = "DXVK_ENABLE_NVAPI=1 %command%"
+url = "https://github.com/doitsujin/dxvk/blob/master/README.md"
+
+[[env]]
+key = "PROTON_HIDE_NVIDIA_GPU"
+tier = "advanced"
+gpu = "nvidia"
+category = "NVIDIA"
+default_value = "1"
+values = ["1", "0"]
+help = "Hide the NVIDIA GPU from the game (forces fallback paths)."
+details = "Forces the game to report the GPU as AMD instead of NVIDIA, causing the game to use fallback rendering paths instead of NVIDIA-specific code. Useful for troubleshooting when games have Windows-only NVIDIA driver dependencies that break on Linux, or when NVIDIA-specific paths are causing crashes. Enable only if the game runs better without NVIDIA detection."
+example = "PROTON_HIDE_NVIDIA_GPU=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+[[env]]
+key = "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP"
+tier = "advanced"
+gpu = "nvidia"
+category = "NVIDIA"
+default_value = "1"
+values = ["1", "0"]
+help = "Skip the NVIDIA driver's periodic shader-disk-cache cleanup (stops it evicting cached shaders)."
+details = "The proprietary NVIDIA driver periodically prunes its on-disk shader cache; this skips that cleanup pass so compiled shaders stick around instead of being evicted and silently recompiled (with the stutter that entails) later. Purely an NVIDIA driver knob, no relation to DXVK_SHADER_CACHE."
+example = "__GL_SHADER_DISK_CACHE_SKIP_CLEANUP=1 %command%"
+url = "https://wiki.cachyos.org/configuration/gaming/"
+
+[[env]]
+key = "DXVK_NVAPI_VKREFLEX"
+gpu = "nvidia"
+category = "NVIDIA"
+default_value = "1"
+values = ["1", "0"]
+help = "Enable DXVK-NVAPI's Vulkan Reflex layer (NVIDIA Reflex in Vulkan games)."
+details = "Turns on DXVK-NVAPI's Vulkan Reflex layer so NVIDIA Reflex low-latency works in Vulkan/DXVK titles. Requires an NVIDIA GPU with NVAPI active (the default; don't set PROTON_DISABLE_NVAPI). Reduces input latency in supported games."
+example = "DXVK_NVAPI_VKREFLEX=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "DXVK_NVAPI_DRS_SETTINGS"
+tier = "advanced"
+gpu = "nvidia"
+category = "NVIDIA"
+default_value = ""
+help = "Override individual NVIDIA driver settings DXVK-NVAPI reports, comma-separated key=value pairs."
+details = "Pushes arbitrary NVIDIA Driver Settings (DRS) values through DXVK-NVAPI without a vendor control panel, as a comma-separated 'setting=value' list — settings can be a numeric ID (optionally hex, 0x-prefixed) or a known name such as NGX_DLSS_OVERRIDE / NGX_DLSS_SR_MODE. PROTON_DLSS_UPGRADE already sets this to its own latest-preset value unless you override it yourself here."
+example = "DXVK_NVAPI_DRS_SETTINGS=NGX_DLSS_SR_MODE=1 %command%"
+url = "https://github.com/jp7677/dxvk-nvapi/blob/master/README.md"
+
+[[env]]
+key = "__GL_SHADER_DISK_CACHE_SIZE"
+tier = "advanced"
+gpu = "nvidia"
+category = "NVIDIA"
+default_value = "12000000000"
+help = "Raise the NVIDIA driver's on-disk shader cache size limit (bytes; default here is 12GB)."
+details = "Caps how large the proprietary NVIDIA driver's on-disk shader cache is allowed to grow, in bytes. The driver's own default limit is comparatively small and starts evicting old entries once it's full — raising this (e.g. to 12000000000 for 12GB) keeps more compiled shaders cached across sessions, cutting recompile stutter on shader-heavy games. Companion to __GL_SHADER_DISK_CACHE_SKIP_CLEANUP; NVIDIA-driver-level, unrelated to DXVK_SHADER_CACHE_PATH."
+example = "__GL_SHADER_DISK_CACHE_SIZE=12000000000 %command%"
+url = "https://wiki.cachyos.org/configuration/gaming/"
+
+[[env]]
+key = "PROTON_NVIDIA_LIBS"
+tier = "advanced"
+gpu = "nvidia"
+category = "NVIDIA"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: enable alternative NVIDIA libraries (PhysX, CUDA, NVENC, etc.)."
+details = "Enables CachyOS's alternative implementations of NVIDIA libraries (nvcuda, nvenc, PhysX, etc.) for hardware acceleration in games that need them. Use for titles relying on GPU PhysX or NVENC. Pair with PROTON_NVIDIA_LIBS_NO_32BIT on RTX 4000/5000-series cards if 32-bit games crash. CachyOS-Proton only."
+example = "PROTON_NVIDIA_LIBS=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "PROTON_NVIDIA_LIBS_NO_32BIT"
+tier = "advanced"
+gpu = "nvidia"
+category = "NVIDIA"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: with PROTON_NVIDIA_LIBS, load only the 64-bit alt NVIDIA libraries."
+details = "Companion to PROTON_NVIDIA_LIBS: restricts the alternative NVIDIA library implementations to their 64-bit versions only. Fixes bad performance or crashes in 32-bit games on RTX 4000/5000-series GPUs when PROTON_NVIDIA_LIBS is enabled. Has no effect on its own — set alongside PROTON_NVIDIA_LIBS=1. CachyOS-Proton only."
+example = "PROTON_NVIDIA_LIBS=1 PROTON_NVIDIA_LIBS_NO_32BIT=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "PROTON_NVIDIA_NVML"
+tier = "advanced"
+gpu = "nvidia"
+category = "NVIDIA"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: alternative nvml.dll (GPU telemetry). On by default; set 0 to disable."
+details = "Enables CachyOS's alternative nvml.dll so games/overlays that query NVIDIA GPU telemetry (clocks, temps, utilization) work under Proton. Enabled by default for NVIDIA GPUs; set 0 to disable if a game misbehaves when NVML is present. CachyOS-Proton only."
+example = "PROTON_NVIDIA_NVML=0 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "PROTON_NVIDIA_NVCUDA"
+tier = "advanced"
+gpu = "nvidia"
+category = "NVIDIA"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: enable only the alternative nvcuda.dll (CUDA) without the rest of PROTON_NVIDIA_LIBS."
+details = "Loads just CachyOS's alternative nvcuda.dll so games/tools that need CUDA (e.g. GPU PhysX, some AI/compute features) work, without pulling in the whole PROTON_NVIDIA_LIBS bundle. Use this when only CUDA is required and enabling all the alt libraries causes regressions. CachyOS-Proton only."
+example = "PROTON_NVIDIA_NVCUDA=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "PROTON_NVIDIA_NVENC"
+tier = "advanced"
+gpu = "nvidia"
+category = "NVIDIA"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: enable only the alternative NVENC libraries (hardware video encode)."
+details = "Loads just CachyOS's alternative NVENC (nvEncodeAPI) libraries so in-game recording/streaming that offloads H.264/HEVC/AV1 encoding to the NVIDIA GPU works under Proton, without the full PROTON_NVIDIA_LIBS bundle. Useful with Steam's game recording or an in-prefix encoder. CachyOS-Proton only."
+example = "PROTON_NVIDIA_NVENC=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "PROTON_NVIDIA_NVOPTIX"
+tier = "advanced"
+gpu = "nvidia"
+category = "NVIDIA"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: enable only the alternative nvoptix.dll (OptiX ray-tracing denoiser)."
+details = "Loads just CachyOS's alternative nvoptix.dll, giving games/tools access to NVIDIA's OptiX ray-tracing and AI denoiser without the full PROTON_NVIDIA_LIBS bundle. Niche — only a handful of titles use OptiX directly. CachyOS-Proton only."
+example = "PROTON_NVIDIA_NVOPTIX=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+# ========================= Hybrid Graphics ========================
+
+[[env]]
+key = "__NV_PRIME_RENDER_OFFLOAD"
+tier = "advanced"
+gpu = "nvidia"
+category = "Hybrid Graphics"
+default_value = "1"
+values = ["1", "0"]
+help = "PRIME render offload: run the game on the NVIDIA dGPU (hybrid laptops)."
+details = "Enables NVIDIA GPU offloading on hybrid laptops with both integrated and discrete NVIDIA graphics. When set to 1, the game will run exclusively on the NVIDIA dGPU instead of the integrated GPU, providing significantly better performance. Pair with __GLX_VENDOR_LIBRARY_NAME=nvidia and, for some DX12 titles, __VK_LAYER_NV_optimus=NVIDIA_only — or use the PRIME Run wrapper, which sets all three for you."
+example = "__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia %command%"
+url = "https://wiki.cachyos.org/configuration/dual_gpu/"
+
+[[env]]
+key = "__GLX_VENDOR_LIBRARY_NAME"
+tier = "advanced"
+gpu = "nvidia"
+category = "Hybrid Graphics"
+default_value = "nvidia"
+help = "PRIME offload GLX vendor; set with __NV_PRIME_RENDER_OFFLOAD on hybrid GPUs."
+details = "Sets the OpenGL/GLX library vendor when using NVIDIA PRIME render offload on hybrid systems. Should typically be set to 'nvidia' when using __NV_PRIME_RENDER_OFFLOAD=1. This tells the system to use NVIDIA's GLX implementation instead of other vendors, ensuring proper GPU routing for OpenGL-based games."
+example = "__GLX_VENDOR_LIBRARY_NAME=nvidia %command%"
+url = "https://wiki.cachyos.org/configuration/dual_gpu/"
+
+[[env]]
+key = "__VK_LAYER_NV_optimus"
+tier = "advanced"
+gpu = "nvidia"
+category = "Hybrid Graphics"
+default_value = "NVIDIA_only"
+values = ["NVIDIA_only"]
+help = "Vulkan-side PRIME offload hint, alongside __NV_PRIME_RENDER_OFFLOAD, for Vulkan/D3D12 titles."
+details = "Completes the PRIME offload trio for Vulkan and D3D12 (VKD3D) games specifically: __NV_PRIME_RENDER_OFFLOAD and __GLX_VENDOR_LIBRARY_NAME cover GLX/OpenGL, this one tells the Vulkan loader to prefer the NVIDIA ICD. If a DX12 game still picks the iGPU with prime-run, also try VK_DRIVER_FILES pointed at the NVIDIA ICD JSON directly."
+example = "__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only %command%"
+url = "https://wiki.cachyos.org/configuration/dual_gpu/"
+
+[[env]]
+key = "DRI_PRIME"
+gpu = "amd"
+category = "Hybrid Graphics"
+default_value = "1"
+values = ["1", "0"]
+help = "Mesa PRIME offload: run on the discrete GPU on open-driver hybrid systems (AMD/Intel/Nouveau)."
+details = "The DRI_PRIME equivalent of NVIDIA's PRIME offload trio, for hybrid systems where both GPUs use open Mesa drivers — AMD iGPU + AMD dGPU, AMD/Intel + Nouveau, etc. No extra configuration is needed beyond this variable; unlike the proprietary NVIDIA path there's no separate GLX/Vulkan vendor variable to set."
+example = "DRI_PRIME=1 %command%"
+url = "https://wiki.cachyos.org/configuration/dual_gpu/"
+
+[[env]]
+key = "VK_DRIVER_FILES"
+tier = "advanced"
+category = "Hybrid Graphics"
+default_value = ""
+help = "Force a specific Vulkan ICD JSON — pin the dGPU when prime-run doesn't stick, or force the iGPU for battery life."
+details = "Points the Vulkan loader at one or more ICD (Installable Client Driver) JSON files directly, colon-separated, bypassing normal device enumeration. Two common uses: (1) some DX12/VKD3D titles ignore prime-run's offload hint, so pointing this at the NVIDIA ICD forces the dGPU; (2) the opposite — pointing it at the integrated GPU's ICD (e.g. radeon_icd) runs a game on the iGPU for better battery life and less fan noise on a lighter title."
+example = "VK_DRIVER_FILES=/usr/share/vulkan/icd.d/radeon_icd.x86_64.json:/usr/share/vulkan/icd.d/radeon_icd.i686.json %command%"
+url = "https://wiki.cachyos.org/configuration/dual_gpu/"
+
+# ====================== Upscaling & frame-gen =====================
+
+[[env]]
+key = "PROTON_DLSS_UPGRADE"
+gpu = "nvidia"
+category = "Upscaling & frame-gen"
+default_value = "1"
+values = ["1", "0"]
+help = "Auto-upgrade the game's DLSS DLL to the latest version."
+details = "Automatically downloads and installs the latest available nvngx_dlss(d|g).dll for a game, replacing the bundled version. This ensures you get performance improvements and bug fixes from newer DLSS versions without waiting for game updates. Set to a specific version (e.g., '310.2') to pin one, or '1' for the latest; also sets DXVK_NVAPI_DRS_SETTINGS to the latest preset unless you override it yourself."
+example = "PROTON_DLSS_UPGRADE=310.2 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/CHANGELOG.md"
+
+[[env]]
+key = "PROTON_DLSS_INDICATOR"
+gpu = "nvidia"
+category = "Upscaling & frame-gen"
+default_value = "1"
+values = ["1", "0"]
+help = "Show the DLSS overlay indicator (confirms DLSS version in use)."
+details = "Shows an overlay indicator in the bottom-left corner of the screen displaying which version of DLSS is active in the game. Useful for confirming that DLSS is enabled and which version is running. The indicator appears automatically without any additional configuration beyond setting this to 1."
+example = "PROTON_DLSS_INDICATOR=1 %command%"
+url = "https://github.com/jp7677/dxvk-nvapi/blob/master/README.md"
+
+[[env]]
+key = "PROTON_FSR4_UPGRADE"
+gpu = "amd"
+needs = ["fsr4"]
+recommended_for = ["rdna3", "rdna4"]
+category = "Upscaling & frame-gen"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: upgrade the game's FSR to FSR 4 (accepts 4.0.0 / 4.1.1). Works on RDNA3 & RDNA4."
+details = "CachyOS-specific: automatically upgrades AMD FidelityFX Super Resolution to FSR 4, improving image quality and scaling. As of 11.0-20260702 the required amdxcffx64.dll is always copied in, so this only accepts '4.0.0' or '4.1.1' (or '1' for the latest) by default; with PROTON_USE_OPTISCALER enabled it accepts the same wider version range as PROTON_FFX4_UPGRADE. The separate PROTON_FSR4_RDNA3_UPGRADE knob was removed — this variable now covers both RDNA3 and RDNA4 (pair with PROTON_MLFG_UPGRADE for frame generation)."
+example = "PROTON_FSR4_UPGRADE=4.1.1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/CHANGELOG.md"
+
+[[env]]
+key = "PROTON_FFX4_UPGRADE"
+gpu = "amd"
+needs = ["fsr4"]
+category = "Upscaling & frame-gen"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: FidelityFX 4 auto-upgrade (newer naming; use latest or pin a version)."
+details = "CachyOS-specific: controls the FidelityFX SDK dll version under the newer FFX naming scheme (companion to PROTON_FFX3_UPGRADE). Since 11.0-20260702 the amdxcffx64.dll is always copied in, so this and PROTON_FSR4_UPGRADE both work without OptiScaler; with PROTON_USE_OPTISCALER enabled, PROTON_FSR4_UPGRADE also gains the ability to set this same version. Set '1' for the latest or a version string to pin one. CachyOS-Proton only."
+example = "PROTON_FFX4_UPGRADE=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "PROTON_XESS_UPGRADE"
+category = "Upscaling & frame-gen"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: auto-upgrade Intel XeSS to the latest version."
+details = "CachyOS-specific: automatically downloads and installs the latest available Intel XeSS upscaling DLL for a game. Intel XeSS provides AI-powered upscaling similar to DLSS, optimized for Intel Arc GPUs but also compatible with other architectures. Enable (1) to get the latest version improvements and bug fixes."
+example = "PROTON_XESS_UPGRADE=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/CHANGELOG.md"
+
+[[env]]
+key = "PROTON_FFX3_UPGRADE"
+gpu = "amd"
+needs = ["fsr4"]
+category = "Upscaling & frame-gen"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: upgrade a game's FSR to FSR 3.1 (adds frame generation). Was PROTON_FSR3_UPGRADE."
+details = "Replaces a game's bundled AMD FSR with FSR 3.1, adding frame generation and improved upscaling where supported. Renamed from PROTON_FSR3_UPGRADE in 11.0-20260702 (you shouldn't need this under normal circumstances). Use as a stepping stone when a game can't run FSR 4. CachyOS-Proton only."
+example = "PROTON_FFX3_UPGRADE=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "PROTON_FSR4_INDICATOR"
+gpu = "amd"
+needs = ["fsr4"]
+category = "Upscaling & frame-gen"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: show the FSR 4 watermark (top-left) to confirm it's active."
+details = "Displays an FSR 4 watermark in the top-left corner so you can confirm the FSR4 upgrade is actually running — shorthand for setting FSR_WATERMARK=1 and FSR_FG_WATERMARK=1 directly. Purely diagnostic; turn it off once verified. CachyOS-Proton only."
+example = "PROTON_FSR4_INDICATOR=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "PROTON_MLFG_UPGRADE"
+gpu = "amd"
+needs = ["fsr4"]
+recommended_for = ["rdna3", "rdna4"]
+category = "Upscaling & frame-gen"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: enable AMD multi-frame generation (needs amdxcffx64.dll >= 4.0.3)."
+details = "Enables AMD multi-frame generation (MLFG) when the game's amdxcffx64.dll is >= 4.0.3; it is auto-enabled alongside FSR4 upgrades. Boosts perceived framerate via generated frames on supported AMD hardware. On RDNA3 it uses 'redstone' frame generation and additionally requires DXIL_SPIRV_CONFIG=wmma_rdna3_workaround. CachyOS-Proton only."
+example = "PROTON_MLFG_UPGRADE=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "DXIL_SPIRV_CONFIG"
+gpu = "amd"
+needs = ["rdna3"]
+recommended_for = ["rdna3"]
+category = "Upscaling & frame-gen"
+default_value = "wmma_rdna3_workaround"
+values = ["wmma_rdna3_workaround"]
+help = "CachyOS: RDNA3 workaround required for FSR4 multi-frame generation (MLFG)."
+details = "Applies the 'wmma_rdna3_workaround' to the DXIL→SPIR-V translation, which RDNA3 cards need in order to run FSR4 multi-frame generation (PROTON_MLFG_UPGRADE). Set this alongside PROTON_MLFG_UPGRADE=1 on RDNA3; it is unnecessary on RDNA4. CachyOS-Proton only."
+example = "PROTON_MLFG_UPGRADE=1 DXIL_SPIRV_CONFIG=wmma_rdna3_workaround %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/CHANGELOG.md"
+
+[[env]]
+key = "PROTON_USE_OPTISCALER"
+category = "Upscaling & frame-gen"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: auto-inject OptiScaler to swap/force upscalers (DLSS/FSR/XeSS)."
+details = "Automatically injects OptiScaler, which lets you replace or force a game's upscaler (e.g. expose FSR/XeSS where only DLSS exists, or vice-versa). Pair with PROTON_OPTISCALER_NAME to choose the injected DLL. CachyOS-Proton only (added 11.0-20260506)."
+example = "PROTON_USE_OPTISCALER=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "PROTON_OPTISCALER_NAME"
+category = "Upscaling & frame-gen"
+default_value = "dxgi.dll"
+values = ["dxgi.dll", "d3d12.dll", "dbghelp.dll"]
+help = "CachyOS: which DLL OptiScaler injects as (default dxgi.dll)."
+details = "Controls which proxy DLL OptiScaler hooks through. Try d3d12.dll or dbghelp.dll if dxgi.dll injection fails or conflicts with the game. Only meaningful with PROTON_USE_OPTISCALER=1."
+example = "PROTON_USE_OPTISCALER=1 PROTON_OPTISCALER_NAME=d3d12.dll %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "PROTON_OPTISCALER_CONFIG"
+category = "Upscaling & frame-gen"
+default_value = ""
+help = "CachyOS: write OptiScaler.ini settings inline, e.g. 'Upscalers.Dx12Upscaler=fsr31'."
+details = "Pushes arbitrary OptiScaler.ini settings without editing the file by hand, as a semicolon-separated list of '{section}.{option}={value}' entries. Use it to pin the substitute upscaler or tune quality once OptiScaler is injected. 'Plugins.LoadAsiPlugins=true' loads the OptiPatcher.asi that ships in Proton's OptiScaler payload, which unlocks DLSS/XeSS menus on AMD/Intel in the games it supports without GPU spoofing. Only meaningful with PROTON_USE_OPTISCALER=1. CachyOS-Proton only (added 11.0-20260601)."
+example = "PROTON_USE_OPTISCALER=1 PROTON_OPTISCALER_CONFIG='Upscalers.Dx12Upscaler=fsr31;FSR.UpscaleRatio=2.0' %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "PROTON_OPTISCALER_STREAMLINE"
+tier = "advanced"
+category = "Upscaling & frame-gen"
+default_value = "1"
+values = ["1"]
+help = "CachyOS: have OptiScaler also download the Streamline SDK files."
+details = "Makes the OptiScaler setup fetch NVIDIA Streamline SDK files in addition to its normal payload. The proton-cachyos changelog calls it a manual option that is not relevant yet, so leave it off unless a game's OptiScaler guide asks for Streamline DLLs. Only meaningful with PROTON_USE_OPTISCALER=1. CachyOS-Proton only (added 11.0-20261014)."
+example = "PROTON_USE_OPTISCALER=1 PROTON_OPTISCALER_STREAMLINE=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/CHANGELOG.md"
+
+# ===================== Display / Wayland / HDR ====================
+
+[[env]]
+key = "PROTON_ENABLE_WAYLAND"
+needs = ["wayland"]
+category = "Display / Wayland / HDR"
+default_value = "1"
+values = ["1", "0"]
+help = "Run on the native Wayland driver (no XWayland). Enables HDR without gamescope."
+details = "Enables native Wayland driver support (winewayland.drv) instead of XWayland, allowing games to run natively on Wayland compositors. This is experimental and work-in-progress; expect potential issues with Steam Overlay, Steam Input, and some launchers (which may display as white windows). Benefits include HDR support without gamescope and improved latency/frame pacing on compatible systems. (PROTON_USE_WAYLAND is an accepted alias.)"
+example = "PROTON_ENABLE_WAYLAND=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md#runtime-config-options"
+
+[[env]]
+key = "PROTON_WAYLAND_MONITOR"
+tier = "advanced"
+needs = ["wayland"]
+category = "Display / Wayland / HDR"
+default_value = ""
+help = "Pin the game to a specific Wayland output, e.g. 'DP-3'."
+details = "Pins a game window to a specific Wayland output/monitor by name (e.g., 'DP-3', 'HDMI-1'). Useful for multi-monitor setups to force the game to run on a particular display. Leave empty to allow automatic selection based on which monitor is most likely primary."
+example = "PROTON_WAYLAND_MONITOR=DP-3 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md#runtime-config-options"
+
+[[env]]
+key = "ENABLE_GAMESCOPE_WSI"
+category = "Display / Wayland / HDR"
+default_value = "1"
+values = ["1", "0"]
+help = "Use the gamescope WSI layer for better presentation when running under gamescope."
+details = "Uses the gamescope WSI (Window System Integration) layer for improved presentation and synchronization when running a game under gamescope. Enhances frame pacing and reduces latency in gamescope sessions; has no effect when not using gamescope."
+example = "ENABLE_GAMESCOPE_WSI=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md#runtime-config-options"
+
+[[env]]
+key = "DXVK_HDR"
+needs = ["hdr"]
+category = "Display / Wayland / HDR"
+default_value = "1"
+values = ["1", "0"]
+help = "Enable HDR output (the modern switch; PROTON_ENABLE_HDR was removed)."
+details = "Enables HDR for DXVK/VKD3D games. Requires an HDR-capable display plus either gamescope with --hdr-enabled or PROTON_ENABLE_WAYLAND=1. This is the current HDR toggle; recent proton-cachyos also auto-detects HDR (force off with DXVK_NO_HDR=1). The old PROTON_ENABLE_HDR alias has been removed."
+example = "PROTON_ENABLE_WAYLAND=1 DXVK_HDR=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "ENABLE_HDR_WSI"
+gpu = "nvidia"
+needs = ["hdr"]
+category = "Display / Wayland / HDR"
+default_value = "1"
+values = ["1", "0"]
+help = "Enable the HDR WSI layer — needed for HDR on older NVIDIA drivers."
+details = "Turns on the HDR Window System Integration layer, which older NVIDIA drivers require before DXVK_HDR output will work. Set alongside DXVK_HDR=1 if HDR won't engage on an NVIDIA GPU; unnecessary on recent drivers and on AMD/Intel. Requires an HDR-capable display."
+example = "DXVK_HDR=1 ENABLE_HDR_WSI=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "DXVK_NO_HDR"
+tier = "advanced"
+category = "Display / Wayland / HDR"
+default_value = "1"
+values = ["1", "0"]
+help = "Force-disable HDR if it gets auto-enabled."
+details = "Forcefully disables HDR output even when it would otherwise be auto-detected and enabled. Use when automatic HDR causes washed-out or incorrect colors on your game or display."
+example = "DXVK_NO_HDR=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "WINE_FULLSCREEN_INTEGER_SCALING"
+tier = "advanced"
+category = "Display / Wayland / HDR"
+default_value = "1"
+values = ["1", "0"]
+help = "Integer-scale fullscreen for sharp, pixel-perfect upscaling."
+details = "Enables integer scaling for fullscreen games so low-resolution output is scaled by whole numbers, keeping pixels crisp (ideal for pixel-art / retro titles). No effect when the game's resolution already matches the display."
+example = "WINE_FULLSCREEN_INTEGER_SCALING=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+[[env]]
+key = "WINE_USE_KWIN_HACKS"
+tier = "advanced"
+needs = ["kde"]
+category = "Display / Wayland / HDR"
+default_value = "1"
+values = ["1", "0"]
+help = "Enable KDE/KWin-specific windowing hacks for smoother Wayland/X11."
+details = "Turns on KDE Plasma (KWin) specific windowing workarounds that improve fullscreen and window-focus behavior under Wayland or X11. Useful on Plasma desktops where games misbehave with fullscreen toggling."
+example = "WINE_USE_KWIN_HACKS=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+[[env]]
+key = "WINE_DISABLE_VULKAN_OPWR"
+tier = "advanced"
+category = "Display / Wayland / HDR"
+default_value = "1"
+values = ["1", "0"]
+help = "Disable Vulkan other-process window rendering to fix some Wayland rendering glitches."
+details = "Disables Wine's Vulkan 'other process window rendering' (OPWR) path, which can cause black or flickering windows for child-process/overlay surfaces under Wayland. Enable if a game (or its launcher) renders nothing or flickers when running with PROTON_ENABLE_WAYLAND=1."
+example = "PROTON_ENABLE_WAYLAND=1 WINE_DISABLE_VULKAN_OPWR=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+# =========================== Anti-cheat ==========================
+
+[[env]]
+key = "PROTON_EAC_RUNTIME"
+category = "Anti-cheat"
+default_value = "1"
+values = ["1", "0"]
+help = "Toggle the bundled Easy Anti-Cheat runtime."
+details = "Controls whether Proton's bundled Easy Anti-Cheat (EAC) runtime is enabled for games that use EAC protection. Setting to 0 disables the bundled EAC, which may cause anti-cheat to fail on EAC-protected games. Only disable if you're troubleshooting EAC compatibility issues or using a system-wide EAC installation."
+example = "PROTON_EAC_RUNTIME=0 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+[[env]]
+key = "PROTON_BATTLEYE_RUNTIME"
+category = "Anti-cheat"
+default_value = "1"
+values = ["1", "0"]
+help = "Toggle the bundled BattlEye runtime."
+details = "Controls whether Proton's bundled BattlEye runtime is enabled for games that use BattlEye anti-cheat protection. Setting to 0 disables the bundled BattlEye, which may cause anti-cheat to fail on BattlEye-protected games. Only disable if you're troubleshooting BattlEye compatibility issues or using a system-wide BattlEye installation."
+example = "PROTON_BATTLEYE_RUNTIME=0 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+# ============================== DXVK =============================
+
+[[env]]
+key = "DXVK_HUD"
+category = "DXVK"
+default_value = "fps"
+values = ["fps", "full", "compiler", "1", "0"]
+help = "Built-in DXVK overlay, e.g. 'fps', 'full', 'compiler'."
+details = "Displays an in-game overlay with performance and debugging information. Can show FPS, frame times, GPU memory, shader compilation activity, and other metrics. Accepts comma-separated values like 'fps', 'full' (all elements), 'compiler', or '1' (shorthand for devinfo+fps)."
+example = "DXVK_HUD=fps,memory %command%"
+url = "https://github.com/doitsujin/dxvk/blob/master/README.md#hud"
+
+[[env]]
+key = "DXVK_CONFIG_FILE"
+tier = "advanced"
+category = "DXVK"
+default_value = ""
+help = "Path to a dxvk.conf for per-game DXVK tuning."
+details = "Specifies a path to a dxvk.conf configuration file for per-game DXVK tuning. This file allows detailed control over rendering behavior without environment variables. Paths are relative to the game working directory unless absolute."
+example = "DXVK_CONFIG_FILE=/home/user/.config/dxvk/myconfig.conf %command%"
+url = "https://github.com/doitsujin/dxvk/blob/master/README.md#debugging"
+
+[[env]]
+key = "DXVK_SHADER_CACHE"
+category = "DXVK"
+default_value = "1"
+values = ["1", "0"]
+help = "Toggle DXVK's internal shader cache (was DXVK_STATE_CACHE in older DXVK)."
+details = "Enables or disables DXVK's internal shader cache, which stores compiled pipeline states to speed up subsequent game launches. Disabling it saves disk space and avoids stale cache issues, but increases load times. Default on; set to 0 to disable. This is current DXVK's name for the option — the older DXVK_STATE_CACHE spelling no longer exists in current DXVK."
+example = "DXVK_SHADER_CACHE=0 %command%"
+url = "https://github.com/doitsujin/dxvk/blob/master/README.md#debugging"
+
+[[env]]
+key = "DXVK_FILTER_DEVICE_NAME"
+tier = "advanced"
+category = "DXVK"
+default_value = ""
+help = "Force a specific GPU by substring of its Vulkan device name."
+details = "Forces DXVK to use a specific GPU by matching a substring of its Vulkan device name. Useful on multi-GPU systems where the game picks the wrong adapter. The string is case-sensitive and matches the first GPU with a matching name substring."
+example = "DXVK_FILTER_DEVICE_NAME=RTX3080 %command%"
+url = "https://github.com/doitsujin/dxvk/blob/master/README.md#device-filter"
+
+[[env]]
+key = "DXVK_FILTER_DEVICE_UUID"
+tier = "advanced"
+category = "DXVK"
+default_value = ""
+help = "Force a specific GPU by exact Vulkan device UUID (32 hex chars, no dashes)."
+details = "Forces DXVK to use a specific GPU by its exact Vulkan device UUID, a precise alternative to DXVK_FILTER_DEVICE_NAME's substring match. Find your GPU's UUID with `vulkaninfo | grep deviceUUID`. Useful on multi-GPU systems (e.g. hybrid laptops or multiple discrete cards) where a name substring is ambiguous."
+example = "DXVK_FILTER_DEVICE_UUID=00000000000000000000000000000000 %command%"
+url = "https://github.com/doitsujin/dxvk/blob/master/README.md#device-filter"
+
+[[env]]
+key = "DXVK_SHADER_CACHE_PATH"
+tier = "advanced"
+category = "DXVK"
+default_value = ""
+help = "Directory for DXVK's on-disk shader cache (default: game working directory)."
+details = "Overrides where DXVK writes its on-disk shader cache, instead of the game's working directory. Useful for redirecting caches to faster storage (e.g. an NVMe drive) or consolidating them outside per-game folders. Pair with DXVK_SHADER_CACHE=0 to disable caching entirely instead."
+example = "DXVK_SHADER_CACHE_PATH=/home/user/.cache/dxvk %command%"
+url = "https://github.com/doitsujin/dxvk/blob/master/README.md#hud"
+
+[[env]]
+key = "MESA_SHADER_CACHE_MAX_SIZE"
+tier = "advanced"
+gpu = "amd"
+category = "DXVK"
+default_value = "12G"
+help = "Raise Mesa's on-disk shader cache size limit (RADV/ANV; suffix K/M/G, default here 12G)."
+details = "Caps how large Mesa's own on-disk shader cache (used by RADV on AMD and ANV on Intel, independent of DXVK_SHADER_CACHE_PATH) is allowed to grow, accepting a size with a K/M/G suffix. Mesa's default limit is comparatively small and starts evicting old entries once full; raising it keeps more compiled shaders cached across driver updates and games, cutting recompile stutter. The NVIDIA-driver counterpart is __GL_SHADER_DISK_CACHE_SIZE."
+example = "MESA_SHADER_CACHE_MAX_SIZE=12G %command%"
+url = "https://wiki.cachyos.org/configuration/gaming/"
+
+[[env]]
+key = "DXVK_CONFIG"
+tier = "advanced"
+category = "DXVK"
+default_value = ""
+help = "Set dxvk.conf options inline, e.g. 'dxgi.maxFrameLatency=1;dxvk.hud=fps'."
+details = "Applies dxvk.conf settings directly from the environment as a semicolon-separated list of key=value pairs, so you don't need a separate config file (unlike DXVK_CONFIG_FILE). Handy one-offs include dxgi.maxFrameLatency=1 (lower input lag), dxvk.maxFrameRate=60 (cap the frame rate — stock DXVK has no standalone DXVK_FRAME_RATE variable; only the CachyOS forks read it), and dxvk.enableGraphicsPipelineLibrary. Values here override the config file."
+example = "DXVK_CONFIG='dxvk.maxFrameRate=60;dxgi.syncInterval=0' %command%"
+url = "https://github.com/doitsujin/dxvk/blob/master/dxvk.conf"
+
+[[env]]
+key = "DXVK_FRAME_RATE"
+category = "DXVK"
+default_value = "60"
+values = ["30", "60", "120", "144", "165", "0"]
+help = "Frame-rate cap (0 = uncapped) — dxvk-low-latency / dxvk-sarek forks only."
+details = "Caps D3D8-11 rendering at the given FPS; 0 uncaps. Only the CachyOS DXVK forks read this variable — the low-latency fork (PROTON_DXVK_LOWLATENCY=1) and dxvk-sarek (PROTON_DXVK_SAREK) — while stock DXVK ignores it, so there use DXVK_CONFIG='dxvk.maxFrameRate=60' instead. With the low-latency fork on a VRR display, a cap a few FPS under the refresh rate (e.g. 225 on 240 Hz) keeps frame pacing tight. Doesn't affect D3D12 (VKD3D) games; use MangoHud's fps_limit for a universal cap."
+example = "PROTON_DXVK_LOWLATENCY=1 DXVK_FRAME_RATE=141 %command%"
+url = "https://github.com/netborg-afps/dxvk-low-latency"
+
+[[env]]
+key = "DXVK_FRAME_PACE"
+tier = "advanced"
+category = "DXVK"
+default_value = "low-latency"
+values = ["low-latency", "low-latency-vrr", "low-latency-vrr-240", "max-frame-latency", "min-latency"]
+help = "Frame-pacing mode of the dxvk-low-latency / dxvk-sarek forks."
+details = "Selects how the CachyOS DXVK forks pace CPU frame submission. 'low-latency' (the dxvk-low-latency default) predicts when the GPU finishes to cut input lag; the '-vrr' variants tune that for variable-refresh displays; 'max-frame-latency' is classic DXVK behaviour (dxvk-sarek's default); 'min-latency' forces the minimum frame queue for the lowest latency at a noticeable FPS cost. Only read by the forks (PROTON_DXVK_LOWLATENCY=1 or PROTON_DXVK_SAREK) — stock DXVK ignores it."
+example = "PROTON_DXVK_LOWLATENCY=1 DXVK_FRAME_PACE=low-latency-vrr %command%"
+url = "https://github.com/netborg-afps/dxvk-low-latency"
+
+[[env]]
+key = "DXVK_SHADER_COMPILATION_METHOD"
+tier = "advanced"
+category = "DXVK"
+default_value = "dyasync"
+values = ["dyasync", "async", "none"]
+help = "dxvk-sarek: how shader pipelines compile (dyasync / async / none)."
+details = "dxvk-sarek only (PROTON_DXVK_SAREK). 'dyasync' (default) compiles a shader's first use synchronously, then builds later variants in the background while drawing a close stand-in; 'async' skips drawing anything not yet compiled, removing stalls but only behaving well with spare CPU cores; 'none' is plain DXVK 1.10 draw-time compilation — use it as the reference when something looks like a rendering bug. Both async modes can cause brief visual glitches and upstream cautions they could trip client-side anti-cheat."
+example = "PROTON_DXVK_SAREK=1 DXVK_SHADER_COMPILATION_METHOD=async %command%"
+url = "https://github.com/pythonlover02/DXVK-Sarek#shader-compilation"
+
+[[env]]
+key = "DXVK_ALL_CORES"
+tier = "advanced"
+category = "DXVK"
+default_value = "1"
+values = ["1"]
+help = "dxvk-sarek: use every CPU core for background shader compilation."
+details = "dxvk-sarek only (PROTON_DXVK_SAREK). By default Sarek uses about half the CPU cores for background shader compilation, leaving the rest to the game. On CPUs with weak per-core performance that need all cores for throughput, setting this to 1 can shorten loading and compile backlogs, at the cost of brief unresponsiveness while shaders build."
+example = "PROTON_DXVK_SAREK=1 DXVK_ALL_CORES=1 %command%"
+url = "https://github.com/pythonlover02/DXVK-Sarek#shader-compilation"
+
+[[env]]
+key = "PROTON_LOCAL_SHADER_CACHE"
+tier = "advanced"
+category = "DXVK"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: keep a per-game shader cache independent of Steam's cache setting."
+details = "Stores the DXVK/VKD3D shader cache per game, local to the prefix, instead of relying on Steam's shared shader-cache management. Useful when Steam's shader cache is disabled or keeps getting purged, or to keep a stable cache across driver updates. CachyOS-Proton only."
+example = "PROTON_LOCAL_SHADER_CACHE=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "DXVK_LOG_LEVEL"
+tier = "advanced"
+category = "DXVK"
+default_value = "info"
+values = ["none", "error", "warn", "info", "debug"]
+help = "DXVK log verbosity (separate from the DXVK_HUD overlay)."
+details = "Controls how much DXVK writes to its log (stderr under Wine, or a file — see DXVK_LOG_PATH). Raise it to 'debug' when diagnosing a crash or a driver-specific rendering bug; leave at 'info' otherwise."
+example = "DXVK_LOG_LEVEL=debug %command%"
+url = "https://github.com/doitsujin/dxvk/blob/master/README.md#debugging"
+
+[[env]]
+key = "DXVK_LOG_PATH"
+tier = "advanced"
+category = "DXVK"
+default_value = ""
+help = "Write DXVK's log to this directory (set to 'none' to force-disable log files)."
+details = "Directs DXVK's per-DLL log files (app_d3d11.log, app_dxgi.log, etc.) into the given directory instead of stderr. Set to 'none' to suppress log-file creation entirely without touching DXVK_LOG_LEVEL. Useful for collecting a bug-report log from a game launched via Steam, where stderr isn't easy to capture."
+example = "DXVK_LOG_PATH=/home/user/.cache/dxvk/logs %command%"
+url = "https://github.com/doitsujin/dxvk/blob/master/README.md#logs"
+
+[[env]]
+key = "DXVK_DEBUG"
+tier = "advanced"
+category = "DXVK"
+default_value = ""
+values = ["capture", "hang", "markers", "validation"]
+help = "Enable a DXVK debugging mode: capture / hang / markers / validation."
+details = "Turns on one of DXVK's debugging aids: 'capture' enables debug names/markers for RenderDoc-style tooling, 'hang' detects VK_ERROR_DEVICE_LOST and logs the failing commands, 'markers' forwards app-provided resource names via VK_EXT_debug_utils, and 'validation' enables the Vulkan validation callback (pair with VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation). Development/troubleshooting only — leave unset for normal play."
+example = "VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation DXVK_DEBUG=validation %command%"
+url = "https://github.com/doitsujin/dxvk/blob/master/README.md#debugging"
+
+# ============================== VKD3D ============================
+
+[[env]]
+key = "VKD3D_CONFIG"
+tier = "advanced"
+category = "VKD3D (D3D12)"
+default_value = "dxr"
+values = ["dxr", "nodxr", "dxr12", "no_invariant_position", "descriptor_heap", "no_upload_hvv", "force_static_cbv", "single_queue", "force_host_cached", "no_staggered_submit", "breadcrumbs", "vk_debug"]
+help = "Comma-separated vkd3d-proton tweaks, e.g. 'dxr' to force-enable ray tracing."
+details = "A comma- or semicolon-separated list of options that modify vkd3d-proton behavior. Common ones: 'dxr' (force-enable ray tracing even when considered unsafe; DXR is normally auto-detected), 'nodxr' (disable it), 'dxr12' (experimental DXR 1.2 support), 'no_invariant_position' (skips vkd3d-proton's default workaround for shader position invariance — try toggling it if a game has subtle z-fighting or geometry jitter), 'no_upload_hvv' (avoid host-visible VRAM for upload heaps on constrained GPUs), 'force_static_cbv' (NVIDIA constant-buffer optimization), 'single_queue' (disable async compute/transfer), 'force_host_cached' (force host-visible allocations to cached memory — mainly speeds up GPU captures), 'no_staggered_submit' (disable the software queue-scheduling path, added in v2.14), 'descriptor_heap' (CachyOS-only descriptor-heap path; this replaced the old PROTON_VKD3D_HEAP knob), 'breadcrumbs' (instrument command lists so a GPU device-lost/hang writes a crash dump with the offending commands to the log), and 'vk_debug' (load the Vulkan validation layer, pairing with VK_INSTANCE_LAYERS). Most games run fine with defaults — use this for advanced features or specific workarounds."
+example = "VKD3D_CONFIG=dxr %command%"
+url = "https://github.com/HansKristian-Work/vkd3d-proton/blob/master/README.md#environment-variables"
+
+[[env]]
+key = "VKD3D_FRAME_RATE"
+tier = "advanced"
+category = "VKD3D (D3D12)"
+default_value = "60"
+help = "Cap the frame rate via vkd3d-proton for D3D12 games (0 = uncapped)."
+details = "Caps the frame rate at the vkd3d-proton level for Direct3D 12 titles — the D3D12 counterpart to DXVK's frame-rate limiting (dxvk.maxFrameRate via DXVK_CONFIG). Set to 0 to disable the cap. Useful for reducing heat/power draw on laptops or forcing consistent frame pacing."
+example = "VKD3D_FRAME_RATE=60 %command%"
+url = "https://github.com/HansKristian-Work/vkd3d-proton/blob/master/README.md#environment-variables"
+
+[[env]]
+key = "VKD3D_FEATURE_LEVEL"
+tier = "advanced"
+category = "VKD3D (D3D12)"
+default_value = "12_2"
+values = ["12_0", "12_1", "12_2"]
+help = "Override the reported D3D12 feature level."
+details = "Overrides the reported Direct3D 12 feature level, allowing you to force the game to use a lower feature level (e.g., 12_0, 12_1) for compatibility. Supported values are 11_0, 11_1, 12_0, 12_1, 12_2. Useful when a game crashes or has bugs due to assuming higher-level GPU capabilities than your driver actually exposes."
+example = "VKD3D_FEATURE_LEVEL=12_0 %command%"
+url = "https://github.com/HansKristian-Work/vkd3d-proton/blob/master/libs/vkd3d/device.c"
+
+[[env]]
+key = "VKD3D_SHADER_MODEL"
+tier = "advanced"
+category = "VKD3D (D3D12)"
+default_value = "6_6"
+values = ["6_0", "6_5", "6_6", "6_7"]
+help = "Override the reported D3D12 shader model."
+details = "Overrides the maximum reported Direct3D 12 shader model version, capping the shader language features available to the game. Supported values are 5_1, 6_0, 6_1, 6_2, 6_3, 6_4, 6_5, 6_6, 6_7, 6_8. Use this to force games to use simpler shaders if they fail with advanced shader features or to work around driver issues with newer shader models."
+example = "VKD3D_SHADER_MODEL=6_5 %command%"
+url = "https://github.com/HansKristian-Work/vkd3d-proton/blob/master/libs/vkd3d/device.c"
+
+[[env]]
+key = "VKD3D_SHADER_CACHE_PATH"
+tier = "advanced"
+category = "VKD3D (D3D12)"
+default_value = ""
+values = ["0"]
+help = "Directory for vkd3d-proton's pipeline cache, or 0 to disable it."
+details = "Overrides where vkd3d-proton writes its internal pipeline cache (vkd3d-proton.cache) for D3D12 games — the VKD3D counterpart to DXVK_SHADER_CACHE_PATH. Point it at a faster or larger disk, or share one cache across prefixes. Setting 0 disables the internal cache entirely, leaving caching to the driver and Steam's shader pre-caching; useful only for debugging stale-cache problems."
+example = "VKD3D_SHADER_CACHE_PATH=$HOME/.cache/vkd3d %command%"
+url = "https://github.com/HansKristian-Work/vkd3d-proton/blob/master/README.md"
+
+[[env]]
+key = "VKD3D_LOW_LATENCY_OFFSET"
+tier = "advanced"
+category = "VKD3D (D3D12)"
+default_value = "100"
+values = ["100", "150", "200", "300"]
+help = "vkd3d-low-latency: frame-delivery offset in µs (0-500, default 100)."
+details = "Tunes the vkd3d-low-latency fork (PROTON_VKD3D_LOWLATENCY=1). Shifts its frame-delivery prediction further into the future, trading a little FPS for lower input latency. The default 100 balances throughput and pacing; 150-300 is upstream's suggestion for competitive titles. Accepts 0-500 microseconds and has no effect on stock vkd3d-proton."
+example = "PROTON_VKD3D_LOWLATENCY=1 VKD3D_LOW_LATENCY_OFFSET=200 %command%"
+url = "https://github.com/netborg-afps/vkd3d-low-latency"
+
+[[env]]
+key = "VKD3D_DEBUG"
+tier = "advanced"
+category = "VKD3D (D3D12)"
+default_value = "warn"
+values = ["none", "err", "warn", "info", "fixme", "trace"]
+help = "vkd3d-proton log verbosity."
+details = "Controls the verbosity of vkd3d-proton debug logging output. Accepts 'none' (silent), 'err' (errors only), 'warn' (warnings and errors), 'info' (informational), 'fixme', and 'trace' (very verbose). Default is 'warn'. Increasing verbosity helps diagnose compatibility issues but may impact performance slightly and generate large log files."
+example = "VKD3D_DEBUG=warn %command%"
+url = "https://github.com/HansKristian-Work/vkd3d-proton/blob/master/README.md#environment-variables"
+
+[[env]]
+key = "VKD3D_SHADER_DEBUG"
+tier = "advanced"
+category = "VKD3D (D3D12)"
+default_value = "warn"
+values = ["none", "err", "warn", "info", "fixme", "trace"]
+help = "Log verbosity for vkd3d-proton's shader compiler specifically (same levels as VKD3D_DEBUG)."
+details = "Same accepted values as VKD3D_DEBUG, but scoped to the DXIL→SPIR-V shader compiler rather than the whole vkd3d-proton runtime. Raise it when a shader fails to compile or produces wrong output, without flooding the log with unrelated runtime messages."
+example = "VKD3D_SHADER_DEBUG=trace %command%"
+url = "https://github.com/HansKristian-Work/vkd3d-proton/blob/master/README.md#environment-variables"
+
+[[env]]
+key = "VKD3D_LOG_FILE"
+tier = "advanced"
+category = "VKD3D (D3D12)"
+default_value = ""
+help = "Redirect VKD3D_DEBUG/VKD3D_SHADER_DEBUG logging to a file instead of stderr."
+details = "The vkd3d-proton counterpart to DXVK_LOG_PATH: when set, VKD3D_DEBUG and VKD3D_SHADER_DEBUG output is written here instead of stderr. Useful for capturing a log from a game launched via Steam, where stderr isn't easy to read."
+example = "VKD3D_DEBUG=info VKD3D_LOG_FILE=/home/user/.cache/vkd3d-proton.log %command%"
+url = "https://github.com/HansKristian-Work/vkd3d-proton/blob/master/README.md#environment-variables"
+
+[[env]]
+key = "VKD3D_FILTER_DEVICE_NAME"
+tier = "advanced"
+category = "VKD3D (D3D12)"
+default_value = ""
+help = "Force a specific GPU by substring of its Vulkan device name (D3D12 titles)."
+details = "Skips Vulkan devices whose name doesn't contain this substring — the vkd3d-proton counterpart to DXVK_FILTER_DEVICE_NAME, for Direct3D 12 titles. Useful on multi-GPU systems where the game picks the wrong adapter."
+example = "VKD3D_FILTER_DEVICE_NAME=RTX3080 %command%"
+url = "https://github.com/HansKristian-Work/vkd3d-proton/blob/master/README.md#environment-variables"
+
+[[env]]
+key = "VKD3D_VULKAN_DEVICE"
+tier = "advanced"
+category = "VKD3D (D3D12)"
+default_value = ""
+help = "Force a specific GPU by zero-based Vulkan device index (D3D12 titles)."
+details = "Forces vkd3d-proton to use the Vulkan device at this zero-based index, an alternative to VKD3D_FILTER_DEVICE_NAME when you know the enumeration order (check with `vulkaninfo --summary`). Useful for pinning a D3D12 game to a specific GPU on multi-GPU systems."
+example = "VKD3D_VULKAN_DEVICE=0 %command%"
+url = "https://github.com/HansKristian-Work/vkd3d-proton/blob/master/README.md#environment-variables"
+
+[[env]]
+key = "VKD3D_DISABLE_EXTENSIONS"
+tier = "advanced"
+category = "VKD3D (D3D12)"
+default_value = ""
+help = "Comma-separated Vulkan extensions vkd3d-proton should not use, even if the driver offers them."
+details = "Blocks vkd3d-proton from using specific Vulkan extensions it would otherwise pick up automatically. Reach for this only when a particular extension is the confirmed cause of a driver-specific rendering bug or crash — most games never need it."
+example = "VKD3D_DISABLE_EXTENSIONS=VK_EXT_extended_dynamic_state2 %command%"
+url = "https://github.com/HansKristian-Work/vkd3d-proton/blob/master/README.md#environment-variables"
+
+[[env]]
+key = "VKD3D_SWAPCHAIN_PRESENT_MODE"
+category = "VKD3D (D3D12)"
+default_value = "MAILBOX"
+values = ["IMMEDIATE", "MAILBOX", "FIFO", "FIFO_RELAXED", "FIFO_LATEST_READY"]
+help = "Force a Vulkan present mode for D3D12 games, e.g. IMMEDIATE to disable vsync."
+details = "Overrides the Vulkan present mode vkd3d-proton picks for the swapchain. 'IMMEDIATE' disables vsync outright (lowest latency, possible tearing), 'MAILBOX' is low-latency vsync (drops frames instead of queuing, needs driver support), 'FIFO' is standard vsync, 'FIFO_RELAXED' allows tearing only when a frame is late, and 'FIFO_LATEST_READY' (newer drivers) reduces latency while keeping vsync. Falls back silently if the driver doesn't support the requested mode."
+example = "VKD3D_SWAPCHAIN_PRESENT_MODE=IMMEDIATE %command%"
+url = "https://github.com/HansKristian-Work/vkd3d-proton/blob/master/README.md#frame-rate-limit"
+
+# ====================== Wine / DLL overrides =====================
+
+[[env]]
+key = "WINEDLLOVERRIDES"
+tier = "advanced"
+category = "Wine / Overrides"
+default_value = ""
+help = "Override DLL load mode, e.g. 'winmm=n,b' (native then builtin)."
+details = "Controls how Wine loads DLLs (Dynamic Link Libraries), specifying whether to use native Windows DLLs or Wine's built-in replacements. Syntax is DllName=mode, comma-separated, where modes are: n (native only), b (builtin only), n,b (try native first, fall back to builtin), b,n (try builtin first). Commonly used to disable problematic DLLs (e.g., mscoree=d to disable Mono/.NET) or force specific implementations for compatibility."
+example = "WINEDLLOVERRIDES='mscoree=d;mshtml=d' %command%"
+url = "https://wiki.archlinux.org/title/Wine"
+
+[[env]]
+key = "WINEDEBUG"
+tier = "advanced"
+category = "Wine / Overrides"
+default_value = "-all"
+values = ["-all", "fixme-all", "+seh", "warn+all"]
+help = "Wine debug channels; '-all' silences logs for a small perf win."
+details = "Controls Wine debug logging verbosity and channel filtering. Set to '-all' to silence all debug output for a small performance gain; use '+channelname' to enable a channel or '-channelname' to disable it. Common values: '-all' (quiet), '+seh' (enable SEH exceptions), 'warn+all' (all warnings), 'fixme-all' (all fixme messages). Useful for troubleshooting game crashes or compatibility issues when you need console output."
+example = "WINEDEBUG=warn+all %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+[[env]]
+key = "WINE_BLOCK_HOSTS"
+tier = "advanced"
+category = "Wine / Overrides"
+default_value = ""
+help = "Block the game from reaching listed hosts (telemetry/DRM), comma-separated (max 16)."
+details = "Blocks network access to the listed hostnames from inside the prefix — handy for stopping telemetry or a broken DRM/phone-home check that stalls launch. Comma- or semicolon-separated, up to 16 hosts; a second-level domain blocks its subdomains too (e.g. 'test.org' also blocks '*.test.org')."
+example = "WINE_BLOCK_HOSTS=telemetry.example.com,ads.example.net %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "WINE_WMCLASS"
+tier = "advanced"
+category = "Wine / Overrides"
+default_value = ""
+help = "Set the WM_CLASS of every Wine window so your window manager can target it with rules."
+details = "Overrides the WM_CLASS property Wine sets on all of its windows. Useful for window-manager rules (tiling layout exceptions, forced floating, workspace assignment) that match by WM_CLASS, when a game's own class name is missing, generic, or shared with an unrelated app."
+example = "WINE_WMCLASS=MyGame %command%"
+url = "https://wiki.cachyos.org/configuration/gaming/"
+
+[[env]]
+key = "WINEUSERSANDBOX"
+tier = "advanced"
+category = "Wine / Overrides"
+default_value = "1"
+values = ["1", "0"]
+help = "Don't symlink Wine's user folders (Documents, Pictures, …) to your real home directory."
+details = "By default Wine symlinks its virtual user folders (Documents, Pictures, Desktop, etc.) to the equivalent real folders in your home directory, so games that write there land in your actual files. Set this to sandbox the prefix instead — those folders become plain directories inside the prefix, isolated from your real home. Useful for games/mods you don't want touching your real Documents or Pictures."
+example = "WINEUSERSANDBOX=1 %command%"
+url = "https://wiki.cachyos.org/configuration/gaming/"
+
+# ==================== Overlay / Post-processing ==================
+#
+# vkBasalt is a Vulkan *implicit layer*, not a wrapper program, so it needs no
+# [[wrapper]] entry and no `requires` (there is no binary on PATH to find — it
+# ships a libvkbasalt.so plus a layer JSON).
+
+[[env]]
+key = "ENABLE_VKBASALT"
+category = "Overlay / Post-processing"
+default_value = "1"
+values = ["1", "0"]
+help = "Turn on vkBasalt post-processing (CAS sharpening, FXAA, SMAA, or ReShade .fx shaders run through vkBasalt)."
+details = "Activates the vkBasalt Vulkan layer, which applies post-processing effects on top of the game's output — most commonly AMD FidelityFX CAS sharpening, but also FXAA, SMAA and ReShade .fx shaders. vkBasalt is not ReShade: it is a separate, Linux-native layer that can load ReShade shader files, so there is no separate ReShade option to turn on. The effects themselves are chosen in vkBasalt.conf, not here; this variable only enables the layer. Pairs well with an upscaler (FSR/XeSS), where a little sharpening offsets the softness upscaling introduces. The in-game toggle key (HOME by default) needs raw X11 input and does nothing on a pure Wayland session — the layer itself works either way."
+example = "ENABLE_VKBASALT=1 %command%"
+url = "https://github.com/DadSchoorse/vkBasalt"
+
+[[env]]
+key = "VKBASALT_CONFIG_FILE"
+tier = "advanced"
+category = "Overlay / Post-processing"
+default_value = ""
+help = "Path to a specific vkBasalt.conf (otherwise the standard search path is used)."
+details = "Points vkBasalt at one config file instead of letting it search. Without this it tries, in order: the game's working directory, $XDG_CONFIG_HOME/vkBasalt/vkBasalt.conf (~/.config/vkBasalt/vkBasalt.conf), $XDG_DATA_HOME/vkBasalt/vkBasalt.conf, /etc/vkBasalt.conf, /etc/vkBasalt/vkBasalt.conf, then /usr/share/vkBasalt/vkBasalt.conf. Use it to keep a per-game effect chain. As with MANGOHUD_CONFIGFILE the path must be absolute — '~' is not expanded in Steam launch options."
+example = "ENABLE_VKBASALT=1 VKBASALT_CONFIG_FILE=/home/user/.config/vkBasalt/sharpen.conf %command%"
+url = "https://github.com/DadSchoorse/vkBasalt#configuration"
+
+[[env]]
+key = "VKBASALT_LOG_LEVEL"
+tier = "advanced"
+category = "Overlay / Post-processing"
+default_value = "info"
+values = ["trace", "debug", "info", "warn", "error", "none"]
+help = "vkBasalt log verbosity — raise it when an effect silently fails to load."
+details = "Controls how much vkBasalt reports. The useful case is a shader or effect that appears to do nothing: at 'debug' or 'trace' the layer says which config file it actually read and which effects it managed to compile, which is usually the whole answer. Set 'none' to silence it."
+example = "ENABLE_VKBASALT=1 VKBASALT_LOG_LEVEL=debug %command%"
+url = "https://github.com/DadSchoorse/vkBasalt"
+
+[[env]]
+key = "VKBASALT_LOG_FILE"
+tier = "advanced"
+category = "Overlay / Post-processing"
+default_value = ""
+help = "Send vkBasalt's log to a file instead of stderr."
+details = "Redirects vkBasalt's output to the given path. Worth setting when debugging through Steam, where stderr goes to the Steam console rather than anywhere you can easily read it. Absolute paths only — '~' is not expanded in Steam launch options."
+example = "ENABLE_VKBASALT=1 VKBASALT_LOG_LEVEL=debug VKBASALT_LOG_FILE=/tmp/vkbasalt.log %command%"
+url = "https://github.com/DadSchoorse/vkBasalt"
+
+# ================ Frame generation (Lossless Scaling) =============
+# lsfg-vk 2.x — Lossless Scaling's frame generation as an implicit Vulkan layer
+# (https://lsfg-vk.dev). Like vkBasalt there is no binary on PATH to badge; the
+# "Configure frame generation…" builder reports the layer, Lossless.dll and the
+# profiles in conf.toml instead. The per-game settings (multiplier, flow scale…)
+# are only read with LSFGVK_ENV=1 — without it lsfg-vk uses conf.toml and
+# ignores them, which `lint.rs` flags.
+
+[[env]]
+key = "LSFGVK_PROFILE"
+category = "Frame Generation (Lossless Scaling)"
+default_value = "default"
+help = "Turn on Lossless Scaling frame generation for this game using a profile from lsfg-vk's conf.toml."
+details = "Selects one [[profile]] from ~/.config/lsfg-vk/conf.toml by its name, overriding lsfg-vk's automatic matching (a profile's active_in list). This is the simplest way to switch frame generation on for one game: keep your multiplier/flow-scale presets in lsfg-vk-ui and pick one here. Profile names often contain spaces or slashes — protongen quotes the value for you. Works on Vulkan rendering, which covers almost every Proton game (DXVK and vkd3d-proton translate D3D9–12 to Vulkan); OpenGL and WineD3D games are not affected. Needs the lsfg-vk layer (pacman -S lsfg-vk) and Lossless Scaling owned on Steam."
+example = "LSFGVK_PROFILE=\"2x FG / 100%\" %command%"
+url = "https://lsfg-vk.dev/docs/configuration/environment-variables/"
+
+[[env]]
+key = "DISABLE_LSFGVK"
+category = "Frame Generation (Lossless Scaling)"
+default_value = "1"
+values = ["1"]
+help = "Keep Lossless Scaling frame generation off for this game, even if a profile would match it."
+details = "Disables the lsfg-vk layer entirely for this launch. Use it when a profile's active_in pattern catches a game you don't want frame generation in, or to rule lsfg-vk out while troubleshooting. Overrides every other LSFGVK_* setting."
+example = "DISABLE_LSFGVK=1 %command%"
+url = "https://lsfg-vk.dev/docs/configuration/environment-variables/"
+
+[[env]]
+key = "LSFGVK_ENV"
+category = "Frame Generation (Lossless Scaling)"
+default_value = "1"
+values = ["1"]
+help = "Configure lsfg-vk from these variables instead of conf.toml (per-game settings mode)."
+details = "Makes lsfg-vk ignore its configuration file and read LSFGVK_MULTIPLIER, LSFGVK_FLOW_SCALE, LSFGVK_PERFORMANCE_MODE and the other LSFGVK_* settings from the environment instead, so one launch string carries the whole setup. Without it those variables are ignored. Because conf.toml isn't read, its dll path isn't either: when Lossless Scaling lives in a non-default Steam library, also set LSFGVK_DLL_PATH (the builder does this for you). LSFGVK_PROFILE has no effect in this mode."
+example = "LSFGVK_ENV=1 LSFGVK_MULTIPLIER=2 LSFGVK_FLOW_SCALE=0.8 %command%"
+url = "https://lsfg-vk.dev/docs/configuration/environment-variables/"
+
+[[env]]
+key = "LSFGVK_MULTIPLIER"
+category = "Frame Generation (Lossless Scaling)"
+default_value = "2"
+values = ["2", "3", "4"]
+help = "Frame generation multiplier: 2 doubles the frame rate, 3 triples it… (needs LSFGVK_ENV=1)."
+details = "How many frames are presented per real frame. 2× is the sweet spot for image quality and latency; 3× and 4× suit a high-refresh display when the base frame rate is already decent (aim for 50–60 fps real). Must be greater than 1. Only read with LSFGVK_ENV=1."
+example = "LSFGVK_ENV=1 LSFGVK_MULTIPLIER=3 %command%"
+url = "https://lsfg-vk.dev/docs/configuration/configuration-options/"
+
+[[env]]
+key = "LSFGVK_FLOW_SCALE"
+category = "Frame Generation (Lossless Scaling)"
+default_value = "1.0"
+values = ["1.0", "0.85", "0.75", "0.5"]
+help = "Motion-estimation resolution, 0.25–1.0: lower is faster but less accurate (needs LSFGVK_ENV=1)."
+details = "Scales the resolution at which lsfg-vk estimates motion between frames. 1.0 is the most accurate; at 1440p/4K, 0.5–0.75 cuts the frame-generation cost noticeably with little visible loss. Must be between 0.25 and 1.0. Only read with LSFGVK_ENV=1."
+example = "LSFGVK_ENV=1 LSFGVK_FLOW_SCALE=0.75 %command%"
+url = "https://lsfg-vk.dev/docs/configuration/configuration-options/"
+
+[[env]]
+key = "LSFGVK_PERFORMANCE_MODE"
+category = "Frame Generation (Lossless Scaling)"
+default_value = "1"
+values = ["1", "0"]
+help = "Use Lossless Scaling's lighter frame-generation model (needs LSFGVK_ENV=1)."
+details = "Switches to the lighter LSFG model: noticeably cheaper on the GPU at a small cost in quality. Worth it on handhelds, iGPUs, or when the GPU is already near full load. Only read with LSFGVK_ENV=1."
+example = "LSFGVK_ENV=1 LSFGVK_PERFORMANCE_MODE=1 %command%"
+url = "https://lsfg-vk.dev/docs/configuration/configuration-options/"
+
+[[env]]
+key = "LSFGVK_DLL_PATH"
+tier = "advanced"
+category = "Frame Generation (Lossless Scaling)"
+default_value = ""
+help = "Path to Lossless Scaling's Lossless.dll, when it isn't in a default Steam library (needs LSFGVK_ENV=1)."
+details = "lsfg-vk only searches the standard Steam locations (~/.steam/steam, ~/.local/share/Steam, Flatpak and Snap Steam) for steamapps/common/Lossless Scaling. If Lossless Scaling is installed in another library folder, per-game mode needs this path. Note the Steam runtime can hide other drives from the game, so a library on a separate partition may need to be added to Steam first. Absolute paths only — '~' is not expanded in Steam launch options."
+example = "LSFGVK_ENV=1 LSFGVK_DLL_PATH=\"/mnt/games/SteamLibrary/steamapps/common/Lossless Scaling/Lossless.dll\" %command%"
+url = "https://lsfg-vk.dev/docs/configuration/environment-variables/"
+
+[[env]]
+key = "LSFGVK_PACING_MODE"
+tier = "advanced"
+category = "Frame Generation (Lossless Scaling)"
+default_value = "vsync"
+values = ["vsync"]
+help = "Frame pacing mode — 'vsync' is currently the only one (needs LSFGVK_ENV=1)."
+details = "How generated frames are paced. lsfg-vk currently implements only 'vsync': frames are presented as soon as they are ready, with vsync forced on (see LSFGVK_OVERRIDE_PRESENT_MODE) so the display takes one per refresh. It works best when the multiplied frame rate matches the monitor's refresh rate, and can misbehave with VRR. Only read with LSFGVK_ENV=1."
+example = "LSFGVK_ENV=1 LSFGVK_PACING_MODE=vsync %command%"
+url = "https://lsfg-vk.dev/docs/configuration/pacing-modes/"
+
+[[env]]
+key = "LSFGVK_OVERRIDE_PRESENT_MODE"
+tier = "advanced"
+category = "Frame Generation (Lossless Scaling)"
+default_value = "0"
+values = ["0", "1"]
+help = "Set 0 to stop lsfg-vk forcing vsync (FIFO) on the swapchain (needs LSFGVK_ENV=1)."
+details = "By default lsfg-vk forces the FIFO (vsync) present mode, which its vsync pacing relies on to avoid skipped frames. Turning the override off lets the game's own present mode through — try it only if a game misbehaves with forced vsync. Only read with LSFGVK_ENV=1."
+example = "LSFGVK_ENV=1 LSFGVK_OVERRIDE_PRESENT_MODE=0 %command%"
+url = "https://lsfg-vk.dev/docs/configuration/environment-variables/"
+
+[[env]]
+key = "LSFGVK_PRESERVE_SWAPCHAIN_IMAGE_COUNT"
+tier = "advanced"
+category = "Frame Generation (Lossless Scaling)"
+default_value = "1"
+values = ["1", "0"]
+help = "Leave the game's swapchain image count unchanged — fixes crashes in some Vulkan games (needs LSFGVK_ENV=1)."
+details = "lsfg-vk normally adds swapchain images to hold the generated frames. A few native-Vulkan games crash when the count changes; this keeps it as the game asked. Only read with LSFGVK_ENV=1."
+example = "LSFGVK_ENV=1 LSFGVK_PRESERVE_SWAPCHAIN_IMAGE_COUNT=1 %command%"
+url = "https://lsfg-vk.dev/docs/configuration/configuration-options/"
+
+[[env]]
+key = "LSFGVK_NO_FP16"
+tier = "advanced"
+category = "Frame Generation (Lossless Scaling)"
+default_value = "1"
+values = ["1"]
+help = "Disable half-precision (FP16) shaders — for GPUs where FP16 is slow or buggy (needs LSFGVK_ENV=1)."
+details = "lsfg-vk runs its shaders at half precision where the GPU supports it, which is faster on most AMD and recent NVIDIA cards. On GPUs where FP16 is emulated or misbehaves (some older NVIDIA and Intel parts), disabling it can be faster or fix artifacts. Only read with LSFGVK_ENV=1."
+example = "LSFGVK_ENV=1 LSFGVK_NO_FP16=1 %command%"
+url = "https://lsfg-vk.dev/docs/configuration/configuration-options/"
+
+[[env]]
+key = "LSFGVK_CONFIG"
+tier = "advanced"
+category = "Frame Generation (Lossless Scaling)"
+default_value = ""
+help = "Use a different lsfg-vk conf.toml for this game."
+details = "Points lsfg-vk at an alternative configuration file instead of ~/.config/lsfg-vk/conf.toml. Handy to keep a separate set of profiles (or a different dll path) for one game. Absolute paths only — '~' is not expanded in Steam launch options."
+example = "LSFGVK_CONFIG=/home/user/.config/lsfg-vk/handheld.toml %command%"
+url = "https://lsfg-vk.dev/docs/configuration/environment-variables/"
+
+[[env]]
+key = "LSFGVK_LOG_LEVEL"
+tier = "advanced"
+category = "Frame Generation (Lossless Scaling)"
+default_value = "debug"
+values = ["debug", "info", "warning", "error"]
+help = "lsfg-vk log verbosity — raise it when frame generation silently doesn't kick in (needs LSFGVK_ENV=1)."
+details = "Controls how much the lsfg-vk layer reports. At 'debug' it says which profile and dll it loaded and why it skipped a swapchain, which usually explains a game where nothing happens. Only read with LSFGVK_ENV=1; in config-file mode set log_level in conf.toml."
+example = "LSFGVK_ENV=1 LSFGVK_LOG_LEVEL=debug LSFGVK_LOG_FILE=/tmp/lsfg-vk.log %command%"
+url = "https://lsfg-vk.dev/docs/configuration/environment-variables/"
+
+[[env]]
+key = "LSFGVK_LOG_FILE"
+tier = "advanced"
+category = "Frame Generation (Lossless Scaling)"
+default_value = ""
+help = "Write lsfg-vk's log to a file instead of stderr (needs LSFGVK_ENV=1)."
+details = "Redirects the layer's log output to the given path — useful under Steam, where stderr lands in the Steam console. Absolute paths only. Only read with LSFGVK_ENV=1."
+example = "LSFGVK_ENV=1 LSFGVK_LOG_LEVEL=debug LSFGVK_LOG_FILE=/tmp/lsfg-vk.log %command%"
+url = "https://lsfg-vk.dev/docs/configuration/environment-variables/"
+
+# ============================= Logging ===========================
+
+[[env]]
+key = "PROTON_LOG"
+category = "Logging / Debug"
+default_value = "1"
+values = ["1", "0"]
+help = "Write a Proton log to ~/steam-<appid>.log for debugging."
+details = "Enables Proton debug logging to a file at ~/steam-<appid>.log (or the directory specified by PROTON_LOG_DIR). Set to 1 for default logging, or specify a string to append to WINEDEBUG channels for custom debug output. Useful for troubleshooting game compatibility issues and crashes."
+example = "PROTON_LOG=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+[[env]]
+key = "PROTON_LOG_DIR"
+tier = "advanced"
+category = "Logging / Debug"
+default_value = ""
+help = "Directory for Proton logs (overrides the default home location)."
+details = "Specifies the output directory for Proton log files created by PROTON_LOG. If not set, logs default to the home directory. Useful for organizing logs or writing to a non-standard location."
+example = "PROTON_LOG_DIR=/tmp/proton_logs PROTON_LOG=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+[[env]]
+key = "PROTON_WAIT_ATTACH"
+tier = "advanced"
+category = "Logging / Debug"
+default_value = "1"
+values = ["1", "0"]
+help = "Pause before launch so you can attach a debugger (advanced troubleshooting)."
+details = "Makes Proton wait at startup before executing the game, giving you time to attach a debugger (e.g. winedbg/gdb) to the process. Purely a development/troubleshooting aid — the game appears to hang until a debugger connects. Leave off for normal play."
+example = "PROTON_WAIT_ATTACH=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+[[env]]
+key = "VK_INSTANCE_LAYERS"
+tier = "advanced"
+category = "Logging / Debug"
+default_value = "VK_LAYER_KHRONOS_validation"
+values = ["VK_LAYER_KHRONOS_validation"]
+help = "Enable the Vulkan validation layer — for troubleshooting rendering issues and driver crashes."
+details = "Loads a Vulkan implicit/explicit layer by name; the validation layer is the one worth knowing, since it catches API misuse in both DXVK and vkd3d-proton (pair with DXVK_DEBUG=validation or VKD3D_CONFIG=vk_debug). Requires the Vulkan SDK's validation layer package to be installed on the host. Development/troubleshooting only — it adds overhead, so leave it unset for normal play."
+example = "VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation %command%"
+url = "https://github.com/doitsujin/dxvk/blob/master/README.md#debugging"
+
+[[env]]
+key = "MANGOHUD_CONFIG"
+category = "Logging / Debug"
+default_value = "fps_limit=0,cpu_temp,gpu_temp,ram,vram"
+help = "MangoHud overlay config (comma-separated). Pairs with the MangoHud wrapper."
+details = "Configures the MangoHud overlay display via comma-separated options (takes priority over config files). Enables in-game monitoring of FPS, CPU/GPU temperature, memory, and other metrics. Common options include fps, cpu_temp, gpu_temp, ram, vram; use 'full' for comprehensive monitoring."
+example = "MANGOHUD_CONFIG=fps,cpu_temp,gpu_temp,ram,vram mangohud %command%"
+url = "https://github.com/flightlessmango/MangoHud/blob/master/README.md"
+
+[[env]]
+key = "MANGOHUD_CONFIGFILE"
+tier = "advanced"
+category = "Logging / Debug"
+default_value = ""
+help = "Path to a MangoHud .conf file (used when MANGOHUD_CONFIG is unset)."
+details = "Points MangoHud at an on-disk config file instead of the inline MANGOHUD_CONFIG string. Handy for reusing a hand-tuned overlay (position, colours, metrics) kept in ~/.config/MangoHud/MangoHud.conf. Note MANGOHUD_CONFIG, if set, takes priority over the file, so leave it unset when loading a preset. The path must be absolute — '~' is not expanded in Steam launch options."
+example = "MANGOHUD_CONFIGFILE=/home/user/.config/MangoHud/MangoHud.conf mangohud %command%"
+url = "https://github.com/flightlessmango/MangoHud/blob/master/README.md#environment-variables"
+
+[[env]]
+key = "PROTON_CRASH_REPORT_DIR"
+tier = "advanced"
+category = "Logging / Debug"
+default_value = ""
+help = "Write Proton/Wine crash reports into this directory."
+details = "Writes crash logs/backtraces into the specified directory instead of the default location. Handy for collecting reproducible crash data when filing bug reports or bisecting a problematic game."
+example = "PROTON_CRASH_REPORT_DIR=/tmp/proton-crashes %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+# ============================== Audio ============================
+
+[[env]]
+key = "PROTON_USE_PIPEWIRE"
+category = "Audio"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: use the native PipeWire audio driver (winepipewire.drv). On by default."
+details = "Routes game audio through Wine's native PipeWire driver (winepipewire.drv) instead of going via PulseAudio. Enabled by default in proton-cachyos 11.0-20260702 and generally gives lower-latency, more reliable audio on PipeWire systems. Set 0 to fall back to the PulseAudio driver if a game has audio glitches, no sound, or device-selection issues. CachyOS-Proton only."
+example = "PROTON_USE_PIPEWIRE=0 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "WINE_AUDIO_DRIVER"
+tier = "advanced"
+category = "Audio"
+default_value = "pipewire,pulse,alsa"
+values = ["pipewire,pulse,alsa", "pulse,alsa", "pulse", "alsa"]
+help = "Preferred Wine audio driver order (default pipewire,pulse,alsa)."
+details = "Comma-separated preference list of Wine audio backends; Wine uses the first one that initializes. Defaults to 'pipewire,pulse,alsa'. Force a specific backend (e.g. 'pulse') when auto-selection lands on a driver that crackles or fails to open your device. CachyOS-Proton only."
+example = "WINE_AUDIO_DRIVER=pulse %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "WINEALSA_SPATIAL"
+tier = "advanced"
+category = "Audio"
+default_value = "1"
+values = ["1", "0"]
+help = "Correctly downmix spatial / surround audio through the ALSA driver."
+details = "Enables proper downmixing of spatial (surround) audio when using the ALSA backend, fixing missing channels or wrong mixing in games that output 5.1/7.1. Only relevant with the ALSA driver; pair with WINEALSA_CHANNELS to match your speaker layout. CachyOS-Proton only."
+example = "WINE_AUDIO_DRIVER=alsa WINEALSA_SPATIAL=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "WINEALSA_CHANNELS"
+tier = "advanced"
+category = "Audio"
+default_value = "6"
+values = ["2", "4", "6", "8"]
+help = "Channel count for the ALSA driver (2=stereo, 6=5.1, 8=7.1)."
+details = "Sets the number of output channels for the ALSA audio backend so surround setups get the right layout (2 = stereo, 4 = quad, 6 = 5.1, 8 = 7.1). Only relevant with the ALSA driver and typically paired with WINEALSA_SPATIAL. CachyOS-Proton only."
+example = "WINE_AUDIO_DRIVER=alsa WINEALSA_CHANNELS=6 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+# ====================== Compatibility / Misc =====================
+
+[[env]]
+key = "PROTON_ADD_CONFIG"
+tier = "advanced"
+category = "Compatibility / Misc"
+default_value = ""
+values = ["nativevulkanloader", "vkd3dfl12", "vkd3dbindlesstb", "oldglstr", "noforcelgadd"]
+help = "CachyOS: apply umu compat-config keywords instead of raw env vars (comma-separated)."
+details = "Added in 11.0-20260702: supplies Proton's built-in compatibility configs — the same fixes umu-protonfixes applies per game — as a comma-separated list, so you don't have to hand-set the underlying env vars. Useful keywords: 'nativevulkanloader' (use the game's own Vulkan loader instead of Proton's), 'vkd3dfl12' (force D3D12 feature level 12), 'vkd3dbindlesstb' (adds force_bindless_texel_buffer to VKD3D_CONFIG), 'oldglstr' (limit the GL extension-string length for old games), and 'noforcelgadd' (disable the forced LARGE_ADDRESS_AWARE flag). There is also 'cmdlineappend:<arg>' to append a launch argument (escape commas/backslashes). CachyOS-Proton only."
+example = "PROTON_ADD_CONFIG=nativevulkanloader,vkd3dfl12 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "PROTON_SET_GAME_DRIVE"
+category = "Compatibility / Misc"
+default_value = "1"
+values = ["1", "0"]
+help = "Expose the game's Steam library as an S: drive inside the prefix."
+details = "Creates an S: drive in the Wine prefix pointing at the Steam library folder that contains the game. Helps titles or mod tools that expect a fixed drive letter or absolute Windows-style paths."
+example = "PROTON_SET_GAME_DRIVE=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+[[env]]
+key = "PROTON_OLD_GL_STRING"
+tier = "advanced"
+category = "Compatibility / Misc"
+default_value = "1"
+values = ["1", "0"]
+help = "Limit the GL extension-string length for old games that crash on long strings."
+details = "Shortens the reported OpenGL extension string, which some old games parse into a fixed-size buffer and crash on otherwise. Enable only if an old GL game crashes at startup with no other explanation."
+example = "PROTON_OLD_GL_STRING=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+[[env]]
+key = "PROTON_NO_WM_DECORATION"
+category = "Compatibility / Misc"
+default_value = "1"
+values = ["1", "0"]
+help = "Use Wine's own window decorations instead of the window manager's."
+details = "Disables window-manager decorations and lets Wine draw its own. Can fix borderless/fullscreen and title-bar glitches on some compositors, or give consistent window borders across desktops."
+example = "PROTON_NO_WM_DECORATION=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "PROTON_ZLUDA"
+tier = "advanced"
+gpu = "amd"
+category = "Compatibility / Misc"
+default_value = "1"
+values = ["1"]
+help = "CachyOS (native build only): partial 32-bit PhysX on AMD via ZLUDA."
+details = "Runs NVIDIA's 32-bit GPU PhysX path on an AMD GPU through ZLUDA, which can bring back hardware PhysX effects in older games that otherwise fall back to slow CPU PhysX. Support is partial. It needs the proton-cachyos-native package (not the -slr build) and optionally hip-runtime-amd. CachyOS-Proton only (added 11.0-20261014)."
+example = "PROTON_ZLUDA=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/CHANGELOG.md"
+
+[[env]]
+key = "PROTON_DISCORD_BRIDGE"
+category = "Compatibility / Misc"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: enable Discord Rich Presence for Proton games (rpc-bridge)."
+details = "Enables the rpc-bridge so Discord Rich Presence works for games running under Proton, showing the game you're playing in Discord. Added in proton-cachyos 11.0-20260519. CachyOS-Proton only."
+example = "PROTON_DISCORD_BRIDGE=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "PROTON_USE_SDL"
+category = "Compatibility / Misc"
+default_value = "1"
+values = ["1", "0"]
+help = "CachyOS: use SDL input instead of HIDRAW/Steam Input for controllers."
+details = "Routes controller input through SDL rather than HIDRAW/Steam Input. Try this when a gamepad isn't detected, has wrong mappings, or double-inputs under the default path. CachyOS-Proton only. (Alias for PROTON_PREFER_SDL.)"
+example = "PROTON_USE_SDL=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "PROTON_NO_STEAMINPUT"
+category = "Compatibility / Misc"
+default_value = "1"
+values = ["1", "0"]
+help = "Disable Steam Input entirely (fixes doubled or fighting controller input)."
+details = "Stops Proton from hooking Steam Input, so the game sees the raw controller directly. Use when Steam Input conflicts with a game's own controller handling — symptoms include doubled inputs, phantom buttons, or a gamepad that fights itself. Leave off if you rely on Steam Input remapping."
+example = "PROTON_NO_STEAMINPUT=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "PROTON_USE_XALIA"
+tier = "advanced"
+category = "Compatibility / Misc"
+default_value = "1"
+values = ["1", "0"]
+help = "Toggle the Xalia gamepad-UI layer that makes mouse/keyboard menus controller-navigable."
+details = "Xalia overlays a gamepad-navigable UI on top of Wine dialogs and launchers that were built for mouse and keyboard, so you can drive installers and config screens with a controller (handy on Steam Deck / couch setups). It is enabled dynamically by default; set 0 to turn it off if it interferes with a game's own controller handling, or 1 to force it on."
+example = "PROTON_USE_XALIA=0 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+[[env]]
+key = "PROTON_MEDIA_FORCE_GST"
+category = "Compatibility / Misc"
+default_value = "1"
+values = ["1", "0"]
+help = "Force GStreamer for media to fix missing/black cutscene video."
+details = "Forces media playback through GStreamer, which fixes black or missing pre-rendered cutscenes/FMVs in some games. Enable if intro movies or in-game videos don't play."
+example = "PROTON_MEDIA_FORCE_GST=1 %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "PROTON_GST_VIDEO_ORIENTATION"
+tier = "advanced"
+category = "Compatibility / Misc"
+default_value = "clockwise"
+values = ["none", "clockwise", "rotate-180", "counterclockwise", "horizontal-flip", "vertical-flip", "automatic"]
+help = "Rotate/flip GStreamer-rendered video (fixes sideways or upside-down cutscenes)."
+details = "Changes the orientation of videos rendered through GStreamer, using the same values as GStreamer's videoflip plugin. Fixes cutscenes or FMVs that play back sideways or upside-down under Proton. Only affects titles already routed through PROTON_MEDIA_FORCE_GST."
+example = "PROTON_MEDIA_FORCE_GST=1 PROTON_GST_VIDEO_ORIENTATION=clockwise %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/README.md"
+
+[[env]]
+key = "HOST_LC_ALL"
+category = "Compatibility / Misc"
+default_value = ""
+values = ["C", "ja_JP.UTF-8", "zh_CN.UTF-8", "ko_KR.UTF-8"]
+help = "Override the locale passed to the game (e.g. for JP/CJK text or date handling)."
+details = "Overrides the system locale seen by the game, without changing your desktop locale. Useful for Japanese/CJK titles that need a matching locale for correct text, fonts, or date parsing (set e.g. ja_JP.UTF-8). Leave empty to inherit the system locale."
+example = "HOST_LC_ALL=ja_JP.UTF-8 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+[[env]]
+key = "WINE_DO_NOT_CREATE_DXGI_DEVICE_MANAGER"
+tier = "advanced"
+category = "Compatibility / Misc"
+default_value = "1"
+values = ["1", "0"]
+help = "Work around video glitches from incomplete IMFDXGIDeviceManager support."
+details = "Stops Wine from creating a DXGI device manager, working around video/playback corruption in games that use Media Foundation with incomplete IMFDXGIDeviceManager support. Enable if videos render garbled."
+example = "WINE_DO_NOT_CREATE_DXGI_DEVICE_MANAGER=1 %command%"
+url = "https://github.com/ValveSoftware/Proton/blob/proton_11.0/README.md"
+
+[[env]]
+key = "PROTON_DLL_COPY"
+tier = "advanced"
+category = "Compatibility / Misc"
+default_value = ""
+values = ["*"]
+help = "Copy all DLLs into the prefix instead of symlinking (fixes some custom protonfixes)."
+details = "Forces Proton to copy every DLL into the wineprefix instead of the normal symlink-into-prefix behavior. Needed if you run custom local protonfixes that install a .NET runtime (per umu-protonfixes#557) via the command line rather than Steam's built-in fixes. Considerably increases prefix size, so leave it unset unless you hit missing-DLL errors from a custom fix. Must be quoted on the command line: PROTON_DLL_COPY=\"*\"."
+example = "PROTON_DLL_COPY=\"*\" %command%"
+url = "https://github.com/CachyOS/proton-cachyos/blob/cachyos_main/CHANGELOG.md"
+
+[[env]]
+key = "LD_PRELOAD"
+tier = "advanced"
+category = "Compatibility / Misc"
+default_value = ""
+help = "Clear LD_PRELOAD to fix stutter caused by Steam's Game Recorder feature (breaks Steam Overlay)."
+details = "Steam's built-in Game Recorder injects itself via LD_PRELOAD and can cause stuttering in some games; setting this to an empty value clears that injection for the game process. Trade-off: Steam's in-game Overlay is also injected via LD_PRELOAD, so this disables the overlay too (no screenshot key, no overlay browser/friends list) for as long as it's set."
+example = "LD_PRELOAD=\"\" %command%"
+url = "https://wiki.cachyos.org/configuration/gaming/"

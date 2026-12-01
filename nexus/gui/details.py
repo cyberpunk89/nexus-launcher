@@ -798,14 +798,14 @@ BATCH_ACTIONS = (
     ('collection', "Add to a collection…", "Put them all in one collection"),
     ('steam', "Add to Steam", "Add a Steam shortcut for each"),
     ('heroic', "Add to Heroic", "Add each to Heroic"),
-    ('pg-default', "Use protongen defaults", "Apply protongen's default profile to each"),
+    ('follow-base', "Use my base profile", "Make each follow your base launch profile"),
     ('art', "Re-fetch artwork", "Download art again"),
     ('snapshot', "Snapshot now", "A btrfs snapshot of each (undo an update)"),
     ('move', "Move to another drive…", "Move them all to one folder"),
     ('uninstall', "Uninstall…", "Uninstall them all (saves are backed up first)"),
 )
 # Batch buttons that need a Linux-only feature (features.has).
-BATCH_NEEDS = {'proton': 'proton', 'heroic': 'heroic', 'pg-default': 'protongen',
+BATCH_NEEDS = {'proton': 'proton', 'heroic': 'heroic', 'follow-base': 'launch_profiles',
                'snapshot': 'btrfs'}
 
 class Disclosure(QWidget):
@@ -871,244 +871,6 @@ class StatChip(QFrame):
 
     def set(self, text):
         self.value.setText(text or "—")
-
-
-def _group(title: str, hint: str = '') -> tuple[QWidget, QGridLayout]:
-    """One titled block inside a section: a small heading, then a grid of
-    label | control rows (column 0 the label, 1-3 the control)."""
-    w = QWidget()
-    outer = QVBoxLayout(w)
-    outer.setContentsMargins(0, 0, 0, 0)
-    outer.setSpacing(SP['1_5'])
-    head = QHBoxLayout()
-    head.addWidget(label(title, "StatLabel"))
-    if hint:
-        h = label(hint, "Muted")
-        h.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        h.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        head.addWidget(h, 1)
-    outer.addLayout(head)
-    grid = QGridLayout()
-    grid.setContentsMargins(0, 0, 0, 0)
-    grid.setHorizontalSpacing(SP['2'])
-    grid.setVerticalSpacing(SP['1_5'])
-    grid.setColumnStretch(1, 1)
-    outer.addLayout(grid)
-    return w, grid
-
-
-def _grid_row(grid: QGridLayout, name: str, widget: QWidget):
-    row = grid.rowCount()
-    lab = label(name, "Muted")
-    lab.setMinimumWidth(96)
-    grid.addWidget(lab, row, 0)
-    grid.addWidget(widget, row, 1, 1, 3)
-    return lab
-
-
-class PerfPanel(QWidget):
-    """Performance switches for one game (`nexus-cli --perf`), in three
-    groups: Display (gamescope, upscaler), Frame rate (cap, frame
-    generation, power mode) and Fixes and overlay (MangoHud, Wine Wayland,
-    hidraw). `set_state` takes --show-launch's `perf`; `items()` is the CLI
-    argument list for what's shown now; `changed` fires on a user edit."""
-    FPS = (0, 30, 40, 45, 60, 72, 90, 120, 144, 165, 240)
-    RES = ((1280, 720), (1920, 1080), (2560, 1440), (3440, 1440), (3840, 2160))
-    REFRESH = (60, 75, 90, 120, 144, 165, 240)
-    TOOL_NAMES = {'gamescope': "gamescope", 'mangohud': "MangoHud",
-                  'game-performance': "game-performance", 'gamemoderun': "GameMode"}
-    changed = pyqtSignal()
-
-    def __init__(self):
-        super().__init__()
-        self._loading = False
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(SP['4'])
-        self.missing = label("", "Muted", wrap=True)     # tools that aren't installed
-        self.missing.setVisible(False)
-        lay.addWidget(self.missing)
-
-        # Display: gamescope (its settings only while it's on) and the upscaler.
-        disp, dg = _group("Display")
-        self.ck_gs = QCheckBox("Run inside gamescope")
-        self.ck_gs.setToolTip("Valve's micro-compositor: a fixed size and refresh, FSR "
-                              "upscaling, HDR. Helps games that pick the wrong mode.")
-        self.ck_gs.toggled.connect(self._gs_toggled)
-        dg.addWidget(self.ck_gs, 0, 0, 1, 4)
-        self.cb_res = NoWheelCombo()
-        for w_, h_ in self.RES:
-            self.cb_res.addItem(f"{w_}×{h_}", (w_, h_))
-        self.cb_hz = NoWheelCombo()
-        for hz in self.REFRESH:
-            self.cb_hz.addItem(f"{hz} Hz", hz)
-        self.ck_fsr = QCheckBox("FSR from")
-        self.cb_render = NoWheelCombo()
-        for w_, h_ in self.RES:
-            self.cb_render.addItem(f"{w_}×{h_}", (w_, h_))
-        self.ck_full = QCheckBox("Fullscreen")
-        self.ck_hdr = QCheckBox("HDR")
-        self.gs_box = QWidget()                 # gamescope's own settings, under the switch
-        gl = QGridLayout(self.gs_box)
-        gl.setContentsMargins(SP['5'], 0, 0, 0)
-        gl.setHorizontalSpacing(SP['2'])
-        gl.setVerticalSpacing(SP['1_5'])
-        gl.addWidget(self.cb_res, 0, 0, 1, 2)
-        gl.addWidget(self.cb_hz, 0, 2, 1, 2)
-        gl.addWidget(self.ck_fsr, 1, 0)
-        gl.addWidget(self.cb_render, 1, 1, 1, 3)
-        gl.addWidget(self.ck_full, 2, 0, 1, 2)
-        gl.addWidget(self.ck_hdr, 2, 2, 1, 2)
-        dg.addWidget(self.gs_box, 1, 0, 1, 4)
-        self.cb_up = NoWheelCombo()
-        for text, key in (("Off", 'off'), ("FSR 4 upgrade", 'fsr4'),
-                          ("OptiScaler (DLSS/XeSS → FSR 4)", 'optiscaler')):
-            self.cb_up.addItem(text, key)
-        self.cb_up.setToolTip("FSR 4 needs an RDNA 4 GPU and a Proton that supports it "
-                              "(GE-Proton 10+, proton-cachyos)")
-        _grid_row(dg, "Upscaler", self.cb_up)
-        lay.addWidget(disp)
-
-        # Frame rate: a cap, frame generation, the power profile.
-        rate, rg = _group("Frame rate")
-        self.cb_fps = NoWheelCombo()
-        for n in self.FPS:
-            self.cb_fps.addItem("No cap" if not n else f"{n} fps", n)
-        self.cb_fps.setToolTip("DXVK_FRAME_RATE / VKD3D_FRAME_RATE: a frame cap inside the "
-                               "game's renderer (Direct3D 8–12)")
-        _grid_row(rg, "Frame cap", self.cb_fps)
-        self.cb_fg = NoWheelCombo()
-        for text, key in (("Off", None), ("2× (lsfg-vk)", 2), ("3× (lsfg-vk)", 3),
-                          ("4× (lsfg-vk)", 4)):
-            self.cb_fg.addItem(text, key)
-        self.cb_fg.setToolTip("Lossless Scaling frame generation through lsfg-vk: a profile "
-                              "for this game's exe in ~/.config/lsfg-vk/conf.toml")
-        _grid_row(rg, "Frame generation", self.cb_fg)
-        self.lsfg = None                 # None: lsfg-vk isn't set up
-        self.cb_mode = NoWheelCombo()
-        for text, key in (("Off", 'off'), ("game-performance (power profile)", 'game-performance'),
-                          ("gamemoderun (Feral GameMode)", 'gamemoderun')):
-            self.cb_mode.addItem(text, key)
-        _grid_row(rg, "Power mode", self.cb_mode)
-        lay.addWidget(rate)
-
-        # Fixes and overlay: switches you try when something looks or feels wrong.
-        fixes, fg = _group("Fixes and overlay")
-        self.ck_mango = QCheckBox("MangoHud overlay (fps, frame times)")
-        self.ck_wayland = QCheckBox("Wine Wayland driver")
-        self.ck_wayland.setToolTip("PROTON_ENABLE_WAYLAND=1: no XWayland in between. "
-                                   "Newer Protons only; some games misbehave.")
-        self.ck_hidraw = QCheckBox("Plain controller input (no hidraw)")
-        self.ck_hidraw.setToolTip("PROTON_DISABLE_HIDRAW=1: the game sees an ordinary pad "
-                                  "instead of the raw DualSense — try it when buttons or "
-                                  "glyphs are wrong")
-        for i, ck in enumerate((self.ck_mango, self.ck_wayland, self.ck_hidraw)):
-            fg.addWidget(ck, i, 0, 1, 4)
-        lay.addWidget(fixes)
-
-        self._gs_widgets = (self.cb_res, self.cb_hz, self.ck_fsr, self.cb_render, self.ck_full,
-                            self.ck_hdr)
-        self.niri = False
-        for cb in (self.cb_fps, self.cb_mode, self.cb_up, self.cb_fg, self.cb_res, self.cb_hz,
-                   self.cb_render):
-            cb.currentIndexChanged.connect(self._changed)
-        for ck in (self.ck_gs, self.ck_fsr, self.ck_full, self.ck_hdr, self.ck_mango,
-                   self.ck_wayland, self.ck_hidraw):
-            ck.toggled.connect(self._changed)
-        self._gs_toggled(False)
-
-    def _changed(self, *_):
-        if not self._loading:
-            self.changed.emit()
-
-    def _gs_toggled(self, on: bool):
-        self.gs_box.setVisible(on)
-        for w in self._gs_widgets:
-            w.setEnabled(on)
-        if self.niri:
-            self.ck_hdr.setEnabled(False)
-
-    @staticmethod
-    def _select(combo, value):
-        i = combo.findData(value)
-        if i < 0 and value is not None:
-            text = (f"{value[0]}×{value[1]}" if isinstance(value, tuple) else
-                    f"{value} Hz" if combo.itemText(0).endswith('Hz') else f"{value} fps")
-            combo.addItem(text, value)
-            i = combo.count() - 1
-        combo.setCurrentIndex(max(0, i))
-
-    def set_state(self, perf: dict, tools: dict | None = None, niri: bool = False,
-                  lsfg: dict | None = None):
-        self._loading = True
-        try:
-            self._set_state(perf, tools, niri, lsfg)
-        finally:
-            self._loading = False
-
-    def _set_state(self, perf, tools, niri, lsfg):
-        perf, tools = perf or {}, tools or {}
-        gone = [name for key, name in self.TOOL_NAMES.items() if tools.get(key) is False]
-        self.missing.setText("Not installed here: " + ", ".join(gone)
-                             + ". Their switches stay off until you install them."
-                             if gone else "")
-        self.missing.setVisible(bool(gone))
-        self.niri = niri
-        self.lsfg = lsfg
-        self._select(self.cb_fg, (lsfg or {}).get('multiplier'))
-        self.cb_fg.setEnabled(lsfg is not None)
-        self.cb_fg.setItemText(0, "Off" if lsfg is not None else "Off (lsfg-vk isn't set up)")
-        if lsfg is None:
-            self.cb_fg.setToolTip("lsfg-vk isn't set up: install it and point its "
-                                  "conf.toml at Lossless Scaling (owned on Steam)")
-        self._select(self.cb_fps, perf.get('fps') or 0)
-        self._select(self.cb_mode, perf.get('mode') or 'off')
-        self._select(self.cb_up, perf.get('upscaler') or 'off')
-        model = self.cb_mode.model()
-        for i in range(self.cb_mode.count()):
-            key = self.cb_mode.itemData(i)
-            model.item(i).setEnabled(key == 'off' or tools.get(key, True))
-        self.ck_mango.setChecked(bool(perf.get('mangohud')))
-        self.ck_mango.setEnabled(tools.get('mangohud', True) or bool(perf.get('mangohud')))
-        self.ck_wayland.setChecked(bool(perf.get('wayland')))
-        self.ck_hidraw.setChecked(bool(perf.get('no_hidraw')))
-        gs = perf.get('gamescope')
-        self.ck_gs.setEnabled(tools.get('gamescope', True) or bool(gs))
-        self.ck_gs.setChecked(bool(gs))
-        gs = gs or {}
-        if gs.get('w') and gs.get('h'):
-            self._select(self.cb_res, (gs['w'], gs['h']))
-        if gs.get('r'):
-            self._select(self.cb_hz, gs['r'])
-        self.ck_fsr.setChecked(bool(gs.get('fsr')))
-        if gs.get('render_w') and gs.get('render_h'):
-            self._select(self.cb_render, (gs['render_w'], gs['render_h']))
-        self.ck_full.setChecked(bool(gs.get('fullscreen')))
-        self.ck_hdr.setChecked(bool(gs.get('hdr')) and not niri)
-        self.ck_hdr.setToolTip("niri can't show HDR yet, so gamescope can't pass it on"
-                               if niri else "gamescope --hdr-enabled (needs an HDR desktop)")
-        self._gs_toggled(self.ck_gs.isChecked())
-
-    def items(self) -> list[str]:
-        out = [f"fps={self.cb_fps.currentData() or 0}", f"mode={self.cb_mode.currentData()}",
-               f"upscaler={self.cb_up.currentData()}",
-               f"mangohud={'on' if self.ck_mango.isChecked() else 'off'}",
-               f"wayland={'on' if self.ck_wayland.isChecked() else 'off'}",
-               f"hidraw={'off' if self.ck_hidraw.isChecked() else 'on'}"]
-        if self.lsfg is not None:
-            out.append(f"lsfg={self.cb_fg.currentData() or 'off'}")
-        if not self.ck_gs.isChecked():
-            return out + ["gamescope=off"]
-        w, h = self.cb_res.currentData()
-        spec = [f"{w}x{h}@{self.cb_hz.currentData()}"]
-        if self.ck_fsr.isChecked():
-            rw, rh = self.cb_render.currentData()
-            spec += ['fsr', f"render={rw}x{rh}"]
-        if self.ck_full.isChecked():
-            spec.append('fullscreen')
-        if self.ck_hdr.isChecked() and not self.niri:
-            spec.append('hdr')
-        return out + ["gamescope=" + ','.join(spec)]
 
 
 class DetailsPanel(QFrame):
@@ -1313,8 +1075,7 @@ class DetailsPanel(QFrame):
         self._launch_full = False            # a Linux repack: the whole Launch section
         self._sent = False                   # applied; waiting for the jobs to finish
         self._was_busy = False
-        self._base = {'proton': '', 'opts': '', 'via': 'nexus'}
-        self._perf_base: list[str] = []
+        self._base = {'proton': '', 'via': 'nexus'}
         self._store: dict = {}
         self._tips: dict = {}
         self._snap_at = (None, 0.0)
@@ -1635,35 +1396,26 @@ class DetailsPanel(QFrame):
         return w
 
     def _launch_tab(self):
-        """Launch: Runtime, the performance groups, suggested fixes and the
-        Advanced line, with one Apply bar for everything that waits. Steam
-        and Heroic games (whose launchers own their options) get only the
-        advice: suggestions and protongen's tuning to copy."""
+        """Launch: for a game Nexus launches, the tiles (LaunchPanel, w-183:
+        Proton and Start from, suggestions, eight groups of switches), with
+        one Apply bar for everything that waits. Steam and Heroic games
+        (whose launchers own their options) get only the advice:
+        suggestions and protongen's tuning to copy."""
         w, lay = self._body()
-        lay.setSpacing(SP['4'])
+        lay.setSpacing(SP['3'])
 
-        self.runtime_box, rg = _group("Runtime")
-        self.cb_proton = NoWheelCombo()
+        self.perf = LaunchPanel()
+        self.cb_proton = self.perf.cb_proton
         self.cb_proton.activated.connect(self._proton_picked)
-        self.cb_proton.setToolTip("The Proton launch.sh, the Steam shortcut and Heroic all use")
-        _grid_row(rg, "Proton", self.cb_proton)
-        self.seg_via = SegmentedControl('pill', 30)
-        self.seg_via.add('nexus', "Nexus", tip="Play starts the game from Nexus: Discord "
-                         "status, stay-awake and session tuning run")
-        self.seg_via.add('steam', "Steam", tip="Play starts the game's Steam shortcut: Steam "
-                         "Input, the overlay, recording and your Steam status")
-        self.seg_via.set_current('nexus', animate=False)
+        self.seg_via = self.perf.seg_via
         self.seg_via.changed.connect(self._via_picked)
-        via = QWidget()
-        vl = QHBoxLayout(via)
-        vl.setContentsMargins(0, 0, 0, 0)
-        vl.addWidget(self.seg_via)
-        vl.addStretch()
-        _grid_row(rg, "Start from", via)
-        lay.addWidget(self.runtime_box)
-
-        self.perf = PerfPanel()
+        self.btn_copy_opts = self.perf.btn_copy_opts
         self.perf.changed.connect(self._perf_edited)
+        self.perf.run_now.connect(self._run_now)
+        self.perf.follow_wanted.connect(self._follow_base)
+        self.perf.protongen_wanted.connect(self._open_protongen)
+        self.perf.this_pc_wanted.connect(self._open_this_pc)
+        self.perf.copy_wanted.connect(self._copy)
         lay.addWidget(self.perf)
 
         # Suggested fixes: recipes for this GPU and game (Add applies one now;
@@ -1699,53 +1451,14 @@ class DetailsPanel(QFrame):
         self.tune_pg_row.setVisible(False)
         lay.addWidget(self.tune_pg_row)
 
-        # Advanced: the launch options line itself, and protongen.
-        self.adv_box, ag = _group("Advanced")
-        al = QVBoxLayout()
-        al.setSpacing(SP['1_5'])
-        orow = QHBoxLayout()
-        self.ed_opts = QLineEdit()
-        self.ed_opts.setPlaceholderText("PROTON_ENABLE_WAYLAND=1 mangohud %command%")
-        self.ed_opts.setToolTip("The whole launch line, Steam style, or a protongen:v1:… "
-                                "preset code. Empty it and apply to clear the options.")
-        self.ed_opts.textEdited.connect(self._opts_edited)
-        self.ed_opts.returnPressed.connect(self._apply_launch)
-        orow.addWidget(self.ed_opts, 1)
-        self.btn_copy_opts = icon_button(G['copy'], "Copy launch options", 30, "Ghost")
-        self.btn_copy_opts.clicked.connect(lambda: self._copy(self.ed_opts.text()))
-        orow.addWidget(self.btn_copy_opts)
-        al.addLayout(orow)
-        self.opts_state = label("", "Muted", wrap=True)
-        al.addWidget(self.opts_state)
-        al.addWidget(label("protongen", "StatLabel"))
-        self.pg_state = label("", "Muted", wrap=True)
-        al.addWidget(self.pg_state)
-        self.pg_opts = QLineEdit()
-        self.pg_opts.setReadOnly(True)
-        al.addWidget(self.pg_opts)
-        grow = QHBoxLayout()
-        grow.addStretch()
-        self.btn_pg_open = QPushButton("Open protongen")
-        self.btn_pg_open.setToolTip("Copies this game's name, so you can find it there")
-        self.btn_pg_open.clicked.connect(self._open_protongen)
-        self.btn_pg_pull = QPushButton("Pull tuning")
-        self.btn_pg_pull.clicked.connect(self._pull_protongen)
-        self.btn_pg_default = QPushButton("Use defaults")
-        self.btn_pg_default.clicked.connect(self._protongen_default)
-        grow.addWidget(self.btn_pg_open)
-        grow.addWidget(self.btn_pg_default)
-        grow.addWidget(self.btn_pg_pull)
-        al.addLayout(grow)
-        ag.addLayout(al, 0, 0, 1, 4)
-        lay.addWidget(self.adv_box)
-
-        # One Apply for Proton, Start from, the switches and the line: shown
-        # only while something differs from what the game uses now.
+        # One Apply for Proton, Start from and the tiles: shown only while
+        # something differs from what the game uses now.
         self.apply_bar = QFrame()
         self.apply_bar.setObjectName("Card")
         bl = QHBoxLayout(self.apply_bar)
-        bl.setContentsMargins(SP['3'], SP['2'], SP['2'], SP['2'])
-        self.pending_text = label("", None)
+        bl.setContentsMargins(SP['4'], SP['2'], SP['2'], SP['2'])
+        bl.setSpacing(SP['2'])
+        self.pending_text = label("", "ApplyText")
         bl.addWidget(self.pending_text, 1)
         discard = QPushButton("Discard")
         discard.clicked.connect(self._discard_launch)
@@ -2151,8 +1864,7 @@ class DetailsPanel(QFrame):
         self._sync_pills()
         external = src != 'nexus'
         self._launch_full = not external and has('launch_profiles')
-        for w in (self.runtime_box, self.perf, self.adv_box):
-            w.setVisible(self._launch_full)
+        self.perf.setVisible(self._launch_full)
         for sec in (self.sec_files, self.sec_trouble):
             sec.setVisible(not external)
         if self._launch_full:
@@ -2172,7 +1884,7 @@ class DetailsPanel(QFrame):
         self._fill_summary(g)
         self._fill_overview()
         if self._launch_full:
-            self.sec_launch.set_summary(g.get('proton') or '')
+            self.sec_launch.set_summary(self.perf.summary() or g.get('proton') or '')
         self.sec_files.set_summary(" · ".join(x for x in (
             "Steam" if g.get('steam') else '', "Heroic" if g.get('heroic') else '') if x))
         self.ov_steam.setText("In your Steam library" if g.get('steam') else "Not added")
@@ -2188,9 +1900,6 @@ class DetailsPanel(QFrame):
         if 'name' not in self._dirty and not self.ed_name.hasFocus():
             self.ed_name.setText(g.get('display_name', ''))
         self.ed_exe.setText(exe or '')
-        if 'opts' not in self._dirty and not self.ed_opts.hasFocus():
-            self.ed_opts.setText(g.get('launch_options') or '')
-        self.btn_copy_opts.setVisible(bool(self.ed_opts.text()))
         self._update_pending()
         self._sync_tabs()
 
@@ -2401,7 +2110,10 @@ class DetailsPanel(QFrame):
     def _apply_info(self, info, err):
         self.info = info
         pinned = info.get('proton_pinned')
-        items = [(f"Default ({info.get('proton') if not pinned else 'global'})", '')] \
+        follows = (info.get('base') or {}).get('state') == 'follow'
+        first = (f"Base · {info.get('proton')}" if follows and not pinned and info.get('proton')
+                 else f"Default ({info.get('proton') if not pinned else 'global'})")
+        items = [(first, '')] \
             + [(n, n) for n in info.get('protons', [])]
         choice = self.cb_proton.currentData() if 'proton' in self._dirty else None
         if items != [(self.cb_proton.itemText(i), self.cb_proton.itemData(i))
@@ -2417,60 +2129,24 @@ class DetailsPanel(QFrame):
         self.cb_proton.setCurrentIndex(max(0, self.cb_proton.findData(want)))
         if info.get('exe'):
             self.ed_exe.setText(info['exe'])
-        prof = info.get('profile') or {}
         via = info.get('launch_via') or 'nexus'
-        self._base = {'proton': pinned or '', 'opts': info.get('launch_options') or '',
-                      'via': via}
-        if 'perf' not in self._dirty:
-            self.perf.set_state(info.get('perf') or {}, info.get('perf_tools'), info.get('niri'),
-                                info.get('lsfg'))
-            self._perf_base = self.perf.items()
+        self._base = {'proton': pinned or '', 'via': via}
+        self.perf.set_info(self.slug, info, keep_edits='perf' in self._dirty)
+        if self._launch_full:
+            self.sec_launch.set_summary(self.perf.summary() or info.get('proton') or '')
         if 'via' not in self._dirty:
             self.seg_via.set_current(via, animate=False)
         steam_item = self.seg_via.item('steam')
         steam_item.setEnabled(bool(info.get('in_steam')) or via == 'steam')
         if not info.get('in_steam'):
             steam_item.setToolTip("Add the game to Steam first (Game and files → Steam)")
-        if 'opts' not in self._dirty and not self.ed_opts.hasFocus():
-            self.ed_opts.setText(self._base['opts'])
-            self.ed_opts.setCursorPosition(0)
-        self.btn_copy_opts.setVisible(bool(self.ed_opts.text()))
-        self.opts_state.setText(
-            f"Managed here · from {prof.get('source', '?')}" if info.get('owns_options') else
-            "Not managed yet: Steam and Heroic keep their own options until you apply some here.")
+        self.perf.btn_debug.setEnabled(bool(info.get('protongen_installed')))
         pg = info.get('protongen')
-        pd = info.get('protongen_default')
-        self.btn_pg_default.setEnabled(bool(pd) and not pd.get('applied'))
-        self.btn_pg_default.setToolTip(
-            "No default profile in protongen yet (Settings → Save as default profile)"
-            if not pd else "This game already uses your protongen defaults" if pd.get('applied')
-            else f"Replace this game's options with protongen's default profile:\n"
-                 f"{pd.get('launch_options') or '(no options)'}"
-                 + (f"\nProton: {pd['proton']}" if pd.get('proton') else ''))
-        self.btn_pg_open.setEnabled(bool(info.get('protongen_installed')))
-        if not info.get('protongen_installed'):
-            self.pg_state.setText("protongen isn't installed.")
-            self.pg_opts.setVisible(False)
-            self.btn_pg_pull.setEnabled(False)
-            self.pg_notice.setVisible(False)
-        elif pg:
-            state = "differs from the options here" if pg.get('differs') else "in sync"
-            self.pg_state.setText(f"Has tuning for this game (its {pg['source']} entry) — {state}.")
-            self.pg_opts.setText(pg.get('launch_options') or '(no options)')
-            self.pg_opts.setCursorPosition(0)
-            self.pg_opts.setVisible(True)
-            self.btn_pg_pull.setEnabled(bool(pg.get('differs')))
-            self.pg_notice.setVisible(bool(pg.get('differs')) and has('protongen'))
+        if info.get('protongen_installed') and pg and pg.get('differs'):
+            self.pg_notice.setVisible(has('protongen'))
             self.pg_notice_text.setText("protongen has different tuning for this game. Pull it "
                                         "in to use it in Steam, Heroic and launch.sh.")
         else:
-            self.pg_state.setText(
-                "No tuning saved for this game in protongen. Use your protongen defaults, "
-                "or tune it there (via its Steam or Heroic entry) and pull it in." if pd else
-                "No tuning saved for this game yet — tune it in protongen "
-                "(via its Steam or Heroic entry), then pull it in.")
-            self.pg_opts.setVisible(False)
-            self.btn_pg_pull.setEnabled(False)
             self.pg_notice.setVisible(False)
         if self.sec_trouble.is_open:
             self._load_log()
@@ -2530,14 +2206,10 @@ class DetailsPanel(QFrame):
                    "Removing from Heroic" if on else "Adding to Heroic", False)
 
     # The launch settings that wait for Apply (the rest act at once).
-    LAUNCH_KEYS = frozenset({'proton', 'opts', 'perf', 'via'})
+    LAUNCH_KEYS = frozenset({'proton', 'perf', 'via'})
 
     def _name_edited(self, _text):
         self._dirty.add('name')
-
-    def _opts_edited(self, _text):
-        self._dirty.add('opts')
-        self._update_pending()
 
     def _proton_picked(self, _i):
         self._dirty.add('proton')
@@ -2552,8 +2224,9 @@ class DetailsPanel(QFrame):
         self._update_pending()
 
     def _pending_ops(self) -> list[tuple[list, str, bool]]:
-        """The CLI jobs Apply would run, in order: Proton, the typed line,
-        the switches that changed, where Play starts from."""
+        """The CLI jobs Apply would run, in order: Proton, Reset to base,
+        the tiles that changed (--perf, then --keep-try), where Play starts
+        from."""
         if not self.slug or not self.info or not self._launch_full:
             return []
         steam = bool(self.game.get('steam'))
@@ -2561,15 +2234,8 @@ class DetailsPanel(QFrame):
         proton = self.cb_proton.currentData()
         if 'proton' in self._dirty and proton is not None and proton != self._base['proton']:
             ops.append((['--proton', self.slug, proton or 'default'], "Switching Proton", steam))
-        text = self.ed_opts.text().strip()
-        if 'opts' in self._dirty and text != self._base['opts']:
-            ops.append((['--set-launch', self.slug, text],
-                        "Applying launch options" if text else "Clearing launch options", steam))
         if 'perf' in self._dirty:
-            changed = [i for i in self.perf.items() if i not in self._perf_base]
-            if changed:
-                ops.append((['--perf', self.slug, *changed], "Applying performance settings",
-                            steam))
+            ops += self.perf.ops(self.slug, steam)
         via = self.seg_via.current() or 'nexus'
         if 'via' in self._dirty and via != self._base['via']:
             ops.append((['--launch-via', self.slug, via],
@@ -2579,19 +2245,15 @@ class DetailsPanel(QFrame):
 
     def _update_pending(self):
         ops = [] if self._sent else self._pending_ops()
-        n = sum(len(args) - 2 if args[0] == '--perf' else 1 for args, _t, _s in ops)
-        self.pending_text.setText(f"{n} change{'s' if n != 1 else ''} to apply")
+        n = sum(1 for args, _t, _s in ops if args[0] in ('--proton', '--launch-via'))
+        if 'perf' in self._dirty:
+            n += self.perf.count()
+        self.pending_text.setText(f"{n} change{'s' if n != 1 else ''} not applied yet")
         self.apply_bar.setVisible(bool(ops))
 
     def _apply_launch(self):
         ops = self._pending_ops()
         if not ops or self._sent:
-            return
-        line = next((args[2] for args, _t, _s in ops if args[0] == '--set-launch'), '')
-        preview = protongen_code_preview(line) if line else None
-        if preview is not None:          # someone else's preset: show what it runs first
-            ask(self, "Apply this preset?", preview, "Apply",
-                lambda: self._send_ops(ops), danger=False)
             return
         self._send_ops(ops)
 
@@ -2606,7 +2268,7 @@ class DetailsPanel(QFrame):
     def _discard_launch(self):
         self._dirty -= self.LAUNCH_KEYS
         self._sent = False
-        self.ed_opts.setText(self._base['opts'])
+        self.perf.discard()
         if self.info:
             self._apply_info(self.info, None)
         else:
@@ -2632,9 +2294,33 @@ class DetailsPanel(QFrame):
         self._emit(['--from-protongen', self.slug], "Pulling protongen tuning",
                    bool(self.game.get('steam')))
 
-    def _protongen_default(self):
-        self._emit(['--protongen-default', self.slug], "Applying protongen defaults",
-                   bool(self.game.get('steam')))
+    def _follow_base(self):
+        """"Use my base profile". A plain game's options are Steam's and
+        Heroic's own: following the base replaces them, so ask first."""
+        if (self.info.get('base') or {}).get('state') == 'plain':
+            ask(self, "Use your base profile?",
+                "Steam and Heroic keep their own launch options for this game now. Following "
+                "your base profile replaces them with it.", "Use my base profile",
+                self._do_follow_base, danger=False)
+        else:
+            self._do_follow_base()
+
+    def _do_follow_base(self):
+        self._act('follow-base')
+
+    def _run_now(self, args: list, title: str):
+        """A launch job that doesn't wait for Apply (a whole line, the base
+        profile): the Launch panel asked first."""
+        self._emit(args, title, bool(self.game.get('steam')) and args[0] != '--base-edit')
+
+    def back_sub(self) -> bool:
+        """B / Escape on the game page: a Launch sub-page closes first."""
+        return self.perf.back()
+
+    def _open_this_pc(self):
+        win = self.window()
+        if hasattr(win, '_open_settings'):
+            win._open_settings('base' if has('launch_profiles') else 'playing')
 
     def _open_protongen(self):
         self._act('protongen')
@@ -2690,9 +2376,10 @@ from .gameinfo import (anticheat_warning, is_installed, play_enabled, play_label
     SOURCE_LABEL)  # noqa: E402
 from .input import focus_and_reveal  # noqa: E402
 from .jobs import cli_json, in_thread  # noqa: E402
+from .launchpanel import LaunchPanel  # noqa: E402
 from .overview import (_FACTS, credits_text, game_facts, overview_facts, overview_model,
     studio_credits,
     OverviewTiles)  # noqa: E402,F401  (_FACTS, game_facts: tests patch them here)
 from .widgets import (amp, ask, clear_layout, FlowLayout, icon_button, icon_label, label,
-    NoWheelCombo, plain_label, protongen_code_preview, SegmentedControl, set_glyph_icon,
+    NoWheelCombo, plain_label, SegmentedControl, set_glyph_icon,
     soft_wrap)  # noqa: E402
