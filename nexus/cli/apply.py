@@ -188,18 +188,19 @@ def cmd_set_launch(slug: str, text: str, config: dict) -> None:
     cmd_apply(slug, config)
 
 
-def cmd_keep_try(slug: str, config: dict, try_env=(), try_unset=(), try_wrapper=()) -> None:
+def cmd_keep_try(slug: str, config: dict, try_env=(), try_unset=(), try_wrapper=(),
+                 try_place=()) -> None:
     """Keep one-run changes for good: the game's profile with `--try-env`,
     `--try-unset` and `--try-wrapper` merged in exactly as a try run merges
     them (`try_profile`), saved and applied everywhere. What protongen's Bench
     calls Keep, so what was tested is what is kept. The Proton pin stays."""
     entry = _require_entry(slug)
-    if not (try_env or try_unset or try_wrapper):
-        print("--keep-try needs at least one --try-env, --try-unset or --try-wrapper",
-              file=sys.stderr)
+    if not (try_env or try_unset or try_wrapper or try_place):
+        print("--keep-try needs at least one --try-env, --try-unset, --try-wrapper or "
+              "--try-place", file=sys.stderr)
         sys.exit(2)
     try:
-        prof = try_profile(entry.get('launch'), try_env, try_unset, try_wrapper)
+        prof = try_profile(entry.get('launch'), try_env, try_unset, try_wrapper, try_place)
     except ValueError as e:
         print(str(e), file=sys.stderr)
         sys.exit(2)

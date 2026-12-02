@@ -23,8 +23,8 @@ from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit
     QPushButton, QToolButton, QVBoxLayout, QWidget)
 
 from nexus import launchtiles
-from nexus.launchedit import (DEFAULT_WRAPPER_RANK, frame_limit, frame_limit_env,
-    items as le_items, join_items as le_join, LSFG_ENV_KEYS, lsfg_env, lsfg_fields, WRAPPER_RANK)
+from nexus.launchedit import (frame_limit, frame_limit_env, items as le_items,
+    join_items as le_join, LSFG_ENV_KEYS, lsfg_env, lsfg_fields, place_wrapper)
 from nexus.launchtiles import POWER_MODES, TILES
 
 from .popover import Popover
@@ -174,10 +174,10 @@ def _specs(info: dict, edits: dict, extra=()) -> list[dict]:
     return [tile_edit(tiles[k], edits[k], info) for k in order if k in tiles] + list(extra)
 
 
-def _merged(info: dict, edits: dict, extra=()) -> tuple[dict, dict, list, dict]:
-    """(perf items, env to set, names to unset, wrappers to add) of every
-    pending edit, later ones winning."""
-    perf, env, unset, wrap = {}, {}, [], {}
+def _merged(info: dict, edits: dict, extra=()) -> tuple[dict, dict, list, dict, dict]:
+    """(perf items, env to set, names to unset, wrappers to add, where each
+    added wrapper goes) of every pending edit, later ones winning."""
+    perf, env, unset, wrap, place = {}, {}, [], {}, {}
     for s in _specs(info, edits, extra):
         perf.update(s.get('perf') or {})
         for k, v in (s.get('env') or {}).items():
@@ -187,18 +187,22 @@ def _merged(info: dict, edits: dict, extra=()) -> tuple[dict, dict, list, dict]:
         for k in s.get('unset') or ():
             env.pop(k, None)
             wrap.pop(k, None)
+            place.pop(k, None)
             if k not in unset:
                 unset.append(k)
         for name, argv in (s.get('wrap') or {}).items():
             wrap[name] = list(argv)
+            place.pop(name, None)
+            if (s.get('place') or {}).get(name):
+                place[name] = s['place'][name]
             if name in unset:
                 unset.remove(name)
-    return perf, env, unset, wrap
+    return perf, env, unset, wrap, place
 
 
 def _ops(perf_head: list, try_head: list, title: str, info: dict, edits: dict, steam: bool,
          extra=()) -> list[tuple]:
-    perf, env, unset, wrap = _merged(info, edits, extra)
+    perf, env, unset, wrap, place = _merged(info, edits, extra)
     ops = []
     if perf:
         ops.append(([*perf_head, *perf.values()], title, steam))
@@ -210,6 +214,8 @@ def _ops(perf_head: list, try_head: list, title: str, info: dict, edits: dict, s
             args += ['--try-unset', k]
         for argv in wrap.values():
             args += ['--try-wrapper', shlex.join(argv)]
+        for name, where in place.items():
+            args += ['--try-place', f"{name}={where}"]
         ops.append((args, title, steam))
     return ops
 
@@ -255,12 +261,13 @@ def _gs_argv(spec: str) -> list[str]:
 
 def edited_profile(info: dict, edits: dict, extra=()) -> dict:
     """The profile as it will be once the edits are applied (a local
-    preview of what --perf and --keep-try write; wrapper order aside)."""
+    preview of what --perf and --keep-try write: a wrapper turned on goes
+    in its rank slot or where Place it says, the others keep their order)."""
     prof = info.get('profile') or {}
     env = dict(_env(info))
     segs = _segments(prof.get('wrappers'))
     lsfg = info.get('lsfg')
-    perf, set_env, unset, wrap = _merged(info, edits, extra)
+    perf, set_env, unset, wrap, place = _merged(info, edits, extra)
 
     def drop(name):
         nonlocal segs
@@ -276,12 +283,13 @@ def edited_profile(info: dict, edits: dict, extra=()) -> dict:
             for m in POWER_MODES:
                 drop(m)
             if val != 'off':
-                segs.append([val])
+                segs = place_wrapper(segs, [val])
         elif key == 'mangohud':
-            drop('mangohud')
             env.pop('MANGOHUD', None)
             if val == 'on':
-                segs.append(['mangohud'])
+                segs = place_wrapper(segs, ['mangohud'])
+            else:
+                drop('mangohud')
         elif key in ('wayland', 'no_hidraw'):
             var = 'PROTON_ENABLE_WAYLAND' if key == 'wayland' else 'PROTON_DISABLE_HIDRAW'
             env.pop(var, None)
@@ -298,19 +306,18 @@ def edited_profile(info: dict, edits: dict, extra=()) -> dict:
             if cfg:
                 env['PROTON_OPTISCALER_CONFIG'] = cfg
         elif key == 'gamescope':
-            drop('gamescope')
             if val != 'off':
-                segs.append(_gs_argv(val))
+                segs = place_wrapper(segs, _gs_argv(val))
+            else:
+                drop('gamescope')
         elif key == 'lsfg':
             lsfg = None if val == 'off' else {**(lsfg or {}), 'multiplier': int(val)}
     for k in unset:
         env.pop(k, None)
         drop(k)
     env.update(set_env)
-    for name, argv in wrap.items():
-        drop(name)
-        segs.append(list(argv))
-    segs.sort(key=lambda sg: WRAPPER_RANK.get(sg[0].rsplit('/', 1)[-1], DEFAULT_WRAPPER_RANK))
+    for name, argv in wrap.items():          # as --keep-try: replaced in place, or placed
+        segs = place_wrapper(segs, argv, place.get(name))
     return {**prof, 'env': [[k, v] for k, v in env.items()],
             'wrappers': [t for s in segs for t in s], 'lsfg': lsfg}
 
@@ -327,7 +334,7 @@ def edited_tiles(info: dict, edits: dict, extra=(), scope: str = 'game') -> list
         keys = list(base.get('changes') or [])
         for k in edits:
             keys += (tiles.get(k) or {}).get('keys') or [k]
-        _p, env, unset, wrap = _merged(info, {}, extra)
+        _p, env, unset, wrap, _pl = _merged(info, {}, extra)
         keys += [*env, *unset, *wrap]
         for sp in extra:
             for k in sp.get('perf') or {}:
@@ -396,9 +403,14 @@ def partial_base(info: dict, keys) -> dict:
                 if field not in {k for k, _v in pairs} and bval is not None:
                     pairs.append((field, bval))
                 e[1] = le_join(pairs)
+    # As merge_profile saves it: the game's other wrappers keep their order,
+    # a reset one comes back after its neighbour in the base line.
     segs = [sg for sg in _segments(prof.get('wrappers')) if sg[0].rsplit('/', 1)[-1] not in keys]
-    segs += [sg for sg in _segments(bprof.get('wrappers')) if sg[0].rsplit('/', 1)[-1] in keys]
-    segs.sort(key=lambda sg: WRAPPER_RANK.get(sg[0].rsplit('/', 1)[-1], DEFAULT_WRAPPER_RANK))
+    bsegs = _segments(bprof.get('wrappers'))
+    for i, sg in enumerate(bsegs):
+        if sg[0].rsplit('/', 1)[-1] in keys:
+            segs = place_wrapper(segs, sg, 'first' if i == 0 else
+                                 f"after:{bsegs[i - 1][0].rsplit('/', 1)[-1]}")
     prof.update(env=env, wrappers=[t for sg in segs for t in sg])
     left = [k for k in base.get('changes') or [] if k not in keys]
     return {**info, 'profile': prof, 'perf': {**(info.get('perf') or {}), **perf_of(prof)},
@@ -432,8 +444,38 @@ def _low(s: str) -> str:
     return s if s[1:2].isupper() else s[:1].lower() + s[1:]
 
 
+def _mode_text(spec: str) -> str | None:
+    """'2560x1440@144' (gamescope's size) as "2560×1440 at 144 Hz"."""
+    m = re.match(r'^(\d+)x(\d+)(?:@(\d+))?$', str(spec).split(',', 1)[0])
+    if not m:
+        return None
+    return f"{m.group(1)}×{m.group(2)}" + (f" at {m.group(3)} Hz" if m.group(3) else '')
+
+
+IDLE_KEYS = ('gamescope', 'vkbasalt', 'framegen', 'power')
+
+
+def idle_value(tile: dict, info: dict) -> str | None:
+    """What an off tile would give if turned on (the value tile_edit
+    would write), for "Off · …"; None for a plain switch."""
+    key = tile['key']
+    if key == 'gamescope':
+        return _mode_text(gs_spec((info.get('perf') or {}).get('gamescope'))
+                          or display_spec(info))
+    if key == 'vkbasalt':
+        return "sharpening"                 # vkBasalt's default effect is CAS
+    if key == 'framegen':
+        return f"{lsfg_fields(_env(info), info.get('lsfg'))['multiplier']}×"
+    if key == 'power':
+        tools = (info.get('this_pc') or {}).get('tools') or {}
+        return ("game-performance" if tools.get('game-performance') or not
+                tools.get('gamemoderun') else "GameMode")
+    return None
+
+
 def value_text(tile: dict) -> str:
-    """The tile's second line."""
+    """The tile's second line (an off tile with an `idle` value says it:
+    "Off · 2560×1440 at 144 Hz")."""
     state, reason = tile.get('state'), tile.get('reason') or {}
     if tile.get('legacy') and state not in ('not_here', 'breaks'):
         return "Not used by Proton 11"            # its "Remove" sits beside it
@@ -450,15 +492,13 @@ def value_text(tile: dict) -> str:
     if key == 'ntsync' and on and value == 'default':
         return "On · default"
     if not on:
-        return "Off"
+        return f"Off · {tile['idle']}" if tile.get('idle') else "Off"
     if not value or value == 'on':
         return "On"
     if key == 'framecap':
         return f"{value} fps"
-    if key == 'gamescope':
-        m = re.match(r'^(\d+)x(\d+)(?:@(\d+))?$', str(value))
-        if m:
-            return f"{m.group(1)}×{m.group(2)}" + (f" at {m.group(3)} Hz" if m.group(3) else '')
+    if key == 'gamescope' and _mode_text(value):
+        return _mode_text(value)
     if key == 'upscaling':
         return _UPSCALER_TEXT.get(value, str(value))
     return str(value)
@@ -1127,7 +1167,12 @@ class LaunchPanel(QWidget):
         self.line_view.setCursorPosition(0)
 
     def _cats(self) -> list[dict]:
-        return edited_tiles(self.view(), self.edits, list(self.specs.values()), self.scope)
+        view = self.view()
+        cats = edited_tiles(view, self.edits, list(self.specs.values()), self.scope)
+        # Off tiles say what they'd give (copies: the info's own tiles stay).
+        return [{**c, 'tiles': [{**t, 'idle': idle_value(t, view)}
+                                if not t.get('on') and t['key'] in IDLE_KEYS else t
+                                for t in c['tiles']]} for c in cats]
 
     def view(self) -> dict:
         """The game's launch info the edits apply to: the base's while a

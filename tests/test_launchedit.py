@@ -51,6 +51,35 @@ class MangoFields(unittest.TestCase):
         self.assertEqual(lp.diff_profile(base, odd),
                          {'env': [['MANGOHUD_CONFIG', 'fps,read_cfg,position=top-left']]})
 
+    def test_preset_labels_match_mangohud(self):
+        """MangoHud 0.8.5's MangoHud.conf.example: preset 1 FPS only, 2
+        horizontal (one line), 3 extended, 4 high detailed. Ids stay."""
+        self.assertEqual([(k, t, n) for k, t, n in le.MANGO_PRESETS],
+                         [('fps_only', "FPS only", '1'), ('compact', "One line", '2'),
+                          ('detailed', "Extended", '3'), ('full', "Detailed", '4'),
+                          ('custom', "Custom", None)])
+
+    def test_field_items_cover_every_page_field(self):
+        """Each MangoHud page field names the MANGOHUD_CONFIG items it owns
+        (its Reset to base drops those); the frame limit is Frame cap's."""
+        f = le.mangohud_fields('read_cfg')
+        page = set(f) - {'extra', 'fps_limit'}
+        self.assertEqual(set(le.MANGO_FIELD_ITEMS), page)
+        owned = [i for items in le.MANGO_FIELD_ITEMS.values() for i in items]
+        self.assertEqual(len(owned), len(set(owned)))                  # one owner each
+        self.assertEqual(set(owned), le._MANGO_KNOWN - {'fps_limit'})
+        self.assertEqual(le.MANGO_FIELD_ITEMS['log'], ('autostart_log',))
+        self.assertIn('gpu_temp', le.MANGO_FIELD_ITEMS['stats'])
+        # Only the items the game overrides, and not ones already waiting.
+        mine = ['position', 'fps', 'gpu_temp', 'toggle_hud']
+        self.assertEqual(le.mango_reset_keys('stats', mine, []),
+                         ['MANGOHUD_CONFIG.fps', 'MANGOHUD_CONFIG.gpu_temp'])
+        self.assertEqual(le.mango_reset_keys('stats', mine, ['MANGOHUD_CONFIG.fps']),
+                         ['MANGOHUD_CONFIG.gpu_temp'])
+        self.assertEqual(le.mango_reset_keys('preset', mine, []), [])
+        self.assertEqual(le.mango_reset_keys('toggle_hud', mine, []),
+                         ['MANGOHUD_CONFIG.toggle_hud'])
+
 
 class Limiter(unittest.TestCase):
     def test_framecap_limiter_dxvk_or_mangohud(self):
@@ -132,11 +161,83 @@ class Opti(unittest.TestCase):
         self.assertEqual(env['PROTON_OPTISCALER_CONFIG'],
                          'Upscalers.Dx12Upscaler=fsr31;FSR.Fsr4Update=true;Spoofing.Dxgi=true;'
                          'Sharpness.OverrideSharpness=true')
-        self.assertEqual(le.optiscaler_fields(env), f)
+        self.assertEqual(le.optiscaler_fields(env), {**f, 'fg': 'auto'})    # no key: Auto
         env = le.optiscaler_env({**f, 'name': 'd3d12.dll', 'use': 'xess', 'asks': 'fsr'})
         self.assertEqual(env['PROTON_OPTISCALER_NAME'], 'd3d12.dll')
         self.assertTrue(set(env) <= {'PROTON_USE_OPTISCALER', 'PROTON_OPTISCALER_NAME',
                                      'PROTON_OPTISCALER_CONFIG'})
+
+    def test_framegen_round_trip(self):
+        """OptiScaler's own frame generation: one Off/On/Auto, written as
+        [FrameGen] Enabled through PROTON_OPTISCALER_CONFIG; other FrameGen
+        lines the user typed stay."""
+        self.assertEqual([k for k, _t in le.OPTI_FG], ['false', 'true', 'auto'])
+        extra = 'FrameGen.FGInput=fsrfg;Sharpness.OverrideSharpness=true'
+        for fg in ('false', 'true', 'auto'):
+            with self.subTest(fg=fg):
+                f = {'asks': 'fsr', 'use': 'fsr31', 'key': '', 'name': 'dxgi.dll',
+                     'extra': extra, 'fg': fg}
+                env = le.optiscaler_env(f)
+                cfg = env['PROTON_OPTISCALER_CONFIG'].split(';')
+                # Auto is OptiScaler's own default: no key written.
+                self.assertEqual(f'FrameGen.Enabled={fg}' in cfg, fg != 'auto')
+                self.assertEqual(any(c.startswith('FrameGen.Enabled') for c in cfg),
+                                 fg != 'auto')
+                self.assertEqual(cfg[-2:], extra.split(';'))           # typed lines last
+                self.assertEqual(le.optiscaler_fields(env), f)
+        self.assertEqual(le.optiscaler_fields({'PROTON_USE_OPTISCALER': '1'})['fg'], 'auto')
+        # A typed FrameGen.Enabled is the field's, not an extra line.
+        got = le.optiscaler_fields({'PROTON_OPTISCALER_CONFIG': 'FrameGen.Enabled=true;A.b=1'})
+        self.assertEqual((got['fg'], got['extra']), ('true', 'A.b=1'))
+
+
+class Place(unittest.TestCase):
+    """Where a new wrapper goes among the ones already there (w-190 Place it)."""
+    SEGS = [['gamescope', '-W', '1920', '--'], ['game-performance'], ['mangohud']]
+
+    def names(self, segs):
+        return [s[0] for s in segs]
+
+    def test_rank_default_matches_sort(self):
+        for seg in (['strangle', '60'], ['prime-run'], ['gamemoderun'], ['/usr/bin/nice', '-n'],
+                    ['obs-gamecapture']):
+            with self.subTest(seg=seg):
+                want = sorted(self.SEGS + [seg], key=lambda s: le.WRAPPER_RANK.get(
+                    os.path.basename(s[0]), le.DEFAULT_WRAPPER_RANK))
+                self.assertEqual(le.place_wrapper(self.SEGS, seg), want)
+        self.assertEqual(le.place_wrapper([], ['mangohud']), [['mangohud']])
+        self.assertEqual(self.names(self.SEGS), ['gamescope', 'game-performance', 'mangohud'])
+
+    def test_first_after_last(self):
+        nice = ['/usr/bin/nice', '-n', '5']
+        self.assertEqual(self.names(le.place_wrapper(self.SEGS, nice, 'first')),
+                         ['/usr/bin/nice', 'gamescope', 'game-performance', 'mangohud'])
+        self.assertEqual(self.names(le.place_wrapper(self.SEGS, nice, 'last')),
+                         ['gamescope', 'game-performance', 'mangohud', '/usr/bin/nice'])
+        self.assertEqual(self.names(le.place_wrapper(self.SEGS, nice, 'after:gamescope')),
+                         ['gamescope', '/usr/bin/nice', 'game-performance', 'mangohud'])
+        # Existing wrappers keep their order, even an order of their own.
+        odd = [['mangohud'], ['game-performance']]
+        self.assertEqual(self.names(le.place_wrapper(odd, ['strangle'])),
+                         ['mangohud', 'game-performance', 'strangle'])
+        # Placed again: it moves.
+        moved = le.place_wrapper(le.place_wrapper(self.SEGS, nice, 'first'), nice, 'last')
+        self.assertEqual(self.names(moved)[-1], '/usr/bin/nice')
+        self.assertEqual(len(moved), 4)
+
+    def test_replace_keeps_slot(self):
+        segs = le.place_wrapper(self.SEGS, ['/usr/bin/nice'], 'first')
+        got = le.place_wrapper(segs, ['nice', '-n', '9'])
+        self.assertEqual(got[0], ['nice', '-n', '9'])
+        self.assertEqual(len(got), 4)
+        got = le.place_wrapper(self.SEGS, ['mangohud', '--dlsym'])
+        self.assertEqual(got[-1], ['mangohud', '--dlsym'])
+
+    def test_missing_anchor_falls_back_to_rank(self):
+        self.assertEqual(le.place_wrapper(self.SEGS, ['strangle'], 'after:pw-jack'),
+                         le.place_wrapper(self.SEGS, ['strangle']))
+        self.assertEqual(le.place_wrapper(self.SEGS, ['strangle'], 'sideways'),
+                         le.place_wrapper(self.SEGS, ['strangle']))
 
 
 class Lsfg(unittest.TestCase):

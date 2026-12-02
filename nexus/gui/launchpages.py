@@ -10,6 +10,7 @@ protongen:v1 code), and adds to the base profile (--base-edit, which saves
 like Settings does). Nexus never edits MangoHud.conf, OptiScaler.ini or game
 files: everything here is environment and wrappers."""
 
+import os
 import shlex
 import shutil
 
@@ -466,6 +467,11 @@ class UpscalingPage(Page):
                   "game an NVIDIA card so the option appears.")
         self.seg_use = self.seg(le.OPTI_USES, self.edited)
         self.row("Upscaler to use", self.seg_use, "Best on RDNA 4" if pc.get('rdna4') else '')
+        self.section("Frame generation")
+        self.seg_fg = self.seg(le.OPTI_FG, self.edited)
+        self.row("OptiScaler FG", self.seg_fg)
+        self.fg_note = self.note("The Frame generation tile (lsfg-vk) does the same job. Turn "
+                                 "on one, not both.")
         self.section("In game")
         self.cb_key = self.combo([(t, k) for k, t in le.OPTI_KEYS], self.edited)
         self.row("Menu key", self.cb_key, "Opens OptiScaler's own overlay")
@@ -496,6 +502,7 @@ class UpscalingPage(Page):
         f = le.optiscaler_fields(env)
         self.seg_asks.set_current(f['asks'], animate=False)
         self.seg_use.set_current(f['use'], animate=False)
+        self.seg_fg.set_current(f['fg'], animate=False)
         self.pick(self.cb_key, f['key'])
         self.pick(self.cb_name, f['name'])
         self.ed_extra.setText(f['extra'])
@@ -526,6 +533,7 @@ class UpscalingPage(Page):
                     'unset': [k for k in opti_keys if k in env]}
         put = le.optiscaler_env({'asks': self.seg_asks.current(), 'use': self.seg_use.current(),
                                  'key': self.cb_key.currentData() or '',
+                                 'fg': self.seg_fg.current() or 'auto',
                                  'name': self.cb_name.currentData(),
                                  'extra': self.ed_extra.text().strip()})
         drop = [k for k in ('PROTON_FSR4_UPGRADE', 'PROTON_XESS_UPGRADE', *opti_keys)
@@ -568,8 +576,9 @@ class MangoHudPage(Page):
             if w is not None:
                 w.setVisible(self.follows)
         self.section("Look")
+        self.field_resets: dict[str, QPushButton] = {}
         self.seg_preset = self.seg([(k, t) for k, t, _n in le.MANGO_PRESETS], self.edited)
-        self.row("Preset", self.seg_preset)
+        self._field_reset('preset', self.row("Preset", self.seg_preset), top=False)
         grid_host = QFrame()
         grid_host.setObjectName("PosGrid")
         g = QGridLayout(grid_host)
@@ -589,11 +598,7 @@ class MangoHudPage(Page):
         self.pos_text.setObjectName("LaunchState")
         pr = self.row("Position", grid_host, 'top')
         pr.insertWidget(2, self.pos_text, 0, Qt.AlignmentFlag.AlignTop)
-        self.pos_reset = QPushButton("Reset to base")
-        self.pos_reset.setObjectName("LaunchLink")
-        self.pos_reset.setToolTip("This game's position goes; the base profile's comes back")
-        self.pos_reset.clicked.connect(self._reset_position)
-        pr.addWidget(self.pos_reset, 0, Qt.AlignmentFlag.AlignTop)
+        self.pos_reset = self._field_reset('position', pr)
         chips = QWidget()
         fl = FlowLayout(chips, margin=0, spacing=SP['1_5'])
         self.stat_chips: dict[str, QPushButton] = {}
@@ -605,7 +610,7 @@ class MangoHudPage(Page):
             fl.addWidget(c)
             self.stat_chips[key] = c
         chips.setMinimumWidth(300)
-        self.row("Show", chips, 'top')
+        self._field_reset('stats', self.row("Show", chips, 'top'))
         self.section("Frame limit")
         self.lim_text = QLabel()
         self.lim_text.setObjectName("LaunchState")
@@ -618,13 +623,16 @@ class MangoHudPage(Page):
         self.cb_key = self.combo([(k.replace('_R', ' Right').replace('_L', ' Left')
                                    .replace('Shift', 'Shift').replace('+', ' + '), k)
                                   for k in le.MANGO_KEYS], self.edited)
-        self.row("Show / hide", self.cb_key)
+        self._field_reset('toggle_hud', self.row("Show / hide", self.cb_key), top=False)
         self.ck_log = Switch("Log every run")
         self.ck_log.toggled.connect(self.edited)
-        self.row("Log every run", self.ck_log, "Benchmark keeps its own log either way")
+        self._field_reset('log', self.row("Log every run", self.ck_log,
+                                          "Benchmark keeps its own log either way"), top=False)
         self.ck_cfg = Switch("My MangoHud.conf")
         self.ck_cfg.toggled.connect(self.edited)
-        self.row("My MangoHud.conf", self.ck_cfg, "Read it too, then apply these on top")
+        self._field_reset('read_cfg', self.row("My MangoHud.conf", self.ck_cfg,
+                                               "Read it too, then apply these on top"),
+                          top=False)
         self.add_writes()
         self.note("Your MangoHud.conf is read, never edited. Benchmark adds its log options to "
                   "the same variable.")
@@ -655,9 +663,30 @@ class MangoHudPage(Page):
             {k for s in self.panel.specs.values() for k in (s.get('env') or {})}
         self.seg_from.set_current('game' if own else 'base', animate=False)
         self.btn_reset.setVisible(self.follows and own)
-        mine = ((self.info().get('base') or {}).get('fields') or {}).get('MANGOHUD_CONFIG') or []
-        self.pos_reset.setVisible(self.follows and 'position' in mine
-                                  and 'MANGOHUD_CONFIG.position' not in self.panel.reset_keys)
+        mine = self._mine()
+        for field, b in self.field_resets.items():
+            b.setVisible(self.follows and bool(le.mango_reset_keys(field, mine,
+                                                                   self.panel.reset_keys)))
+
+    def _mine(self) -> list[str]:
+        """The MANGOHUD_CONFIG items this game overrides (its stored fields)."""
+        return ((self.info().get('base') or {}).get('fields') or {}).get('MANGOHUD_CONFIG') or []
+
+    _FIELD_NAMES = {'preset': "preset", 'position': "position", 'stats': "stats",
+                    'toggle_hud': "show / hide key", 'log': "log setting",
+                    'read_cfg': "MangoHud.conf setting"}
+
+    def _field_reset(self, field: str, row: QHBoxLayout, top: bool = True) -> QPushButton:
+        """A field's own Reset to base, at the end of its row (added to the
+        row before _fill hides it: a parentless hide/show is a window)."""
+        b = QPushButton("Reset to base")
+        b.setObjectName("LaunchLink")
+        b.setToolTip(f"This game's {self._FIELD_NAMES[field]} goes; the base profile's comes "
+                     "back. Unapplied MangoHud edits here go too.")
+        b.clicked.connect(lambda _=False, f=field: self._reset_field(f))
+        row.addWidget(b, 0, Qt.AlignmentFlag.AlignTop if top else Qt.AlignmentFlag.AlignVCenter)
+        self.field_resets[field] = b
+        return b
 
     def _show_pos(self):
         for p, b in self.pos_btns.items():
@@ -684,9 +713,14 @@ class MangoHudPage(Page):
         self.panel.reset_key('MANGOHUD_CONFIG')
         self.fill()
 
-    def _reset_position(self):
+    def _reset_field(self, field: str):
+        """One field back to the base's: --reset-to-base for each of its
+        items the game overrides (the page's pending edit goes, as for the
+        whole page)."""
+        keys = le.mango_reset_keys(field, self._mine(), self.panel.reset_keys)
         self._drop_pending()
-        self.panel.reset_key('MANGOHUD_CONFIG.position')
+        for k in keys:
+            self.panel.reset_key(k)
         self.fill()
 
     def _to_framecap(self):
@@ -792,15 +826,22 @@ class AddPage(Page):
         self.panel.run_now.emit(args, f"Adding {args[2].partition('=')[0]} to the base profile")
 
     def _add_wrapper(self, argv: list[str], name: str):
+        where = self.cb_place.currentData()          # Place it (None: Nexus order)
         if self._scope() == 'base':
-            self.panel.run_now.emit(['--base-edit', '--try-wrapper', shlex.join(argv)],
-                                    f"Adding {name} to the base profile")
+            args = ['--base-edit', '--try-wrapper', shlex.join(argv)]
+            if where:
+                args += ['--try-place', f"{name}={where}"]
+            self.panel.run_now.emit(args, f"Adding {name} to the base profile")
             self._added(name)
             return
-        self.panel.set_spec(f"wrap:{name}", {'wrap': {name: argv}})
+        spec = {'wrap': {name: argv}}
+        if where:
+            spec['place'] = {name: where}
+        self.panel.set_spec(f"wrap:{name}", spec)
         self._added(name)
 
     def _added(self, what: str):
+        self.cb_place.setCurrentIndex(0)             # the next add starts at Nexus order
         self.status.setText(f"Added {what} to the base profile." if self.base else
                             f"Added {what}: it waits for Apply below.")
         if self.seg_tab.current() == 'wrapper':
@@ -967,11 +1008,22 @@ class AddPage(Page):
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(SP['2'])
-        n = QLabel("Wrappers run before the game, outermost first. Nexus keeps this order; "
-                   "you don't drag.")
+        n = QLabel("Wrappers run before the game, outermost first. A new one takes Nexus's "
+                   "order unless you place it; the ones already there keep theirs.")
         n.setObjectName("LaunchHint")
         n.setWordWrap(True)
         lay.addWidget(n)
+        prow = QHBoxLayout()
+        prow.setSpacing(SP['2'])
+        plab = QLabel("Place it")
+        plab.setObjectName("LaunchState")
+        prow.addWidget(plab)
+        self.cb_place = NoWheelCombo()
+        self.cb_place.setToolTip("Where the next wrapper you add goes among this launch's "
+                                 "wrappers")
+        prow.addWidget(self.cb_place)
+        prow.addStretch(1)
+        lay.addLayout(prow)
         self.wrap_rows = QVBoxLayout()
         self.wrap_rows.setSpacing(SP['1'])
         lay.addLayout(self.wrap_rows)
@@ -1008,9 +1060,26 @@ class AddPage(Page):
                 names.discard(k)
         return sorted(names, key=lambda n: (le.WRAPPER_RANK.get(n, le.DEFAULT_WRAPPER_RANK), n))
 
+    def _fill_place(self, prof: dict):
+        """Place it: Nexus order, outermost, after each wrapper the launch
+        has now, innermost. The choice stays while it still exists."""
+        keep = self.cb_place.currentData()
+        names = [os.path.basename(sg[0]) for sg in launchtiles._segments(prof.get('wrappers'))]
+        self.cb_place.blockSignals(True)
+        self.cb_place.clear()
+        self.cb_place.addItem("Nexus order", None)
+        self.cb_place.addItem("Outermost", 'first')
+        for n in names:
+            self.cb_place.addItem(f"After {n}", f"after:{n}")
+        self.cb_place.addItem("Innermost", 'last')
+        i = self.cb_place.findData(keep)
+        self.cb_place.setCurrentIndex(max(0, i))
+        self.cb_place.blockSignals(False)
+
     def _fill_wrappers(self):
         clear_layout(self.wrap_rows)
         prof = self.prof()
+        self._fill_place(prof)
         pkgs = self.pc.get('pkg') or {}
         for i, name in enumerate(self._wrapper_names(), 1):
             got = le.check_wrapper(name, self.pc, prof, shutil.which)

@@ -217,6 +217,11 @@ def build_parser() -> argparse.ArgumentParser:
                              'one shell-quoted program per flag, e.g. "gamemoderun" or '
                              '"gamescope -W 1920 -H 1080"; replaces a profile wrapper of '
                              'the same program (repeatable)')
+    parser.add_argument('--try-place', metavar='NAME=WHERE', dest='try_place',
+                        action='append', default=[],
+                        help="With --try-wrapper: where that program goes among the profile's "
+                             "wrappers: first (outermost), last (innermost) or after:NAME; "
+                             "without it a new wrapper takes Nexus's order (repeatable)")
     parser.add_argument('--pause', metavar='SLUG',
                         help='Freeze a running repack (SIGSTOP everything in its prefix)')
     parser.add_argument('--resume', metavar='SLUG', help='Thaw a paused repack')
@@ -323,8 +328,9 @@ def build_parser() -> argparse.ArgumentParser:
                         'command line, or a protongen preset code (protongen:v1:...). '
                         'An empty string clears them.')
     g.add_argument('--keep-try', metavar='SLUG', dest='keep_try',
-                   help='Keep one-run changes for good: merge the --try-env, --try-unset '
-                        'and --try-wrapper given with it into the game\'s launch profile '
+                   help='Keep one-run changes for good: merge the --try-env, --try-unset, '
+                        '--try-wrapper and --try-place given with it into the game\'s '
+                        'launch profile '
                         'exactly as a --launch try run does, save it and apply it to '
                         'launch.sh, Steam and Heroic (protongen\'s Keep)')
     g.add_argument('--proton', nargs=2, metavar=('SLUG', 'BUILD'), dest='set_proton',
@@ -347,8 +353,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Performance switches on the base profile (the keys --perf takes, "
                         "but lsfg); 'show' alone prints them")
     g.add_argument('--base-edit', action='store_true', dest='base_edit',
-                   help="Merge the --try-env, --try-unset and --try-wrapper given with it "
-                        "into the base profile for good")
+                   help="Merge the --try-env, --try-unset, --try-wrapper and --try-place "
+                        "given with it into the base profile for good")
     g.add_argument('--base-new-games', metavar='on|off', dest='base_new_games',
                    help="Whether new installs follow the base profile (default on)")
     g.add_argument('--base-seen', action='store_true', dest='base_seen',
@@ -704,6 +710,7 @@ GATED = {
                'proton_install', 'proton_remove', 'proton_migrate', 'protondb', 'prefix_tool',
                'check_integrity'),
     'launch_profiles': ('set_launch', 'apply_launch', 'try_env', 'try_unset', 'try_wrapper',
+                        'try_place',
                         'keep_try', 'base_profile', 'set_base', 'base_perf', 'base_edit',
                         'base_new_games', 'follow_base', 'reset_to_base', 'apply_base_all',
                         'use_base_profile', 'protongen_default', 'use_protongen_default',
@@ -1003,7 +1010,7 @@ COMMANDS = (
     ('launch', lambda a, base: cmd_launch(base, a.launch, force=a.force, wait=a.wait,
                                           try_proton=a.try_proton, try_env=a.try_env,
                                           try_unset=a.try_unset, try_wrapper=a.try_wrapper,
-                                          as_json=a.json)),
+                                          try_place=a.try_place, as_json=a.json)),
     ('move', lambda a, base: sys.exit(cmd_move(base, a.move[0], a.move[1], a.json))),
     ('move_targets', _cmd_move_targets),
     ('import_path', lambda a, base: cmd_import(a, base)),
@@ -1091,7 +1098,7 @@ COMMANDS = (
      lambda a, base: cmd_set_launch(a.set_launch[0], a.set_launch[1], load_config())),
     ('keep_try',
      lambda a, base: cmd_keep_try(a.keep_try, load_config(), a.try_env, a.try_unset,
-                                  a.try_wrapper)),
+                                  a.try_wrapper, a.try_place)),
     ('set_proton',
      lambda a, base: cmd_set_proton(a.set_proton[0], a.set_proton[1], load_config())),
     ('from_protongen', lambda a, base: cmd_from_protongen(a.from_protongen, load_config())),
@@ -1101,7 +1108,8 @@ COMMANDS = (
     ('set_base', lambda a, base: cmd_set_base(a.set_base)),
     ('base_perf',
      lambda a, base: cmd_base_perf([] if a.base_perf == ['show'] else a.base_perf)),
-    ('base_edit', lambda a, base: cmd_base_edit(a.try_env, a.try_unset, a.try_wrapper)),
+    ('base_edit', lambda a, base: cmd_base_edit(a.try_env, a.try_unset, a.try_wrapper,
+                                                a.try_place)),
     ('base_new_games', lambda a, base: cmd_base_new_games(a.base_new_games)),
     ('base_seen', lambda a, base: cmd_base_seen()),
     ('follow_base',

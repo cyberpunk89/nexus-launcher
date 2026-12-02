@@ -326,18 +326,19 @@ def _try_launcher(slug: str, entry: dict, prof: dict) -> str:
 
 def cmd_launch(install_base: Path, slug: str, force: bool = False, wait: bool = False,
                try_proton: str | None = None, try_env=(), try_unset=(), try_wrapper=(),
-               as_json: bool = False) -> None:
+               try_place=(), as_json: bool = False) -> None:
     """Start a game through its launch tracker. `try_proton`: this one run
     with another installed Proton (umu launchers read PROTONPATH from the
     environment), nothing saved — the crash helper's "Try another Proton".
-    `try_env` (KEY=VALUE), `try_unset` (KEY) and `try_wrapper` (one program,
-    shell-quoted) vary the launch profile for this one run the same way: the
-    run goes through a temporary launcher and nothing is saved (protongen's
-    debug runs). `as_json`: stdout carries one JSON result (with `wait`, once
-    the game has exited: exit code, duration, log path); `wait` + `as_json`
-    always launches from Nexus, since a Steam launch has no result to give."""
+    `try_env` (KEY=VALUE), `try_unset` (KEY), `try_wrapper` (one program,
+    shell-quoted) and `try_place` (NAME=WHERE) vary the launch profile for
+    this one run the same way: the run goes through a temporary launcher and
+    nothing is saved (protongen's debug runs). `as_json`: stdout carries one
+    JSON result (with `wait`, once the game has exited: exit code, duration,
+    log path); `wait` + `as_json` always launches from Nexus, since a Steam
+    launch has no result to give."""
     say = (lambda m: print(m, file=sys.stderr)) if as_json else print
-    trying = bool(try_env or try_unset or try_wrapper)
+    trying = bool(try_env or try_unset or try_wrapper or try_place)
     entry = registry_get(slug) or {}
     if not force:
         from nexus import steamlib
@@ -380,7 +381,8 @@ def cmd_launch(install_base: Path, slug: str, force: bool = False, wait: bool = 
             print("Varying the launch for one run is a Linux thing.", file=sys.stderr)
             sys.exit(1)
         try:
-            prof = try_profile(entry.get('launch'), try_env, try_unset, try_wrapper)
+            prof = try_profile(entry.get('launch'), try_env, try_unset, try_wrapper,
+                               try_place)
             launcher = _try_launcher(slug, {**entry, 'launcher': launcher}, prof)
         except ValueError as e:
             print(str(e), file=sys.stderr)
@@ -421,7 +423,8 @@ def cmd_launch(install_base: Path, slug: str, force: bool = False, wait: bool = 
                'duration_s': round(time.monotonic() - t0, 1)}
         if trying:                     # what was varied, and what actually ran
             res['try'] = {'env': [list(i.partition('=')[::2]) for i in try_env],
-                          'unset': list(try_unset), 'wrappers': list(try_wrapper)}
+                          'unset': list(try_unset), 'wrappers': list(try_wrapper),
+                          'place': list(try_place)}
             res['profile'] = {k: prof[k] for k in ('env', 'wrappers', 'args')}
         if try_proton:
             res['try_proton'] = try_proton

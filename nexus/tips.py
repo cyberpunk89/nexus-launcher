@@ -163,6 +163,12 @@ def _gpu_gen(gpu: dict | None) -> str | None:
     return None
 
 
+# vkBasalt's implicit layer manifest: upstream's meson installs it as
+# vkBasalt.json (layer VK_LAYER_VKBASALT_post_processing, enabled by
+# ENABLE_VKBASALT=1). The other names are harmless fallbacks for packagers.
+VKBASALT_LAYERS = ('vkBasalt.json', 'vkbasalt.json', 'vkBasalt.x86_64.json')
+
+
 def _vulkan_layer(*names: str) -> bool:
     return any((Path(d).expanduser() / n).exists() for d in _LAYER_DIRS for n in names)
 
@@ -207,9 +213,7 @@ def this_pc(overrides: dict | None = None, hw: dict | None = None) -> dict:
     names = sorted(set(WRAPPER_RANK) | {n for n in pkgs if n not in _EXTRA_PKGS})
     tools = {n: bool(shutil.which(n)) for n in names}
     tools['lsfg'] = lsfg_installed()
-    # vkBasalt's layer file names are a best guess (not installed here to check).
-    tools['vkbasalt'] = _vulkan_layer('vkBasalt.json', 'vkbasalt.json',
-                                      'vkBasalt.x86_64.json')
+    tools['vkbasalt'] = _vulkan_layer(*VKBASALT_LAYERS)
     return {**pc, 'tools': tools, 'pkg': {n: pkgs[n] for n in tools if n in pkgs},
             'detected': det, 'overrides': ov}
 

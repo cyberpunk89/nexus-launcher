@@ -30,8 +30,8 @@ PROTONGEN_CODE_PREFIX = "protongen:v1:"
 # list), with protongen's outer->inner rank; the names the launchers own and
 # the env vars a shared preset may not set. Shared with the GUI (launchedit).
 from nexus.launchedit import (DEFAULT_WRAPPER_RANK as _DEFAULT_WRAPPER_RANK,  # noqa: E402
-    ENV_KEY_RE as _ENV_KEY_RE, field_diff, frame_limit, frame_limit_env,
-    RESERVED_ENV as _RESERVED_ENV,
+    ENV_KEY_RE as _ENV_KEY_RE, field_diff, frame_limit, frame_limit_env, place_items,
+    place_wrapper, RESERVED_ENV as _RESERVED_ENV,
     UNSAFE_ENV_RE as _UNSAFE_ENV_RE, WRAPPER_RANK)
 
 
@@ -221,25 +221,30 @@ def _check_try_key(key: str) -> None:
         raise ValueError(f"{key} is set by the launcher itself and can't be changed")
 
 
-def try_profile(prof: dict | None, env=(), unset=(), wrappers=()) -> dict:
+def try_profile(prof: dict | None, env=(), unset=(), wrappers=(), place=()) -> dict:
     """A copy of `prof` for one run (`--launch --try-env/--try-unset/
-    --try-wrapper`), never stored. `env` items are `KEY=VALUE` (set or
-    replace), `unset` items are names to drop (an env var, and/or a wrapper
-    program by its name), `wrappers` items are one
-    shell-quoted program each: it replaces a wrapper of the same program and
-    the list stays in protongen's outer-to-inner order. Raises ValueError for
-    a malformed item or a name the launcher owns (`_RESERVED_ENV`)."""
+    --try-wrapper/--try-place`), never stored. `env` items are `KEY=VALUE`
+    (set or replace), `unset` items are names to drop (an env var, and/or a
+    wrapper program by its name), `wrappers` items are one shell-quoted
+    program each: it replaces a wrapper of the same program where it stands,
+    and a new one goes in protongen's outer-to-inner rank slot, or where
+    `place` says (`NAME=WHERE` items or {name: where}: first, last,
+    after:NAME). The wrappers already there keep their order. Raises
+    ValueError for a malformed item or a name the launcher owns
+    (`_RESERVED_ENV`)."""
     argvs = []
     for w in wrappers:
         seg = shlex.split(w)
         if not seg:
             raise ValueError("--try-wrapper got an empty program")
         argvs.append(seg)
-    return _vary(prof, env, unset, argvs)
+    return _vary(prof, env, unset, argvs, place_items(place))
 
 
-def _vary(prof: dict | None, env, unset, wrappers) -> dict:
-    """try_profile's merge, with each wrapper already one argv."""
+def _vary(prof: dict | None, env, unset, wrappers, place=None) -> dict:
+    """try_profile's merge, with each wrapper already one argv and `place`
+    a {program: where} dict."""
+    place = place or {}
     prof = {**empty_profile(), **(prof or {})}
     out = [list(e) for e in prof.get('env', [])]
     segs = split_wrappers(prof.get('wrappers', []))
@@ -264,11 +269,33 @@ def _vary(prof: dict | None, env, unset, wrappers) -> dict:
         name = os.path.basename(seg[0])
         if name == 'gamescope' and seg[-1] != '--':
             seg.append('--')                      # gamescope's own options end here
-        segs = [x for x in segs if os.path.basename(x[0]) != name]
-        segs.append(seg)
-    segs.sort(key=_rank)
-    return {**prof, 'env': out, 'wrappers': [t for x in segs for t in x],
+        segs = place_wrapper(segs, seg, place.get(name))
+    return {**prof, 'env': out, 'wrappers': [t for x in _settle(segs, place) for t in x],
             'args': list(prof.get('args') or [])}
+
+
+def _settle(segs: list, place: dict) -> list:
+    """`segs` with every `place` entry applied (also to a wrapper already
+    there): an `after:X` waits until X (placed itself, or not in yet) is
+    where it goes. One whose anchor never comes keeps its rank slot."""
+    def names():
+        return [os.path.basename(x[0]) for x in segs]
+    todo, placed = [n for n in place if n in names()], set()
+    while todo:
+        left = []
+        for name in todo:
+            where = place[name]
+            anchor = where[6:] if where.startswith('after:') else None
+            if anchor and anchor != name and (anchor not in names() or
+                                              (anchor in todo and anchor not in placed)):
+                left.append(name)
+                continue
+            segs = place_wrapper(segs, segs[names().index(name)], where)
+            placed.add(name)
+        if len(left) == len(todo):                  # a missing anchor or a cycle
+            break
+        todo = left
+    return segs
 
 
 # ---------------------------------------------------------------------------
@@ -278,13 +305,14 @@ def _vary(prof: dict | None, env, unset, wrappers) -> dict:
 # A following game's registry entry carries `launch_base`:
 #   {"follow": true, "rev": N, "env": [[K, V]], "unset": [name|program],
 #    "wrappers": [[argv]], "args": [argv] (absent = the base's),
-#    "fields": {"MANGOHUD_CONFIG": {"position": "top-right", "fps": null}}}
+#    "fields": {"MANGOHUD_CONFIG": {"position": "top-right", "fps": null}},
+#    "place": {"strangle": "first"}}     (a wrapper's slot rank order wouldn't give)
 # and its `launch` stays the full effective profile: merge_profile(base, it).
 
 # Variables that hold a list of items; a game's `fields` change single items
 # (text before '=' is the item's key, a bare flag is its own key).
 COMPOUND_ENV = {'MANGOHUD_CONFIG': ',', 'VKD3D_CONFIG': ','}
-_CHANGE_KEYS = ('env', 'unset', 'wrappers', 'args', 'fields')
+_CHANGE_KEYS = ('env', 'unset', 'wrappers', 'args', 'fields', 'place')
 
 
 def _field_item(key: str, value) -> str:
@@ -320,8 +348,9 @@ def merge_profile(base: dict | None, changes: dict | None) -> dict:
     launcher owns. The result always has `env`; the base's Proton is kept
     (a game's own pin is put back by the caller)."""
     changes = changes or {}
+    place = changes.get('place') if isinstance(changes.get('place'), dict) else {}
     prof = _vary(base, [f"{k}={v}" for k, v in changes.get('env') or []],
-                 changes.get('unset') or (), changes.get('wrappers') or ())
+                 changes.get('unset') or (), changes.get('wrappers') or (), place)
     if changes.get('args') is not None:
         prof['args'] = [str(a) for a in changes['args']]
     for var, fields in (changes.get('fields') or {}).items():
@@ -370,6 +399,17 @@ def diff_profile(base: dict | None, prof: dict | None) -> dict | None:
         ch['args'] = list(prof['args'])
     try:
         m = merge_profile(base, ch)
+        if m['wrappers'] != list(prof['wrappers']) and wrappers:
+            # The game's own wrappers where rank order wouldn't put them
+            # (Place it): each one's slot, by its neighbour in this line.
+            place = {}
+            for i, s in enumerate(psegs):
+                if s in wrappers:
+                    place[os.path.basename(s[0])] = (
+                        'first' if i == 0 else 'last' if i == len(psegs) - 1 else
+                        f"after:{os.path.basename(psegs[i - 1][0])}")
+            ch['place'] = place
+            m = merge_profile(base, ch)
     except ValueError:
         return None
     if dict(map(tuple, m['env'])) != pe or m['wrappers'] != list(prof['wrappers']) \
@@ -402,17 +442,19 @@ def changed_keys(changes: dict | None) -> list[str]:
 
 
 def count_changes(changes: dict | None) -> int:
-    """How many changes ("Base + N changes"): each field item counts."""
+    """How many changes ("Base + N changes"): each field item and each
+    placed wrapper's slot counts."""
     changes = changes or {}
     return (len(changes.get('env') or []) + len(changes.get('unset') or [])
             + len(changes.get('wrappers') or []) + (changes.get('args') is not None)
-            + sum(len(f) for f in (changes.get('fields') or {}).values()))
+            + sum(len(f) for f in (changes.get('fields') or {}).values())
+            + len(changes.get('place') or {}))
 
 
 def apply_perf(prof: dict | None, changes: dict) -> dict:
     """A copy of `prof` with the given switches set (keys as perf_state);
-    everything else in it is kept. Wrappers stay in protongen's outer→inner
-    order."""
+    everything else in it is kept. A wrapper turned on goes in protongen's
+    outer→inner rank slot; the others keep their order."""
     prof = {**empty_profile(), **(prof or {})}
     env = [list(e) for e in prof.get('env', [])]
     segs = split_wrappers(prof.get('wrappers', []))
@@ -432,12 +474,13 @@ def apply_perf(prof: dict | None, changes: dict) -> dict:
     if 'mode' in changes:
         segs = [s for s in segs if os.path.basename(s[0]) not in PERF_MODES]
         if changes['mode'] in PERF_MODES:
-            segs.append([changes['mode']])
+            segs = place_wrapper(segs, [changes['mode']])
     if 'mangohud' in changes:
-        segs = [s for s in segs if os.path.basename(s[0]) != 'mangohud']
         env = _env_set(env, 'MANGOHUD', None)
         if changes['mangohud']:
-            segs.append(['mangohud'])
+            segs = place_wrapper(segs, ['mangohud'])
+        else:
+            segs = [s for s in segs if os.path.basename(s[0]) != 'mangohud']
     if 'wayland' in changes:
         env = _env_set(env, 'PROTON_ENABLE_WAYLAND', '1' if changes['wayland'] else None)
     if 'no_hidraw' in changes:
@@ -450,10 +493,12 @@ def apply_perf(prof: dict | None, changes: dict) -> dict:
         if keep_cfg:
             env.append(['PROTON_OPTISCALER_CONFIG', keep_cfg])
     if 'gamescope' in changes:
-        segs = [s for s in segs if os.path.basename(s[0]) != 'gamescope']
         if changes['gamescope']:
-            segs.append(gamescope_argv(changes['gamescope']))
-    segs.sort(key=_rank)
+            segs = place_wrapper(segs, gamescope_argv(changes['gamescope']))
+        else:
+            segs = [s for s in segs if os.path.basename(s[0]) != 'gamescope']
+    # The wrappers already there keep their order (a placed one too): new
+    # ones go in their rank slot.
     prof['env'] = env
     prof['wrappers'] = [t for s in segs for t in s]
     return prof

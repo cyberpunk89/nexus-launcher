@@ -184,6 +184,23 @@ class PendingOps(unittest.TestCase):
         off = lpanel.framegen_spec(info, None)
         self.assertNotIn('LSFGVK_PACING_MODE', off['unset'])
 
+    def test_partial_reset_previews_the_saved_order(self):
+        """Resetting one wrapper previews the line merge_profile will save:
+        the others keep their (placed) order, the base's comes back in its
+        base slot."""
+        base = {'env': [], 'wrappers': ['game-performance', 'mangohud'], 'args': []}
+        game = {'env': [], 'wrappers': ['strangle', '60', 'game-performance', 'mangohud',
+                                        '--dlsym'], 'args': []}
+        ch = lp.diff_profile(base, game)
+        self.assertEqual(ch['place']['strangle'], 'first')
+        info = info_for(game, changes=('strangle', 'mangohud'))
+        info['base']['profile'] = base
+        got = lpanel.partial_base(info, ['mangohud'])['profile']['wrappers']
+        left = {**ch, 'wrappers': [s for s in ch['wrappers'] if s[0] != 'mangohud'],
+                'place': {n: w for n, w in ch['place'].items() if n != 'mangohud'}}
+        self.assertEqual(got, lp.merge_profile(base, left)['wrappers'])
+        self.assertEqual(got, ['strangle', '60', 'game-performance', 'mangohud'])
+
     def test_preview_agrees_on_one_cap(self):
         prof = {**PROF, 'env': PROF['env'] + [['MANGOHUD_CONFIG', 'fps,fps_limit=90']]}
         got = dict(map(tuple, lpanel.edited_profile(info_for(prof), {'framecap': False})['env']))
@@ -230,6 +247,39 @@ class TileText(unittest.TestCase):
         self.assertEqual(lpanel.value_text({**t['gamescope'], 'on': True,
                                             'value': '2560x1440@144'}),
                          "2560×1440 at 144 Hz")
+
+
+    def test_off_tile_shows_would_be_value(self):
+        """An off tile says what turning it on would give ("Off · 2560×1440
+        at 144 Hz"); a plain switch stays "Off"."""
+        pc = {**PC, 'tools': {**PC['tools'], 'vkbasalt': True}}
+        info = {**info_for(pc=pc), 'display': {'w': 2560, 'h': 1440, 'r': 144}}
+        t = by_key(info['tiles'])
+        want = {'gamescope': "2560×1440 at 144 Hz", 'vkbasalt': "sharpening",
+                'framegen': "2×", 'power': "game-performance"}
+        for key, idle in want.items():
+            with self.subTest(key=key):
+                tile = {**t[key], 'on': False, 'state': 'shown', 'reason': None}
+                self.assertEqual(lpanel.idle_value(tile, info), idle)
+                self.assertEqual(lpanel.value_text({**tile, 'idle': idle}),
+                                 f"Off · {idle}" if idle else "Off")
+        gm = {**info, 'this_pc': {**pc, 'tools': {**pc['tools'], 'game-performance': False,
+                                                  'gamemoderun': True}}}
+        self.assertEqual(lpanel.idle_value(t['power'], gm), "GameMode")
+        for key in ('wayland', 'hdr', 'ntsync'):
+            with self.subTest(key=key):
+                tile = {**t[key], 'on': False, 'state': 'shown', 'reason': None, 'value': None}
+                self.assertIsNone(lpanel.idle_value(tile, info))
+                self.assertEqual(lpanel.value_text(tile), "Off")
+        # The panel annotates its tiles, on the game page and the base page.
+        for scope in ('game', 'base'):
+            with self.subTest(scope=scope):
+                p = lpanel.LaunchPanel(scope)
+                self.addCleanup(p.deleteLater)
+                p.set_info('g', info)
+                self.assertEqual(p.tile('gamescope').value.text(), "Off · 2560×1440 at 144 Hz")
+                self.assertEqual(p.tile('vkbasalt').value.text(), "Off · sharpening")
+                self.assertEqual(p.tile('framecap').value.text(), "120 fps")   # on: its value
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")
@@ -575,6 +625,29 @@ class Pages(unittest.TestCase):
         page.seg_how.set_current('fsr4', emit=True)
         self.assertEqual(self.p.specs['deep:upscaling']['perf'], {'upscaler': 'upscaler=fsr4'})
 
+    def test_upscaling_framegen_spec(self):
+        """OptiScaler's frame generation: Off / On / Auto, through
+        PROTON_OPTISCALER_CONFIG only; a missing key reads as Auto."""
+        prof = {**PROF, 'env': PROF['env'] + [['PROTON_USE_OPTISCALER', '1']]}
+        prof['env'] = prof['env'] + [['PROTON_OPTISCALER_CONFIG', 'Sharpness.Override=true']]
+        page = self.open('upscaling', info_for(prof))
+        self.assertEqual(page.seg_fg.current(), 'auto')
+        self.assertIn("lsfg-vk", page.fg_note.text())
+        page.seg_asks.set_current('dlss', emit=True)           # FG untouched: no key
+        cfg = self.p.specs['deep:upscaling']['env']['PROTON_OPTISCALER_CONFIG'].split(';')
+        self.assertFalse([c for c in cfg if c.startswith('FrameGen')])
+        self.assertIn('Sharpness.Override=true', cfg)
+        page.seg_fg.set_current('false', emit=True)
+        spec = self.p.specs['deep:upscaling']
+        self.assertIn('FrameGen.Enabled=false', spec['env']['PROTON_OPTISCALER_CONFIG'].split(';'))
+        self.assertTrue(set(spec['env']) <= {'PROTON_USE_OPTISCALER', 'PROTON_OPTISCALER_NAME',
+                                             'PROTON_OPTISCALER_CONFIG'})
+        self.p.pop()
+        cfg = [['PROTON_OPTISCALER_CONFIG', 'Upscalers.Dx12Upscaler=fsr31;FrameGen.Enabled=true']]
+        page = self.open('upscaling', info_for({**prof, 'env': prof['env'] + cfg}))
+        self.assertEqual(page.seg_fg.current(), 'true')
+        self.assertNotIn('FrameGen', page.ed_extra.text())
+
     def test_existing_copy_warns(self):
         facts = {**FACTS, 'dlls': {'optiscaler': '/g/Game/dxgi.dll'}}
         prof = {**PROF, 'env': PROF['env'] + [['PROTON_USE_OPTISCALER', '1']]}
@@ -636,6 +709,39 @@ class Pages(unittest.TestCase):
         self.assertIn('/usr/bin/nice', page.runs_as.text().replace('\u200b', ''))
         self.assertIn("--try-wrapper", self.p.ops('g', False)[-1][0])
 
+    def test_add_wrapper_place_it(self):
+        """Place it: Nexus order by default, or outermost, after a wrapper
+        already there, innermost; the slot rides along as --try-place."""
+        from unittest import mock
+        self.p.set_info('g', info_for())
+        self.p.open_add('wrapper')
+        page = self.p.page
+        self.assertEqual([page.cb_place.itemData(i) for i in range(page.cb_place.count())],
+                         [None, 'first', 'after:game-performance', 'after:strangle', 'last'])
+        self.assertEqual(page.cb_place.itemText(2), "After game-performance")
+        self.assertIsNone(page.cb_place.currentData())
+        page.pick(page.cb_place, 'first')
+        with mock.patch('shutil.which', lambda p: '/usr/bin/' + p if p == 'nice' else None):
+            page.ed_prog.setText('nice -n 5')
+            page.btn_prog.click()
+        self.assertEqual(self.p.specs['wrap:nice'], {'wrap': {'nice': ['/usr/bin/nice', '-n',
+                                                                       '5']},
+                                                     'place': {'nice': 'first'}})
+        args = self.p.ops('g', False)[-1][0]
+        self.assertEqual(args[-4:], ['--try-wrapper', '/usr/bin/nice -n 5',
+                                     '--try-place', 'nice=first'])
+        self.assertEqual(self.p.current_profile()['wrappers'][:3], ['/usr/bin/nice', '-n', '5'])
+        self.assertIn('after:nice', [page.cb_place.itemData(i)
+                                     for i in range(page.cb_place.count())])
+        self.assertIsNone(page.cb_place.currentData())        # back to Nexus order
+        # Nexus order: no --try-place, rank slot.
+        with mock.patch('shutil.which', lambda p: '/usr/bin/' + p if p == 'taskset' else None):
+            page.ed_prog.setText('taskset -c 0')
+            page.btn_prog.click()
+        self.assertEqual(self.p.specs['wrap:taskset'],
+                         {'wrap': {'taskset': ['/usr/bin/taskset', '-c', '0']}})
+        self.assertEqual(self.p.ops('g', False)[-1][0].count('--try-place'), 1)   # nice's only
+
     def test_base_scope_refuses_optiscaler_and_asks_for_risky(self):
         import nexus.gui.launchpages as lpages
         asked = []
@@ -695,6 +801,53 @@ class Pages(unittest.TestCase):
         self.assertEqual(self.p.ops('g', False)[0][0],
                          ['--reset-to-base', 'g', 'MANGOHUD_CONFIG.position'])
         self.assertEqual(page.pos_text.text(), "Top left")
+
+    def test_mangohud_reset_each_field(self):
+        """Every MangoHud field has its own Reset to base, shown only when the
+        game overrides that field (and it isn't reset already)."""
+        game = 'position=top-right,fps,cpu_temp,gpu_temp,toggle_hud=F12,autostart_log=1'
+        prof = {**PROF, 'env': PROF['env'] + [['MANGOHUD_CONFIG', game]],
+                'wrappers': PROF['wrappers'] + ['mangohud']}
+
+        def info(state='follow'):
+            i = info_for(prof, changes=('MANGOHUD_CONFIG',), state=state)
+            i['base']['fields'] = {'MANGOHUD_CONFIG': ['position', 'cpu_temp', 'gpu_temp',
+                                                       'toggle_hud', 'autostart_log',
+                                                       'read_cfg']}
+            i['base']['profile'] = {'env': [['MANGOHUD_CONFIG', 'read_cfg,position=top-left,fps']],
+                                    'wrappers': ['game-performance', 'mangohud'], 'args': []}
+            return i
+        page = self.open('mangohud', info())
+        shown = {f for f, b in page.field_resets.items() if not b.isHidden()}
+        self.assertEqual(shown, {'position', 'stats', 'toggle_hud', 'log', 'read_cfg'})
+        self.assertIs(page.field_resets['position'], page.pos_reset)
+        page.field_resets['toggle_hud'].click()
+        self.assertEqual(self.p.ops('g', False)[0][0],
+                         ['--reset-to-base', 'g', 'MANGOHUD_CONFIG.toggle_hud'])
+        self.assertTrue(page.field_resets['toggle_hud'].isHidden())
+        self.assertEqual(page.cb_key.currentData(), 'Shift_R+F12')      # the base's default
+        page.field_resets['stats'].click()
+        self.assertEqual(self.p.ops('g', False)[0][0],
+                         ['--reset-to-base', 'g', 'MANGOHUD_CONFIG.toggle_hud',
+                          'MANGOHUD_CONFIG.cpu_temp', 'MANGOHUD_CONFIG.gpu_temp'])
+        self.assertFalse(page.stat_chips['cpu_temp'].isChecked())
+        page.field_resets['log'].click()
+        self.assertFalse(page.ck_log.isChecked())
+        page.field_resets['read_cfg'].click()
+        self.assertTrue(page.ck_cfg.isChecked())
+        self.assertIn('MANGOHUD_CONFIG.read_cfg', self.p.ops('g', False)[0][0])
+        self.p.pop()
+        # A game with its own options has no base to go back to.
+        page = self.open('mangohud', info('own'))
+        self.assertEqual({f for f, b in page.field_resets.items() if not b.isHidden()}, set())
+        self.p.pop()
+        # Nor has the base profile itself.
+        bpanel = lpanel.LaunchPanel('base')
+        bpanel.setParent(self.win)
+        bpanel.set_info('', info('own'))
+        bpanel.open_deep('mangohud')
+        self.assertEqual({f for f, b in bpanel.page.field_resets.items()
+                          if b.isVisibleTo(bpanel.page)}, set())
 
     def test_launch_line_clear_and_args(self):
         import nexus.gui.launchpages as lpages

@@ -18,6 +18,63 @@ WRAPPER_RANK = {
     'mangohud': 50,
 }
 DEFAULT_WRAPPER_RANK = 45
+PLACE_WHERE = ('first', 'last')            # or 'after:NAME'; none: Nexus order (rank)
+
+
+def wrapper_rank(seg) -> int:
+    return WRAPPER_RANK.get(os.path.basename(str(seg[0])), DEFAULT_WRAPPER_RANK)
+
+
+def place_wrapper(segs, seg, where: str | None = None) -> list[list[str]]:
+    """`segs` (one argv per wrapper program, outer to inner) with `seg` put
+    in: where `where` says ('first', 'last', 'after:NAME'), else in its rank
+    slot (after the last wrapper of the same or a lower rank, so a list in
+    rank order stays sorted). The wrappers already there keep their order;
+    one of the same program is replaced where it stands unless `where` moves
+    it. A missing anchor or an unknown `where` falls back to the rank slot."""
+    name = os.path.basename(str(seg[0]))
+    out = [list(s) for s in segs]
+    same = next((i for i, s in enumerate(out) if os.path.basename(str(s[0])) == name), None)
+    if same is not None and not where:
+        out[same] = list(seg)
+        return out
+    if same is not None:
+        del out[same]
+    i = None
+    if where == 'first':
+        i = 0
+    elif where == 'last':
+        i = len(out)
+    elif where and where.startswith('after:'):
+        anchor = where[6:]
+        i = next((j + 1 for j, s in enumerate(out) if os.path.basename(str(s[0])) == anchor),
+                 None)
+    if i is None:
+        r = wrapper_rank(seg)
+        i = max((j + 1 for j, s in enumerate(out) if wrapper_rank(s) <= r), default=0)
+    out.insert(i, list(seg))
+    return out
+
+
+def place_items(place) -> dict:
+    """{program: where} from a dict or `NAME=WHERE` items (--try-place).
+    Raises ValueError for a malformed one."""
+    if isinstance(place, dict):
+        pairs = list(place.items())
+    else:
+        pairs = []
+        for item in place or ():
+            name, eq, where = str(item).partition('=')
+            if not eq:
+                raise ValueError(f"--try-place wants NAME=WHERE, got '{item}'")
+            pairs.append((name, where))
+    out = {}
+    for name, where in pairs:
+        name, where = os.path.basename(str(name).strip()), str(where or '').strip()
+        if not name or not (where in PLACE_WHERE or (where.startswith('after:') and where[6:])):
+            raise ValueError(f"--try-place: '{name}={where}' isn't first, last or after:NAME")
+        out[name] = where
+    return out
 # Env vars the launchers set themselves; a profile must not override them or
 # the game would run against a different prefix / Steam root.
 RESERVED_ENV = {'WINEPREFIX', 'STEAM_COMPAT_DATA_PATH',
@@ -61,8 +118,11 @@ def field_diff(old: str | None, new: str | None, sep: str = ',') -> dict:
 
 # ---- MangoHud ------------------------------------------------------------------
 
-MANGO_PRESETS = (('fps_only', "FPS only", '1'), ('compact', "Compact", '2'),
-                 ('detailed', "Detailed", '3'), ('full', "Full", '4'),
+# (id, label, preset=N). The numbers and what they show are MangoHud's own
+# (0.8.5 MangoHud.conf.example: 1 fps only, 2 horizontal view, 3 extended,
+# 4 high detailed information); the ids predate the labels and stay.
+MANGO_PRESETS = (('fps_only', "FPS only", '1'), ('compact', "One line", '2'),
+                 ('detailed', "Extended", '3'), ('full', "Detailed", '4'),
                  ('custom', "Custom", None))
 MANGO_POSITIONS = ('top-left', 'top-center', 'top-right', 'middle-left', 'middle-right',
                    'bottom-left', 'bottom-center', 'bottom-right')
@@ -73,6 +133,24 @@ MANGO_STATS = (('fps', "FPS"), ('frame_timing', "Frame time graph"), ('cpu_stats
 MANGO_KEYS = ('Shift_R+F12', 'Shift_L+F1', 'Shift_R+F11', 'F12')
 _MANGO_KNOWN = {'read_cfg', 'preset', 'position', 'toggle_hud', 'autostart_log',
                 'fps_limit', 'gpu_temp', *(k for k, _l in MANGO_STATS)}
+# The MangoHud page's fields and the MANGOHUD_CONFIG items each one owns:
+# its own Reset to base drops these (fps_limit is the Frame cap tile's).
+MANGO_FIELD_ITEMS = {
+    'preset': ('preset',),
+    'position': ('position',),
+    'stats': (*(k for k, _l in MANGO_STATS), 'gpu_temp'),
+    'toggle_hud': ('toggle_hud',),
+    'log': ('autostart_log',),
+    'read_cfg': ('read_cfg',),
+}
+
+
+def mango_reset_keys(field: str, mine, pending=()) -> list[str]:
+    """The --reset-to-base keys (MANGOHUD_CONFIG.item) for one page field:
+    the items of it the game overrides (`mine`, its fields' names) that
+    aren't reset already (`pending`). Empty: nothing of the game's to reset."""
+    return [f"MANGOHUD_CONFIG.{k}" for k in MANGO_FIELD_ITEMS.get(field, ())
+            if k in (mine or ()) and f"MANGOHUD_CONFIG.{k}" not in (pending or ())]
 
 
 def mangohud_fields(value: str | None) -> dict:
@@ -189,11 +267,18 @@ OPTI_USES = (('fsr4', "FSR 4"), ('fsr31', "FSR 3.1"), ('xess', "XeSS 2"))
 OPTI_KEYS = (('', "Insert"), ('0x24', "Home"), ('0x23', "End"), ('0xBF', "/"))
 OPTI_ENV_KEYS = ('PROTON_USE_OPTISCALER', 'PROTON_OPTISCALER_NAME',
                  'PROTON_OPTISCALER_CONFIG')
-_OPTI_OWN = {'Upscalers.Dx12Upscaler', 'FSR.Fsr4Update', 'Spoofing.Dxgi', 'Menu.ShortcutKey'}
+# OptiScaler's own frame generation ([FrameGen] Enabled in OptiScaler 0.9.4's
+# ini: true / false / auto). That proton-cachyos passes it through from
+# PROTON_OPTISCALER_CONFIG like the other Section.key items is unverified
+# (proton-cachyos isn't installed here to check).
+OPTI_FG = (('false', "Off"), ('true', "On"), ('auto', "Auto"))
+_OPTI_OWN = {'Upscalers.Dx12Upscaler', 'FSR.Fsr4Update', 'Spoofing.Dxgi', 'Menu.ShortcutKey',
+             'FrameGen.Enabled'}
 
 
 def optiscaler_fields(env: dict) -> dict:
-    """The Upscaling page's OptiScaler fields from the environment."""
+    """The Upscaling page's OptiScaler fields from the environment (`fg`:
+    OPTI_FG's key, 'auto' when the config doesn't say)."""
     cfg = dict(items(env.get('PROTON_OPTISCALER_CONFIG'), ';'))
     up = str(cfg.get('Upscalers.Dx12Upscaler') or 'fsr31')
     use = 'fsr4' if up == 'fsr31' and str(cfg.get('FSR.Fsr4Update')) == 'true' else \
@@ -201,6 +286,7 @@ def optiscaler_fields(env: dict) -> dict:
     return {'asks': 'dlss' if str(cfg.get('Spoofing.Dxgi')) == 'true' else 'fsr',
             'use': use, 'key': str(cfg.get('Menu.ShortcutKey') or ''),
             'name': env.get('PROTON_OPTISCALER_NAME') or 'dxgi.dll',
+            'fg': str(cfg.get('FrameGen.Enabled') or 'auto'),      # no key: OptiScaler's auto
             'extra': ';'.join(f"{k}={v}" for k, v in
                               items(env.get('PROTON_OPTISCALER_CONFIG'), ';')
                               if k not in _OPTI_OWN)}
@@ -216,6 +302,8 @@ def optiscaler_env(f: dict) -> dict:
         cfg.append(('Spoofing.Dxgi', 'true'))
     if f.get('key'):
         cfg.append(('Menu.ShortcutKey', f['key']))
+    if f.get('fg') and f['fg'] != 'auto':        # Auto: no key, OptiScaler's own default
+        cfg.append(('FrameGen.Enabled', f['fg']))
     cfg += [(k, v) for k, v in items(f.get('extra'), ';') if k not in _OPTI_OWN and v is not True]
     out = {'PROTON_USE_OPTISCALER': '1', 'PROTON_OPTISCALER_CONFIG': join_items(cfg, ';')}
     if f.get('name') and f['name'] != 'dxgi.dll':

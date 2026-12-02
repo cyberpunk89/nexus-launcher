@@ -989,12 +989,14 @@ the rare game that needs one. `--doctor` flags any prefix still carrying a winet
   then plays for a minute, Nexus offers to keep that Proton.
 - **One-run launch tweaks (debugging).** `nexus-cli --launch <slug>` also takes
   `--try-env KEY=VALUE`, `--try-unset KEY` (an env var, or a wrapper program by name such as `mangohud`) and `--try-wrapper "<program and its options>"`
-  (each repeatable). The game runs once with its launch profile plus those changes, from a
-  temporary launcher under Nexus's cache; the profile, `games.json` and the game's own
-  `launch.sh` stay as they are, and a game set to launch through Steam runs from Nexus for
-  that run. With `--wait --json` the command waits for the game and prints one JSON line:
-  exit code, duration, log path, what was varied and the profile that ran. This is what
-  protongen's debug runs call.
+  (each repeatable). A new wrapper takes Nexus's outer-to-inner order unless
+  `--try-place NAME=WHERE` says where it goes: `first` (outermost), `last` (innermost) or
+  `after:NAME`; the wrappers already there keep their order. The game runs once with its
+  launch profile plus those changes, from a temporary launcher under Nexus's cache; the
+  profile, `games.json` and the game's own `launch.sh` stay as they are, and a game set to
+  launch through Steam runs from Nexus for that run. With `--wait --json` the command waits
+  for the game and prints one JSON line: exit code, duration, log path, what was varied and
+  the profile that ran. This is what protongen's debug runs call.
   `nexus-cli --keep-try <slug>` with the same `--try-…` flags keeps those changes for good:
   it merges them into the launch profile exactly as a try run does (Proton pin kept), saves
   it and applies it to launch.sh, Steam and Heroic. This is protongen's Keep.

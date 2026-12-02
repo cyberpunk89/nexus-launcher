@@ -62,8 +62,39 @@ class Gate(unittest.TestCase):
         self.assertIsNone(LT.irrelevance({**nothing, 'amd': True, 'fsr4': True, 'rdna4': True},
                                          'amd', ['fsr4', 'rdna4']))
 
+    def test_vkbasalt_layer_name(self):
+        """vkBasalt's meson installs its layer as vkBasalt.json (layer
+        VK_LAYER_VKBASALT_post_processing, turned on by ENABLE_VKBASALT=1):
+        looked for first; the other names are fallbacks."""
+        self.assertEqual(tips.VKBASALT_LAYERS[0], 'vkBasalt.json')
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.object(tips, '_LAYER_DIRS', (d,)):
+                self.assertFalse(tips._vulkan_layer(*tips.VKBASALT_LAYERS))
+                (Path(d) / 'vkBasalt.json').write_text('{}')
+                self.assertTrue(tips._vulkan_layer(*tips.VKBASALT_LAYERS))
+        self.assertEqual(next(t for t in LT.TILES if t[0] == 'vkbasalt')[4], ('ENABLE_VKBASALT',))
+
 
 class Catalog(unittest.TestCase):
+    def test_every_addable_variable_has_a_label(self):
+        """Every variable Add offers (the bundled catalog, debug ones aside)
+        has a written label, never a cut help line ("Set 0") or its name."""
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(LT, 'USER_PARAMS', Path(d) / 'none.toml'):
+            raw = {str(e['key']): e for e in LT.load_params()['env']}
+            entries = LT.catalog(None)
+        self.assertGreater(len(entries), 80)
+        missing = [e['key'] for e in entries
+                   if e['key'] not in LT.LABELS and not raw[e['key']].get('label')]
+        self.assertEqual(missing, [])
+        for e in entries:
+            with self.subTest(key=e['key']):
+                self.assertLessEqual(len(e['label']), 40)
+                self.assertFalse(e['label'].endswith((',', ' if it gets')), e['label'])
+        labels = {e['key']: e['label'] for e in entries}
+        self.assertEqual(labels['DXVK_CONFIG'], "DXVK options")
+        self.assertNotEqual(labels['LSFGVK_OVERRIDE_PRESENT_MODE'], "Set 0")
+
     def test_bundled_and_user_override(self):
         keys = [c['key'] for c in LT.catalog(None)]
         self.assertIn('PROTON_ENABLE_WAYLAND', keys)

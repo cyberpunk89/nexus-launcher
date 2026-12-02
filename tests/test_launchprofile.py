@@ -80,6 +80,45 @@ class Diff(unittest.TestCase):
         self.assertEqual(LP.diff_profile(BASE, LP.merge_profile(BASE, {})), {})
         self.assertEqual(LP.count_changes({}), 0)
 
+    def test_placed_wrapper_is_a_change(self):
+        """A game's own wrapper placed where rank order wouldn't put it is a
+        change (`place`), so the game keeps following; rank order needs none."""
+        for where, want in (('first', ['strangle', '60', 'game-performance', 'mangohud']),
+                            ('last', ['game-performance', 'mangohud', 'strangle', '60'])):
+            with self.subTest(where=where):
+                prof = LP.try_profile(BASE, wrappers=['strangle 60'], place=[f'strangle={where}'])
+                self.assertEqual(prof['wrappers'], want)
+                d = LP.diff_profile(BASE, prof)
+                self.assertIsNotNone(d)
+                self.assertIn('strangle', d['place'])
+                self.assertEqual(LP.merge_profile(BASE, d)['wrappers'], want)
+                self.assertEqual(LP.changed_keys(d), ['strangle'])
+        ranked = LP.try_profile(BASE, wrappers=['strangle 60'])
+        self.assertEqual(ranked['wrappers'], ['game-performance', 'strangle', '60', 'mangohud'])
+        self.assertNotIn('place', LP.diff_profile(BASE, ranked))
+        # A later perf edit keeps the placed order instead of re-sorting it.
+        prof = LP.try_profile(BASE, wrappers=['strangle 60'], place={'strangle': 'first'})
+        self.assertEqual(LP.apply_perf(prof, {'gamescope': {'w': 1920, 'h': 1080}})['wrappers'],
+                         ['gamescope', '-W', '1920', '-H', '1080', '--', 'strangle', '60',
+                          'game-performance', 'mangohud'])
+
+    def test_placement_anchor_placed_later(self):
+        """A placement whose anchor is itself placed (or comes later in the
+        list) still lands; merge(diff(line)) == line."""
+        ch = {'wrappers': [['pw-jack'], ['strangle', '60']],
+              'place': {'pw-jack': 'after:strangle', 'strangle': 'first'}}
+        want = ['strangle', '60', 'pw-jack', 'game-performance', 'mangohud']
+        self.assertEqual(LP.merge_profile(BASE, ch)['wrappers'], want)
+        for line in (want, ['game-performance', 'strangle', '60', 'mangohud', 'pw-jack'],
+                     ['pw-jack', 'strangle', '60', 'game-performance', 'mangohud'],
+                     ['strangle', '60', 'game-performance', 'pw-jack', 'mangohud']):
+            with self.subTest(line=line):
+                prof = {**BASE, 'wrappers': line}
+                d = LP.diff_profile(BASE, prof)
+                self.assertIsNotNone(d)
+                self.assertEqual(LP.merge_profile(BASE, d)['wrappers'], line)
+        self.assertEqual(LP.count_changes(ch), 4)                 # a slot counts
+
     def test_unranked_wrappers_returns_none(self):
         # Hand-ordered: mangohud outside game-performance can't be expressed
         # as changes (merging keeps protongen's outer-to-inner order).
@@ -282,6 +321,33 @@ class Follow(BaseCase):
         self.assertEqual((a['launch_base']['env'], a['launch_base']['unset']),
                          ([['PROTON_LOG', '1']], ['mangohud']))
         self.assertEqual(self.LB.counts(), {'follow': 1, 'own_changes': 1, 'not_following': 1})
+
+    def test_keep_try_place_keeps_following(self):
+        """--try-place puts a new wrapper where the user chose; the game
+        keeps following (the slot is a change), and Reset to base takes the
+        wrapper and its slot away."""
+        from nexus.cli import entry
+        self.assertIn('try_place', entry.GATED['launch_profiles'])
+        with patch_cli('cmd_apply'):
+            cli.cmd_keep_try('a', {}, try_wrapper=['strangle 60'], try_place=['strangle=first'])
+        a = self.reg()['a']
+        self.assertEqual(a['launch']['wrappers'], ['strangle', '60', 'game-performance',
+                                                   'mangohud'])
+        self.assertEqual(a['launch_base']['place'], {'strangle': 'first'})
+        # Another edit keeps the slot.
+        with patch_cli('cmd_apply'):
+            cli.cmd_perf('a', ['wayland=on'], {})
+        self.assertEqual(self.reg()['a']['launch']['wrappers'][:2], ['strangle', '60'])
+        self.LB.reset_to_base('a', ['strangle'])
+        lb = self.reg()['a']['launch_base']
+        self.assertNotIn('place', lb)
+        self.assertEqual(self.reg()['a']['launch']['wrappers'], ['game-performance', 'mangohud'])
+        with patch_cli('cmd_apply'), self.assertRaises(SystemExit):
+            cli.cmd_keep_try('a', {}, try_wrapper=['strangle'], try_place=['strangle=middle'])
+        # The base profile takes a slot too.
+        self.LB.cmd_base_edit(try_wrapper=['strangle 60'], try_place=['strangle=last'])
+        self.assertEqual(self.LB.load_base()['profile']['wrappers'],
+                         ['game-performance', 'mangohud', 'strangle', '60'])
 
     def test_fields_survive_another_edit(self):
         with self.LB.registry_lock():

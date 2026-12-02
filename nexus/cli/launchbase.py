@@ -289,7 +289,9 @@ def reset_to_base(slug: str, keys=()) -> dict:
             lb.pop('args', None)
         if 'fields' in lb:
             lb['fields'] = {v: f for v, f in lb['fields'].items() if v not in drop}
-        for k in ('env', 'unset', 'wrappers', 'fields'):
+        if 'place' in lb:                   # a reset wrapper's slot goes with it
+            lb['place'] = {n: w for n, w in lb['place'].items() if n not in drop}
+        for k in ('env', 'unset', 'wrappers', 'fields', 'place'):
             if k in lb and not lb[k]:
                 del lb[k]
         e['launch'] = materialize(e, base)
@@ -541,15 +543,16 @@ def cmd_base_perf(items: list[str]) -> None:
     _saved(rev)
 
 
-def cmd_base_edit(try_env=(), try_unset=(), try_wrapper=()) -> None:
-    """--try-env/--try-unset/--try-wrapper merged into the base for good."""
-    if not (try_env or try_unset or try_wrapper):
-        print("--base-edit needs at least one --try-env, --try-unset or --try-wrapper",
-              file=sys.stderr)
+def cmd_base_edit(try_env=(), try_unset=(), try_wrapper=(), try_place=()) -> None:
+    """--try-env/--try-unset/--try-wrapper (placed by --try-place) merged
+    into the base for good."""
+    if not (try_env or try_unset or try_wrapper or try_place):
+        print("--base-edit needs at least one --try-env, --try-unset, --try-wrapper or "
+              "--try-place", file=sys.stderr)
         sys.exit(2)
     base = ensure_base()
     try:
-        new = try_profile(base['profile'], try_env, try_unset, try_wrapper)
+        new = try_profile(base['profile'], try_env, try_unset, try_wrapper, try_place)
     except ValueError as e:
         print(str(e), file=sys.stderr)
         sys.exit(2)

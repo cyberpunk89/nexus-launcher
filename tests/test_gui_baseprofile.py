@@ -290,6 +290,22 @@ class Page(unittest.TestCase):
         self.assertEqual(self.sent[-1][0], ['--set-base', 'MANGOHUD=1 %command%'])
         self.assertFalse(panel.line_box.isHidden())            # the line, shown
 
+    def test_place_it_on_base(self):
+        """The base's Add page places a wrapper too: --base-edit with
+        --try-place, at once."""
+        self.p.set_data(data_for())
+        panel = self.p.panel
+        panel.open_add('wrapper')
+        page = panel.page
+        self.assertEqual([page.cb_place.itemData(i) for i in range(page.cb_place.count())],
+                         [None, 'first', 'after:game-performance', 'last'])
+        page.pick(page.cb_place, 'last')
+        with mock.patch('shutil.which', lambda p: '/usr/bin/' + p if p == 'nice' else None):
+            page.ed_prog.setText('nice -n 5')
+            page.btn_prog.click()
+        self.assertEqual(self.sent[-1][0], ['--base-edit', '--try-wrapper', '/usr/bin/nice -n 5',
+                                            '--try-place', 'nice=last'])
+
     def test_nvidia_offers_dlss(self):
         self.p.set_data(data_for(pc=NVIDIA, prof={**PROF, 'env': []}))
         tiles = by_key(self.p.panel.info['tiles'])
