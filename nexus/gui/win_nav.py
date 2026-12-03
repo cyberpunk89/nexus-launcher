@@ -160,6 +160,8 @@ class NavigationMixin:
             if section:
                 self.dealspage.show_section(section)
             self.dealspage.refresh()
+            if self.dealspage.busy():                  # a Get it moves: follow it (w-193)
+                self._poll_torrents()
         elif page == self.DOWNLOADS:
             self._poll_torrents()
         if page == self.HOME:

@@ -1,14 +1,16 @@
 """Uninstall: remove a game Nexus installed, and only what it owns."""
 
+import json
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-from nexus import platform, saves
+from nexus import pipeline, platform, saves
 
-from .common import APPLICATIONS_DIR, ARTWORK_DIR, LAUNCHERS_DIR, valid_slug
+from .common import (APPLICATIONS_DIR, ARTWORK_DIR, LAUNCHERS_DIR, dir_size_bytes, drive_of,
+    existing_ancestor, valid_slug)
 
 
 def _rmtree_collect(path: Path) -> list[str]:
@@ -82,6 +84,27 @@ def _run_uninstaller(unins: Path) -> bool:
     return True
 
 
+def _save_lookup(entry: dict, owned_dir: Path, **index) -> tuple:
+    """(state, hits, manifest entry, why unknown) for a game's saves: Linux
+    looks in its prefix; Windows has no prefix, the Ludusavi manifest says
+    where (nexus.saves), and a game it doesn't know is 'unknown'. `index=`:
+    the save index, loaded once by the caller (manifest_save_entry)."""
+    if entry.get('platform') == 'windows':
+        save_entry, why = manifest_save_entry(entry, **index)
+        if save_entry is None:
+            return 'unknown', [], None, why
+        hits = [f for f, _root in saves.resolve(save_entry, owned_dir, noise=_is_save_noise)]
+    else:
+        save_entry, hits = None, find_prefix_savedata(owned_dir)
+    return ('found' if hits else 'none'), hits, save_entry, None
+
+
+def saves_state(entry: dict, owned_dir: Path, **index) -> tuple[str, list]:
+    """('found'|'none'|'unknown', the save files found) for an installed
+    game's folder: what uninstall's --save-backup would back up."""
+    return _save_lookup(entry, owned_dir, **index)[:2]
+
+
 def cmd_uninstall(install_base: Path, slug: str, yes: bool = False,
                   save_backup: bool = False, remove_snapshots: bool = False) -> None:
     entry = registry_get(slug) or {}
@@ -119,19 +142,13 @@ def cmd_uninstall(install_base: Path, slug: str, yes: bool = False,
             sys.exit(2)
 
     windows = entry.get('platform') == 'windows'
-    save_entry = None
-    if windows:                 # no prefix: the Ludusavi manifest says where (nexus.saves)
-        save_hits = []
-        if owned_dir and (save_backup or not yes):
-            save_entry, why = manifest_save_entry(entry)
-            if save_entry is None:
-                print(f"  {why}: nothing is backed up, and any saves in your user folder "
-                      f"are left where they are.")
-            else:
-                save_hits = [f for f, _root in saves.resolve(save_entry, owned_dir,
-                                                             noise=_is_save_noise)]
-    else:
-        save_hits = find_prefix_savedata(owned_dir) if owned_dir else []
+    save_entry, save_hits = None, []
+    # Windows looks only when it may back up (the manifest can be a download).
+    if owned_dir and (not windows or save_backup or not yes):
+        save_hits, save_entry, why = _save_lookup(entry, owned_dir)[1:]
+        if why:
+            print(f"  {why}: nothing is backed up, and any saves in your user folder "
+                  f"are left where they are.")
 
     # Snapshots hold copies of the saves, so they go only when asked; the
     # integrity baseline is only checksums and would be wrong for a reinstall.
@@ -294,11 +311,114 @@ def cmd_uninstall(install_base: Path, slug: str, yes: bool = False,
     print(f"Removed '{slug}'.")
 
 
+# Games Nexus didn't put in its own folder: removing them frees nothing
+# (an import or --add-exe is only forgotten) or isn't ours to remove.
+_NOT_OURS = ('scan', 'add-steam')
+
+
+def make_room(install_base: Path, needs: list, keep: list = ()) -> dict:
+    """Which games to remove so each (path, bytes) need fits (w-192): the
+    library's own games on each short drive, with size, last played, saves
+    state and why one can't go now ('in use' for the app's `keep` slugs,
+    'steam' while Steam runs and the game has a shortcut), ranked by
+    pipeline.room_plan. {'drives': [{drive, mount, path, free, need,
+    picks, freed, uncovered, rows, of}]}; `of` lists the needs (by index)
+    that landed on that drive."""
+    want: dict = {}
+    for i, (path, need) in enumerate(needs):
+        where = existing_ancestor(Path(path).expanduser())
+        d = drive_of(where)
+        if d is None:
+            continue
+        w = want.setdefault(d['id'], {'drive': d['id'], 'mount': d['mount'],
+                                      'path': str(where), 'need': 0, 'of': []})
+        w['need'] += int(need)
+        w['of'].append(i)
+    keep = set(keep or ())
+    steam_open = None
+    index: dict = {}                # Windows: the save manifest, loaded once a run
+    games = []
+    for g in managed_entries(install_base) if want else ():
+        slug = g['slug']
+        if g.get('source') in _NOT_OURS or g.get('local'):
+            continue
+        owned = _owned_game_dir(g, install_base, slug)
+        if owned is None or not owned.is_dir():
+            continue
+        # A game's drive is its install base's: a game folder can be a btrfs
+        # subvolume with an st_dev of its own.
+        d = drive_of(existing_ancestor(Path(g.get('install_base') or install_base)))
+        if d is None or d['id'] not in want:
+            continue
+        blocked = 'in use' if slug in keep else None
+        if not blocked and game_has_steam_shortcut(slug):
+            if steam_open is None:
+                steam_open = steam_is_running()
+            if steam_open:
+                blocked = 'steam'
+        size = g.get('disk_bytes')
+        if size is None:
+            size = dir_size_bytes(owned)
+        windows = g.get('platform') == 'windows'
+        saves_of = None
+        if not blocked:             # only what may be picked: the manifest can be a fetch
+            if windows and 'index' not in index:
+                index['index'] = saves.load_index()
+            saves_of = saves_state(g, owned, **index)[0]
+        # No uninstaller: the folder goes to the Recycle Bin and frees
+        # nothing until the bin is emptied.
+        unins = g.get('uninstaller')
+        games.append({'slug': slug, 'title': g.get('display_name') or slug,
+                      'drive': d['id'], 'bytes': size, 'last_played': g.get('last_played'),
+                      'installed_at': g.get('repack_installed_at') or g.get('added_at'),
+                      'saves': saves_of, 'blocked': blocked,
+                      'trash': windows and not (unins and Path(unins).is_file())})
+    out = []
+    for plan in pipeline.room_plan(games, list(want.values())):
+        w = want[plan['drive']]
+        try:
+            free = shutil.disk_usage(w['path']).free
+        except OSError:
+            free = None
+        out.append({**plan, 'mount': w['mount'], 'path': w['path'], 'free': free,
+                    'of': w['of']})
+    return {'drives': out}
+
+
+def cmd_make_room(install_base: Path, pairs: list, keep: str | None = None,
+                  as_json: bool = False) -> None:
+    """--make-room PATH=BYTES… [--keep SLUG,…]: see make_room()."""
+    needs = []
+    for pair in pairs or ():
+        path, _, n = pair.rpartition('=')
+        try:
+            needs.append((path, int(n)))
+        except ValueError:
+            print(f"--make-room wants PATH=BYTES, not '{pair}'", file=sys.stderr)
+            sys.exit(2)
+    if isinstance(keep, str):
+        keep = [k for k in keep.split(',') if valid_slug(k)]
+    out = make_room(install_base, needs, keep or [])
+    if as_json:
+        print(json.dumps(out))
+        return
+    gb = lambda n: f"{(n or 0) / 1e9:.1f} GB"       # noqa: E731
+    for d in out['drives']:
+        print(f"{d['mount']}: needs {gb(d['need'])}, frees {gb(d['freed'])}"
+              + (f", still short by {gb(d['uncovered'])}" if d['uncovered'] else ""))
+        for r in d['rows']:
+            mark = '*' if r['pick'] else ' '
+            why = f"  ({r['why']})" if r['why'] else ''
+            print(f"  {mark} {r['title']}  {gb(r['bytes'])}  last played "
+                  f"{(r['last_played'] or 'never')[:10]}{why}")
+
+
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
 from .desktop import _desktop_path  # noqa: E402
 from .heroic import remove_heroic_entry  # noqa: E402
 from .integrity import integrity_manifest_path  # noqa: E402
+from .manage import managed_entries  # noqa: E402
 from .registry import registry_get, unregister_game  # noqa: E402
 from .savedata import (_is_save_noise, _report_failed_copies, backup_manifest_saves,
     backup_prefix_saves, find_prefix_savedata, manifest_save_entry)  # noqa: E402

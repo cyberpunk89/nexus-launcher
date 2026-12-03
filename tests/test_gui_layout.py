@@ -202,6 +202,40 @@ class DetailsPanelWidth(unittest.TestCase):
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")
+class SheetWidth(unittest.TestCase):
+    """ActionSheet.choose: a long row never makes the rows wider than the
+    panel (a QPushButton's size hint is its whole text, which clipped the
+    wrapped lines above it, w-192); it is elided, the whole text a tooltip."""
+
+    def test_long_row_never_widens_the_sheet(self):
+        from nexus.gui.actions import ActionSheet
+        from nexus.gui.theme import G
+        host = QWidget()
+        self.addCleanup(host.deleteLater)
+        host.resize(1200, 800)
+        host.show()
+        sheet = ActionSheet(host)
+        long = "Elden Ring Nightreign Deluxe Edition · 65.5 GB · played yesterday · " * 3
+        sheet.choose("Make room", [(long, G['check'], lambda: None), ("Short", G['close'],
+                                                                     lambda: None)],
+                     "Frees 26.8 GB of 25.8 GB needed on /run/media/someone/a-long-drive " * 2,
+                     text="Least recently played first. " * 8)
+        QApplication.processEvents()
+        view = sheet.scroll.viewport().width()
+        self.assertLessEqual(sheet.scroll.widget().width(), view)
+        rows = [b for b in sheet.findChildren(QWidget) if b.objectName() == 'SheetRow']
+        self.assertTrue(all(r.width() <= view for r in rows))
+        self.assertTrue(rows[0]._shown().endswith("…"))           # drawn elided
+        self.assertEqual(rows[0].text(), long.replace('&', '&&'))  # text() stays whole
+        self.assertEqual((rows[0].full, rows[0].toolTip()), (long, long))
+        self.assertEqual((rows[1].text(), rows[1].toolTip()), ("Short", ""))
+        rows[1].resize(20, rows[1].height())                       # Windows' wider fonts
+        self.assertEqual((rows[1].text(), rows[1].toolTip()), ("Short", "Short"))
+        self.assertTrue(sheet.sub.wordWrap())
+        self.assertLessEqual(sheet.sub.width(), sheet.panel.width())
+
+
+@unittest.skipIf(nx is None, "PyQt6 not available")
 class StallWatchTimer(unittest.TestCase):
     """w-101: the UI heartbeat is a child QTimer (bound method) that re-arms
     the faulthandler watchdog every BEAT_SECONDS, and only with a native file."""
@@ -360,6 +394,7 @@ class DisplayScaling(unittest.TestCase):
     process."""
 
     TESTS = ['tests.test_gui_layout.SoftWrap', 'tests.test_gui_layout.DetailsPanelWidth',
+             'tests.test_gui_layout.SheetWidth',
              'tests.test_gui_layout.HiDpiArt', 'tests.test_gui_layout.PipelineCardFit']
 
     def _run(self, scale, tests=None):
@@ -602,12 +637,18 @@ class PipelineCardFit(unittest.TestCase):
                       {'id': '2', 'mount': '/games', 'free': 10 * G, 'total': 500 * G,
                        'to_write': 30 * G, 'free_after': -20 * G, 'short_by': 20 * G}])
         self.assertFalse(f.isHidden())
-        _w, head, ok, bar = f.rows['1']
+        _w, head, ok, room, bar = f.rows['1']
+        self.assertTrue(room.isHidden())                 # fits: nothing to make room for
         self.assertEqual(head.text(), "/HOME FORECAST")
         self.assertIn("about", ok.text())
         self.assertIn("free after", ok.text())
         self.assertFalse(ok.property('short'))
-        _w, _h, short, bar2 = f.rows['2']
+        _w, _h, short, room2, bar2 = f.rows['2']
+        self.assertFalse(room2.isHidden())               # w-192
+        asked = []
+        f.make_room.connect(asked.append)
+        room2.click()
+        self.assertEqual([(d['mount'], d['short_by']) for d in asked], [('/games', 20 * G)])
         self.assertIn("short by", short.text())
         self.assertTrue(short.property('short'))
         from nexus.gui.theme import P
@@ -636,6 +677,8 @@ class PipelineCardFit(unittest.TestCase):
                          [('retry', "Retry"), ('verify', "Verify & retry"), ('log', "Show log")])
         self.assertEqual(acts({**failed, 'reason': 'uac'}), [('retry', "Try again")])
         self.assertEqual(acts({**failed, 'reason': 'cancelled'}), [('retry', "Install again")])
+        self.assertEqual(acts({**failed, 'reason': 'disk'}),
+                         [('room', "Make room…"), ('retry', "Retry")])
         self.assertEqual(acts({'state': 'downloaded'}), [('install', "Install")])
         for st in ('waiting', 'verifying', 'installing', 'updating', 'finishing'):
             self.assertEqual(acts({'state': st}), [])

@@ -193,7 +193,9 @@ def cmd_repack_grab(slug: str, appid: str | None, auto_install: bool, as_json: b
         page = RI.fetch_page(slug)
         if not page['magnets']:
             raise T.TorrentError(f"the repack page has no magnet link: {page['url']}")
-        meta = {'source': 'fitgirl', 'slug': slug, 'title': page['title']}
+        # repack_slug stays when the install renames slug to the library's
+        # (a Deals catalogue row follows it to Play, w-193).
+        meta = {'source': 'fitgirl', 'slug': slug, 'repack_slug': slug, 'title': page['title']}
         if appid:
             meta['appid'] = appid
         # Sizes for the downloads pipeline (nexus/pipeline.py): what comes

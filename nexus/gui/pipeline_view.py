@@ -126,6 +126,9 @@ def buttons(c: dict, stalled: bool = False, has_log: bool = False,
             return [('retry', "Try again", True)]
         if why == 'cancelled':
             return [('retry', "Install again", True)]
+        if why == 'disk':                   # w-192: free space, then Install again
+            return [('room', "Make room…", True), ('retry', "Retry", False)] \
+                + ([('log', "Show log", False)] if has_log else [])
         out = [('retry', "Retry", True), ('verify', "Verify & retry", False)]
         return out + ([('log', "Show log", False)] if has_log else [])
     if st == 'downloaded':
@@ -149,6 +152,18 @@ def _alpha(c: str, a: float) -> QColor:
     q = QColor(c)
     q.setAlphaF(a)
     return q
+
+
+def role_color(role: str) -> QColor:
+    """A palette role as a QColor, the rgba() ones too (QColor reads only
+    #hex, and would paint accent_16 black)."""
+    v = P[role]
+    if v.startswith('rgba('):
+        r, g, b, a = (x.strip() for x in v[5:-1].split(','))
+        q = QColor(int(r), int(g), int(b))
+        q.setAlphaF(float(a))
+        return q
+    return QColor(v)
 
 
 class StageTrack(QWidget):
@@ -457,15 +472,20 @@ class DiskBar(QWidget):
         incoming = min(float(self.d.get('to_write') or 0), free)
         return used / total, incoming / total
 
-    def paintEvent(self, ev):
-        pt = QPainter(self)
-        pt.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect())
+    @staticmethod
+    def trough(pt: QPainter, r: QRectF):
+        """The bar's rounded track, clipped to it (RoomMeter's too)."""
         rad = r.height() / 2
         clip = QPainterPath()
         clip.addRoundedRect(r, rad, rad)
         pt.setClipPath(clip)
         pt.fillRect(r, QColor(P['surface_2']))
+
+    def paintEvent(self, ev):
+        pt = QPainter(self)
+        pt.setRenderHint(QPainter.RenderHint.Antialiasing)
+        r = QRectF(self.rect())
+        self.trough(pt, r)
         used, incoming = self.parts()
         uw, iw = r.width() * used, r.width() * incoming
         pt.fillRect(QRectF(0.0, 0.0, uw, r.height()), _alpha(P['subtext'], 0.55))
@@ -481,6 +501,55 @@ class DiskBar(QWidget):
                 pt.drawLine(QLineF(x, r.height(), x + r.height(), 0.0))
                 x += step
             pt.restore()
+        pt.end()
+
+
+class RoomMeter(QWidget):
+    """Make room's bar (w-192), zoomed to the room needed rather than the
+    whole drive: free now, then what the ticked games free (or, while they
+    go, freed and still to go), and a mark where the incoming game fits.
+    `set_meter(segs, mark)`: segs are (bytes, palette role) left to right,
+    `mark` the bytes at which it fits; the scale leaves a little past the
+    larger of the two."""
+    HEADROOM = 1.08
+
+    def __init__(self, parent=None, scale: float = 1.0):
+        super().__init__(parent)
+        self.segs: list[tuple[int, str]] = []
+        self.mark = 0
+        self._bar = int(SP['2_5'] * scale)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setFixedHeight(self._bar * 2)
+
+    def set_meter(self, segs: list, mark: int):
+        self.segs = [(max(0, int(b or 0)), role) for b, role in segs]
+        self.mark = max(0, int(mark or 0))
+        self.update()
+
+    def axis(self) -> float:
+        return max(sum(b for b, _ in self.segs), self.mark, 1) * self.HEADROOM
+
+    def shares(self) -> tuple[list[float], float]:
+        """Each segment's and the mark's share of the width (for tests)."""
+        ax = self.axis()
+        return [b / ax for b, _ in self.segs], self.mark / ax
+
+    def paintEvent(self, ev):
+        pt = QPainter(self)
+        pt.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = float(self.width()), float(self.height())
+        bar = QRectF(0.0, (h - self._bar) / 2, w, float(self._bar))
+        pt.save()
+        DiskBar.trough(pt, bar)
+        shares, mark = self.shares()
+        x = 0.0
+        for share, (_b, role) in zip(shares, self.segs):
+            pt.fillRect(QRectF(x, bar.top(), w * share, bar.height()), role_color(role))
+            x += w * share
+        pt.restore()
+        if self.mark:
+            mw = max(2.0, self._bar / 5)
+            pt.fillRect(QRectF(min(w * mark, w - mw), 0.0, mw, h), QColor(P['text']))
         pt.end()
 
 
@@ -511,13 +580,15 @@ class Swatch(QWidget):
 class ForecastStrip(QFrame):
     """The disk forecast: a row per drive the downloads and installs in
     flight write to, "X free now · about Y free after" (or "short by Z" in
-    danger), and the key. Hidden when nothing is left to write."""
+    danger, with "Make room…": make_room(the drive's row), w-192), and the
+    key. Hidden when nothing is left to write."""
+    make_room = pyqtSignal(dict)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("Card")
         self.drives: list[dict] | None = None
-        self.rows: dict[str, tuple[QWidget, QLabel, QLabel, DiskBar]] = {}
+        self.rows: dict[str, tuple[QWidget, QLabel, QLabel, QPushButton, DiskBar]] = {}
         self.swatches: list[Swatch] = []
         lay = QVBoxLayout(self)
         lay.setContentsMargins(SP['5'], SP['4'], SP['5'], SP['4'])
@@ -561,13 +632,24 @@ class ForecastStrip(QFrame):
         text.setObjectName("PipeFigure")
         text.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         top.addWidget(text)
+        room = QPushButton("Make room…", w)
+        room.setObjectName("OvLink")
+        room.setToolTip("Remove games you haven't played in a while so this fits")
+        room.clicked.connect(lambda _=False, did=did: self._room(did))
+        room.hide()
+        top.addWidget(room)
         v.addLayout(top)
         bar = DiskBar(w)
         v.addWidget(bar)
         self.list.addWidget(w)
         w.show()
-        self.rows[did] = (w, head, text, bar)
+        self.rows[did] = (w, head, text, room, bar)
         return self.rows[did]
+
+    def _room(self, did: str):
+        d = next((d for d in self.drives or () if str(d['id']) == did), None)
+        if d is not None and d.get('short_by'):
+            self.make_room.emit(dict(d))
 
     def set_drives(self, drives: list[dict]):
         drives = [d for d in drives or () if d.get('total')]
@@ -585,7 +667,7 @@ class ForecastStrip(QFrame):
             w.deleteLater()
         for i, d in enumerate(drives):
             did = str(d['id'])
-            w, head, text, bar = self.rows.get(did) or self._row(did)
+            w, head, text, room, bar = self.rows.get(did) or self._row(did)
             if self.list.indexOf(w) != i:
                 self.list.removeWidget(w)
                 self.list.insertWidget(i, w)
@@ -599,6 +681,7 @@ class ForecastStrip(QFrame):
             text.setText(line)
             text.setProperty('short', bool(d.get('short_by')))
             repolish(text)
+            room.setVisible(bool(d.get('short_by')))
             bar.set_drive(d)
 
 
@@ -606,15 +689,16 @@ class CardArt(QWidget):
     """The cover, rounded: the game's own once the library knows it, else
     the initials stand-in."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, size: tuple[int, int] | None = None):
         super().__init__(parent)
         self._key = None
         self._pm = None
+        self._size = size                    # (w, h) in px, already scaled (Make room's 2:3)
         self.restyle()
 
     def restyle(self):
         n = scaled(ART_PX)
-        self.setFixedSize(n, n)
+        self.setFixedSize(*(self._size or (n, n)))
         if self._key is not None:
             key, self._key = self._key, None
             self.set_game(*key)
@@ -625,12 +709,12 @@ class CardArt(QWidget):
                 and (game or {}).get('slug') == (self._key[1] or {}).get('slug'):
             return
         self._key = key
-        n = self.width()
-        self._pm = art.placeholder_pixmap(' '.join(title.split()[:2]), n, n)
+        w, h = self.art_size()
+        self._pm = art.placeholder_pixmap(' '.join(title.split()[:2]), w, h)
         if game:
             path, _url, _kind = art.art_lookup(game, art.COVER_KINDS)
             if path:
-                art.ART.pixmap_async(path, n, n, R['card'],
+                art.ART.pixmap_async(path, w, h, self.radius(),
                                      lambda pm, me=self, k=key: alive(me) and me._got(k, pm))
         self.update()
 
@@ -639,16 +723,30 @@ class CardArt(QWidget):
             self._pm = pm
             self.update()
 
+    def art_size(self) -> tuple[int, int]:
+        """The cover's own size (a subclass may draw a ring around it)."""
+        return self.width(), self.height()
+
+    def radius(self) -> int:
+        return R['tile'] if self._size else R['card']
+
+    def paint_art(self, pt: QPainter, r: QRectF):
+        """The cover into `r`, rounded (a subclass paints over it)."""
+        if self._pm is None:
+            return
+        pt.save()
+        clip = QPainterPath()
+        clip.addRoundedRect(r, float(self.radius()), float(self.radius()))
+        pt.setClipPath(clip)
+        pt.drawPixmap(r, self._pm, QRectF(self._pm.rect()))   # source: device pixels
+        pt.restore()
+
     def paintEvent(self, ev):
         if self._pm is None:
             return
         pt = QPainter(self)
         pt.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect())
-        clip = QPainterPath()
-        clip.addRoundedRect(r, float(R['card']), float(R['card']))
-        pt.setClipPath(clip)
-        pt.drawPixmap(r, self._pm, QRectF(self._pm.rect()))   # source: device pixels
+        self.paint_art(pt, QRectF(self.rect()))
         pt.end()
 
 

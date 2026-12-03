@@ -11,6 +11,7 @@ a click on the scrim cancels unless something was typed. A danger
 question starts on Cancel, so a habitual A or Enter never confirms it."""
 
 from PyQt6.QtCore import pyqtSignal, Qt
+from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (QAbstractButton, QApplication, QFrame, QHBoxLayout, QLineEdit,
     QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
@@ -78,6 +79,11 @@ class Modal(Overlay):
         self.btn_extra.clicked.connect(self._extra_clicked)
         self.btn_extra.hide()
         foot.addWidget(self.btn_extra)
+        # Footer left, else: a quiet line (open's `note`: Make room's "Saves
+        # are backed up…").
+        self.note = plain_label("", "ModalSub", wrap=True)
+        self.note.hide()
+        foot.addWidget(self.note, 1)
         foot.addStretch()
         self.btn_cancel = QPushButton("Cancel")
         self.btn_cancel.setObjectName("Ghost")
@@ -97,7 +103,9 @@ class Modal(Overlay):
     def open(self, title: str, body: QWidget | None, primary: str, on_primary, *,
              glyph: str = '', sub: str = '', danger: bool = False, can_submit=None,
              width: int = 440, text: str = '', extra: tuple | None = None,
-             extra_danger: bool = True, focus: QWidget | None = None):
+             extra_danger: bool = True, focus: QWidget | None = None,
+             cancel: str = "Cancel", note: str = '', badge: str | None = None,
+             cancel_first: bool | None = None, primary_glyph: str = ''):
         """Show the modal. `body` (any widget, or None) becomes the modal's
         and is deleted when it closes; `text`, plain, explains above it.
         `on_primary()` runs once the modal has closed, so it may open
@@ -106,9 +114,13 @@ class Modal(Overlay):
         `extra` = (text, glyph, fn) puts a danger button at the footer's
         left (a plain Ghost one with `extra_danger=False`, such as Play
         together's Save as shelf): it cancels the modal, then runs `fn()`.
-        Focus starts on Cancel when `danger`, else on `focus` (a widget in
-        the body, when it is shown and enabled), else on the first text
-        field, else on the primary."""
+        Focus starts on Cancel when `cancel_first` (default: `danger`),
+        else on `focus` (a widget in the body, when it is shown and
+        enabled), else on the first text field, else on the primary.
+        `cancel` and `primary` name the footer's buttons ('' hides one);
+        `note` is a quiet line at the footer's left; `badge` the header
+        badge's gradient (default: ember when `danger`, else dusk);
+        `primary_glyph` an icon on the primary (Make room's trash)."""
         if self.isVisible():
             self._drop_keyboard()                # replaced: the first one is cancelled
         else:
@@ -128,12 +140,9 @@ class Modal(Overlay):
         self.btn_extra.setVisible(bool(extra))
         self.btn_extra.setEnabled(True)          # a body may turn it off while open
         clear_layout(self.body)
-        self.title.setText(title)
-        self.sub.setText(sub)
-        self.sub.setVisible(bool(sub))
-        self.badge.glyph = glyph or G['warn' if danger else 'info']
-        self.badge.grad = 'ember' if danger else 'dusk'
-        self.badge.update()
+        self.restate(title, sub, note=note, cancel=cancel, primary=primary,
+                     glyph=glyph or G['warn' if danger else 'info'],
+                     badge=badge or ('ember' if danger else 'dusk'), fit=False)
         parts = ([plain_label(text, "ModalText", wrap=True)] if text else []) \
             + ([body] if body is not None else [])
         for w in parts:
@@ -147,14 +156,21 @@ class Modal(Overlay):
             ed.textChanged.connect(self.refresh)
             ed.textEdited.connect(self._edited)
         self.field = edits[0] if edits else None
-        self.primary.setText(amp(primary))
         self.primary.setObjectName("DangerSolid" if danger else "Primary")
         self.primary.style().unpolish(self.primary)
         self.primary.style().polish(self.primary)
+        if primary_glyph:
+            set_glyph_icon(self.primary, primary_glyph, self._sc(16), 'on_accent',
+                           hover_role='on_accent')
+        else:
+            self.primary.__dict__.pop('_glyph_spec', None)   # a theme change redraws none
+            self.primary.setIcon(QIcon())
         self.refresh()
         chosen = focus if alive(focus) and focus.isEnabled() and not focus.isHidden() \
             else None
-        self._start = self.btn_cancel if danger else chosen or self.field or self.primary
+        first = danger if cancel_first is None else cancel_first
+        self._start = (self.btn_cancel if first and cancel else
+                       chosen or self.field or (self.primary if primary else self.btn_cancel))
         self.setGeometry(self.parentWidget().rect())
         self.ensurePolished()                    # the theme's sizes, before measuring
         self._place()
@@ -177,6 +193,33 @@ class Modal(Overlay):
         ed.setMinimumHeight(self._sc(40))
         self.open(title, ed, ok, lambda: on_ok(ed.text().strip()), text=text,
                   glyph=G['pencil'], can_submit=lambda: bool(ed.text().strip()))
+
+    def restate(self, title: str | None = None, sub: str | None = None, *,
+                note: str | None = None, cancel: str | None = None,
+                primary: str | None = None, glyph: str | None = None,
+                badge: str | None = None, fit: bool = True):
+        """New header or footer words while open, the body kept (Make room's
+        picker becoming its progress). None leaves a part as it is; '' hides
+        a sub, a note or a button."""
+        if title is not None:
+            self.title.setText(title)
+        if sub is not None:
+            self.sub.setText(sub)
+            self.sub.setVisible(bool(sub))
+        if note is not None:
+            self.note.setText(note)
+            self.note.setVisible(bool(note))
+        for btn, text in ((self.btn_cancel, cancel), (self.primary, primary)):
+            if text is not None:
+                btn.setText(amp(text))
+                btn.setVisible(bool(text))
+        if glyph is not None or badge is not None:
+            self.badge.glyph = glyph or self.badge.glyph
+            self.badge.grad = badge or self.badge.grad
+            self.badge.update()
+        if fit:
+            self.refresh()
+            self.relayout()
 
     def refresh(self, *_):
         self.primary.setEnabled(self._allowed())

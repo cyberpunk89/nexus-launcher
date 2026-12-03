@@ -939,6 +939,15 @@ def preflight_hard_disk_check(install_base: Path, repack_size: int, skip: bool =
     return ans in ('y', 'yes')
 
 
+def refuse_low_disk(report: 'InstallReport') -> None:
+    """End an install refused for disk space (preflight_hard_disk_check said
+    no): its card says "Not enough space to install" (reason 'disk'), which
+    is what the app's Make room… re-runs after freeing space (w-192)."""
+    log.print("\nAborted due to insufficient disk space.")
+    report.failed('disk')
+    sys.exit(1)
+
+
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
 from .config import load_config  # noqa: E402

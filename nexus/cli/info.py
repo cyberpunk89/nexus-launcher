@@ -453,6 +453,26 @@ def _wishlist_genres(gamedb, wishlist) -> dict:
     return out
 
 
+def cmd_freebies(refresh: bool, as_json: bool) -> None:
+    """Free games to claim now (GamerPower), cached 2 h and served flagged
+    stale when it can't be reached. Needs no Game-db. The list is whole: the
+    ticked stores (`services`) are the window's and the agent's filter."""
+    from nexus import freebies
+    res = freebies.load(refresh=refresh)
+    out = {**res, 'services': freebies.services(), 'attribution': freebies.SITE}
+    if as_json:
+        print(json.dumps(out))
+        return
+    if res['error']:
+        print(f"[!] Giveaways: {res['error']['message']}"
+              + (" (showing the last list)" if res['fetched_at'] else ""), file=sys.stderr)
+    for g in freebies.filter_services(res['items'], out['services']):
+        print(f"  {g['store_label']:<9} {g['title']}  {g['worth'] or ''}  "
+              f"{freebies.ends_label(g)}".rstrip())
+        print(f"            {g['url']}")
+    print(f"Giveaways via GamerPower.com ({freebies.SITE})")
+
+
 def cmd_gamedb(section: str, refresh: bool, as_json: bool, time_budget: str = '1to3') -> None:
     """Wishlist deals, upcoming releases and backlog picks from Game-db
     (cached 45 min; --refresh to bypass). section: all|deals|upcoming|backlog."""

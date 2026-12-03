@@ -454,6 +454,7 @@ class Torrents(unittest.TestCase):
             raw = Path(d, 't.json').read_text()
         self.assertEqual(meta['repack_bytes'], int(12.5 * (1 << 30)))
         self.assertEqual(meta['original_bytes'], 38 << 30)
+        self.assertEqual(meta['repack_slug'], 'test-game')   # kept when the install renames slug
         self.assertNotIn('magnet', raw)
         self.assertNotIn('urn:btih', raw)
         # A page with no "Original Size" leaves the key out.

@@ -519,6 +519,20 @@ class Report(unittest.TestCase):
                 sys.exit(1)
         self.assertEqual(torrent.load_tracked()[self.H]['install_failed_reason'], 'uac')
 
+    def test_refused_install_marks_reason_disk(self):
+        # Not enough space before setup (no terminal: the question is a no):
+        # the card says so, and the forecast knows which install to re-run.
+        from nexus import torrent
+        from nexus.cli import repack
+        with self.assertRaises(SystemExit) as e:
+            with fi.InstallReport(self.H) as rep:
+                rep.begin()
+                repack.refuse_low_disk(rep)
+        self.assertEqual(e.exception.code, 1)
+        self.assertIn("Aborted due to insufficient disk space.", self.out.getvalue())
+        meta = torrent.load_tracked()[self.H]
+        self.assertEqual((meta['install_failed_reason'], meta['installed']), ('disk', False))
+
     def test_cancel_records_the_end(self):
         # The GUI's Stop (SIGTERM, or Windows' cancel event) ends the process
         # with os._exit, past __exit__: the report's cancel hook runs first.
@@ -766,6 +780,21 @@ class InstallFlow(unittest.TestCase):
         self.install('--from-torrent', self.HASH)
         seen = json.loads(Path(f'{self.log}.pipe').read_text())
         self.assertEqual((seen['expected'], seen['update']), (None, True))
+
+    @linux_installer
+    def test_refused_for_space_marks_reason_disk(self):
+        # w-192: the hard check before setup.exe says no (no terminal to ask):
+        # the card's reason is 'disk'. A sparse part makes the repack bigger
+        # than any disk here, without taking the space.
+        tracked = self.track(original_bytes=5_000_000)
+        with open(self.repack / 'fg-02.bin', 'wb') as f:
+            f.truncate(1 << 50)
+        r = self.cli(str(self.repack), '--yes', '--no-artwork', '--skip-mem-check',
+                     '--from-torrent', self.HASH, check=False)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("Aborted due to insufficient disk space.", r.stdout)
+        meta = json.loads(tracked.read_text())[self.HASH]
+        self.assertEqual((meta['install_failed_reason'], meta['installed']), ('disk', False))
 
     @linux_installer
     def test_failed_install_marks_torrent(self):

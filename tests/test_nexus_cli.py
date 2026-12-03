@@ -645,6 +645,143 @@ class SaveData(unittest.TestCase):
         self.assertEqual(len(failed), 1)
 
 
+class MakeRoom(unittest.TestCase):
+    """--make-room (w-192): the library's games on a short drive, each with
+    its size, last played, saves state and why it can't go now, ranked by
+    pipeline.room_plan. In-process with the library and the drives faked."""
+    GB = 1 << 30
+
+    def setUp(self):
+        from nexus.cli import uninstall as U
+        self.U = U
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name) / 'Games'
+        self.other = Path(self.tmp.name) / 'Other'
+        self.games = []
+        self.shortcuts = set()
+        self.steam_open = False
+        # The base is drive 1, the other base drive 2; each game folder is
+        # its own btrfs subvolume, with its own st_dev (drive 9).
+        def drive(path):
+            p = str(path)
+            if Path(p).name in {g['slug'] for g in self.games}:
+                return {'id': '9', 'mount': p}
+            if p.startswith(str(self.other)):
+                return {'id': '2', 'mount': str(self.other)}
+            return {'id': '1', 'mount': str(self.base)}
+        for name, new in (('managed_entries', lambda base, *a, **k: list(self.games)),
+                          ('drive_of', drive),
+                          ('steam_is_running', lambda: self.steam_open),
+                          ('game_has_steam_shortcut', lambda slug: slug in self.shortcuts)):
+            p = mock.patch.object(U, name, new)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def add(self, slug, gb=10, base=None, last='2026-01-01T00:00:00', saves=True, **kw):
+        base = base or self.base
+        d = base / slug
+        users = d / 'pfx/drive_c/users/steamuser'
+        users.mkdir(parents=True)
+        if saves:
+            (users / 'Documents/My Games' / slug).mkdir(parents=True)
+            (users / 'Documents/My Games' / slug / 'slot1.sav').write_bytes(b'x')
+        g = {'slug': slug, 'display_name': slug.title(), 'source': 'install',
+             'install_base': str(base), 'disk_bytes': gb * self.GB, 'last_played': last,
+             'added_at': '2025-01-01T00:00:00', 'compatdata': str(d),
+             'wine_prefix': str(d / 'pfx'), **kw}
+        self.games.append(g)
+        return g
+
+    def room(self, need_gb=5, path=None, keep=()):
+        return self.U.make_room(self.base, [(str(path or self.base / 'new'), need_gb * self.GB)],
+                                list(keep))
+
+    def rows(self, out):
+        return {r['slug']: r for d in out['drives'] for r in d['rows']}
+
+    def test_drive_from_install_base_not_game_folder(self):
+        self.add('alpha')
+        self.add('far', base=self.other)
+        out = self.room()
+        self.assertEqual([d['drive'] for d in out['drives']], ['1'])
+        self.assertEqual(set(self.rows(out)), {'alpha'})
+        out = self.room(path=self.other / 'new')
+        self.assertEqual(([d['drive'] for d in out['drives']], set(self.rows(out))),
+                         (['2'], {'far'}))
+        # two needs on one drive add up
+        out = self.U.make_room(self.base, [(str(self.base / 'a'), self.GB),
+                                           (str(self.base / 'b'), 2 * self.GB)], [])
+        self.assertEqual([(d['need'], d['of']) for d in out['drives']], [(3 * self.GB, [0, 1])])
+
+    def test_need_path_is_the_base_not_a_game_folder(self):
+        # A game folder that exists (a reinstall) is its own subvolume: asked
+        # there, the need lands on a drive nothing frees. The app asks for the base.
+        self.add('alpha')
+        out = self.room(path=self.base / 'alpha')
+        self.assertEqual(([d['drive'] for d in out['drives']], self.rows(out)), (['9'], {}))
+        self.assertEqual(set(self.rows(self.room(path=self.base))), {'alpha'})
+
+    def test_windows_without_uninstaller_goes_to_the_bin(self):
+        from nexus import saves
+        win = self.add('binned', platform='windows', last=None)
+        unins = self.base / 'proper' / 'unins000.exe'
+        self.add('proper', platform='windows', last=None, uninstaller=str(unins))
+        unins.write_bytes(b'MZ')
+        self.add('linux')
+        with mock.patch.object(saves, 'load_index', return_value=None) as load:
+            out = self.room(need_gb=5)
+        rows = self.rows(out)
+        self.assertEqual((rows['binned']['trash'], rows['binned']['why']), (True, 'recycle bin'))
+        self.assertEqual((rows['proper']['trash'], rows['linux']['trash']), (False, False))
+        self.assertEqual(rows['proper']['saves'], 'unknown')     # offline: not known
+        self.assertEqual(load.call_count, 1)                      # the manifest once a run
+        self.assertNotIn('binned', out['drives'][0]['picks'])
+        self.assertIsNotNone(win)
+
+    def test_saves_state_found_and_none(self):
+        self.add('kept', saves=True)
+        self.add('bare', saves=False)
+        out = self.room(need_gb=5)
+        rows = self.rows(out)
+        self.assertEqual((rows['kept']['saves'], rows['bare']['saves']), ('found', 'none'))
+        self.assertEqual(out['drives'][0]['picks'], ['kept'])
+        self.assertIsNotNone(out['drives'][0]['free'])
+
+    def test_steam_shortcut_blocked_while_steam_runs(self):
+        self.add('shortcut')
+        self.shortcuts.add('shortcut')
+        self.assertEqual(self.rows(self.room())['shortcut']['why'], None)
+        self.steam_open = True
+        out = self.room()
+        self.assertEqual(self.rows(out)['shortcut']['why'], 'steam')
+        self.assertEqual(out['drives'][0]['picks'], [])
+
+    def test_imported_and_added_exe_left_out(self):
+        self.add('imported', local=True)
+        self.add('exe', local=True, added_exe=True)
+        self.add('steamy', source='add-steam')
+        self.add('scanned', source='scan')
+        self.add('ours')
+        self.assertEqual(set(self.rows(self.room())), {'ours'})
+
+    def test_keep_slugs_shown_in_use(self):
+        self.add('playing')
+        self.add('idle', last='2026-06-01T00:00:00')
+        out = self.room(keep=['playing'])
+        self.assertEqual(self.rows(out)['playing']['why'], 'in use')
+        self.assertEqual(out['drives'][0]['picks'], ['idle'])
+        # the CLI flag: PATH=BYTES pairs, --keep a comma list, JSON out
+        args = fi.build_parser().parse_args(
+            ['--make-room', f"{self.base / 'new'}={5 * self.GB}", '--keep', 'playing', '--json'])
+        buf = io.StringIO()
+        with mock.patch('sys.stdout', buf):
+            self.U.cmd_make_room(self.base, args.make_room, args.keep, args.json)
+        data = json.loads(buf.getvalue())
+        self.assertEqual(data['drives'][0]['picks'], ['idle'])
+        self.assertEqual(data['drives'][0]['need'], 5 * self.GB)
+
+
 class Sandbox(unittest.TestCase):
     ACCOUNT = '111'
     OTHER = {'appid': -5, 'AppName': 'Unrelated Game', 'Exe': '"/opt/x.exe"',

@@ -87,9 +87,61 @@ def grab_fit_line(page: dict) -> str:
     return line
 
 
+def deal_moving(c: dict) -> bool:
+    """A pipeline card on its way by itself (Deals polls every 2 s)."""
+    from .pipeline_view import MOVING
+    return c.get('state') in MOVING or c.get('state') in ('queued', 'waiting')
+
+
+def deal_status(c: dict, has_log: bool = False) -> dict:
+    """What a deal surface (a Deals card or row, a Theatre deal) shows for
+    its game's pipeline card (w-193): `text` (one line: "Downloading 42% ·
+    Download done in about 10 min"), `primary` ((action, label), the
+    Downloads page's primary button, or None while it moves on its own),
+    `chip` (the card's button: the primary, else Cancel… while it
+    downloads), `actions` (the menu's (action, label), the Downloads page's
+    words; Cancel… only while it downloads; Show log when `has_log`),
+    `frac` (0..1 for the slim bar while it moves or is paused, else None)
+    and `moving` (Deals polls every 2 s while it does)."""
+    from .pipeline_view import buttons, eta_line
+    st, step = c['state'], c.get('step') or ''
+    frac = {t.get('stage'): t.get('frac') for t in c.get('track') or ()}
+
+    def pct(stage):
+        f = frac.get(stage)
+        return f" {f * 100:.0f}%" if f is not None else ''
+    text = {'downloading': f"Downloading{pct('download')}",
+            'paused': f"Paused at{pct('download') or ' 0%'}",
+            'queued': "Queued", 'checking': "Checking files",
+            'verifying': f"Checking files{pct('verify')}",
+            'downloaded': "Downloaded", 'waiting': "Waiting to install",
+            'installing': f"Installing{pct('install') if c.get('install') else ''}",
+            'updating': "Updating", 'finishing': "Finishing",
+            'ready': "Ready to play", 'error': "Download error"}.get(st, step or st.capitalize())
+    eta = eta_line(c)
+    if eta:
+        text += f" · {eta}"
+    btns = buttons(c, has_log=has_log)
+    actions = [(a, t) for a, t, _p in btns]
+    cancel = c.get('stage') == 'download' and st != 'ready'
+    if cancel:
+        actions.append(('cancel', "Cancel…"))
+    primary = next(((a, t) for a, t, p in btns if p or st == 'paused'), None)
+    moving = deal_moving(c)
+    return {'text': text, 'primary': primary, 'actions': actions, 'moving': moving,
+            'chip': primary or (('cancel', "Cancel…") if cancel else None),
+            'frac': c.get('overall') if moving or st == 'paused' else None}
+
+
+STARTING = {'text': "Starting…", 'primary': None, 'chip': None, 'actions': [], 'moving': True,
+            'frac': None}
+IN_LIBRARY = {'text': "In your library", 'primary': None, 'chip': None, 'actions': [],
+              'moving': False, 'frac': None}
+
+
 READY_HOURS = pipeline.READY_HOURS   # a finished download or install stays a row
 PRIMARY_LABELS = {'install': "Install", 'play': "Play", 'pause': "Pause", 'resume': "Resume",
-                  'retry': "Retry", 'show': "Show game"}
+                  'retry': "Retry", 'show': "Show game", 'room': "Make room…"}
 
 
 def _card_row(c: dict, games_by_slug: dict) -> tuple:
@@ -104,8 +156,9 @@ def _card_row(c: dict, games_by_slug: dict) -> tuple:
     big = f"{float(ov):.0%}" if ov is not None else "Updating"
     if st == 'downloaded':
         return 'ready', 'install', big, state, False
-    if st == 'failed':
-        return 'progress', 'retry', "Failed", state, False
+    if st == 'failed':                  # refused for space (w-192): make room first
+        return 'progress', 'room' if c.get('reason') == 'disk' else 'retry', "Failed", \
+            state, False
     if st == 'error':
         return 'progress', 'resume', "Error", state, False
     if st == 'paused':
@@ -348,7 +401,8 @@ class DownloadsPage(QWidget):
     add = pyqtSignal(str, bool)               # magnet/.torrent, install when done
     row_action = pyqtSignal(str, dict)        # folder|install|forget, row
     queue_move = pyqtSignal(str, str)         # top|up|down|bottom, hash
-    card_action = pyqtSignal(str, dict)       # retry|verify|install|play|show|log|clear, card
+    card_action = pyqtSignal(str, dict)       # retry|verify|install|room|play|show|log|clear
+    make_room = pyqtSignal(dict)              # the forecast's short drive (w-192)
     open_settings = pyqtSignal()
     use_client = pyqtSignal(dict)             # {'client', 'url'} found by --torrent-detect
     SHIMMER_MS = 40
@@ -427,6 +481,7 @@ class DownloadsPage(QWidget):
         self.list.setContentsMargins(0, 0, 0, SP['4'])
         self.list.setSpacing(SP['3'])
         self.forecast = ForecastStrip(host)
+        self.forecast.make_room.connect(self.make_room)
         self.kick_progress = kicker("In progress")
         self.kick_progress.setParent(host)
         self.kick_ready = kicker("Ready to play")

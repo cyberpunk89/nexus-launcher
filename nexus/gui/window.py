@@ -13,7 +13,7 @@ from PyQt6.QtGui import QColor, QDesktopServices, QPainter
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QSplitter, QSplitterHandle,
     QStackedWidget, QVBoxLayout, QWidget)
 
-from nexus import __version__, gamedb, paths as NX, platform, stats
+from nexus import __version__, freebies, gamedb, paths as NX, platform, stats
 from nexus.features import has
 
 from .. import smart, updates
@@ -109,6 +109,7 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self._view = 'home'
         self.jobs = JobManager()
         self.jobs.finished.connect(self._job_done)
+        self.room = MakeRoom(self)                   # Make room before an install (w-192)
         self.updater = Updater(self)          # a newer Nexus: Health, Settings, the toast
         self.updater.changed.connect(self._update_changed)
         self.jobs.changed.connect(self._jobs_changed)
@@ -386,6 +387,7 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self.install.submit.connect(self._start_install)
         self.install.pasted.connect(self._take_pasted)
         self.install.auto_install.connect(self._set_auto_install)
+        self.install.make_room.connect(self._install_make_room)
         self._torrents_started: set[str] = set()
         self._torrent_polling = self._torrent_detecting = False
         self._torrent_timer = QTimer(self)               # the torrent client
@@ -417,12 +419,15 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self.dealspage.loaded.connect(self._feed_theatre_discover)
         self.dealspage.open_settings.connect(lambda: self._open_settings('accounts', 'deals'))
         self.dealspage.repack.connect(self._deal_repack)
+        self.dealspage.deal_action.connect(self._deal_card_action)
+        self.dealspage.has_log = self._card_has_log
         for page in (self.dealspage, self.newspage):
             page.loaded.connect(self._palette_more)          # Ctrl+K lists them (w-189)
         self._add_page(self.DEALS, self.dealspage)
         self.topbar.mount_page_tabs(self.DEALS, self.dealspage.tabs)   # w-146
         self.downloads = DownloadsPage(game_of=self._card_game, job_of=self._card_job)
         self.downloads.card_action.connect(self._pipeline_action)
+        self.downloads.make_room.connect(self._forecast_make_room)
         self.downloads.toast.connect(self.toast)
         self.downloads.control.connect(self._torrent_control)
         self.downloads.queue_move.connect(self._torrent_queue)
@@ -450,7 +455,7 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
     def _wire_input(self):
         """Which tabs show, toasts, shortcuts, and keyboard/controller input."""
         self.nav[self.NEWS].setVisible(self.config.get('news', True))
-        self.nav[self.DEALS].setVisible(self.config.get('gamedb_enabled', False))
+        self._sync_deals()
         self._apply_repacks()
         self.toasts = ToastHost(self.background)
         self._shortcuts()
@@ -937,6 +942,12 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self._health_problems = (problems, fails)
         self._sync_system()
 
+    def _sync_deals(self):
+        """Deals is always there: Free needs no setup. Game-db's own sections
+        (Deals, Upcoming, Backlog) come and go with Game-db."""
+        self.nav[self.DEALS].setVisible(True)
+        self.dealspage.set_gamedb(bool(self.config.get('gamedb_enabled')))
+
     def _deals_count(self, n):
         self.nav[self.DEALS].set_badge(n or '', 'accent')
         self.dash_update('deals')
@@ -952,12 +963,12 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self._apply_downloads_config()
         self._sync_stats_ask()                 # answered in Settings: Home stops asking
         self.nav[self.NEWS].setVisible(self.config.get('news', True))
-        self.nav[self.DEALS].setVisible(self.config.get('gamedb_enabled', False))
+        self._sync_deals()
         self._apply_repacks()
         if getattr(self.settings, 'gamedb_changed', False) or not self.config.get(
                 'gamedb_enabled'):
             self.dealspage.res, self.dealspage._loaded = {}, False
-            self.nav[self.DEALS].set_badge('', 'accent')
+            self.dealspage.emit_counts()              # only free games left to count
             if self.config.get('gamedb_enabled'):
                 self.dealspage.refresh()
         self.dash_update('news', 'deals')
@@ -996,11 +1007,11 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
             self.repacks.set_enabled(on)
 
     def _sync_theatre_tabs(self):
-        """Theatre's Discover follows News and Game-db, its Downloads the
-        repack features (the same switches as the desktop's pages)."""
+        """Theatre's Discover is always there (Free to claim needs neither News
+        nor Game-db), its Downloads follow the repack features."""
         if hasattr(self, 'theatre'):
             self.theatre.sync_tabs(
-                bool(self.config.get('news', True) or self.config.get('gamedb_enabled', False)),
+                True,                           # Free to claim needs neither News nor Game-db
                 self.repacks_on() or bool(getattr(self, '_theatre_rows', None)))
 
     # ---- Theatre's Discover tab ----
@@ -1009,9 +1020,10 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         fetch while loaded or busy), and draw what is already here."""
         if self.config.get('news', True):
             self.newspage.refresh()
-        if self.config.get('gamedb_enabled'):
-            self.dealspage.refresh()
+        self.dealspage.refresh()                    # Free always; Game-db only when on
         self._feed_theatre_discover(loading=True)
+        if self.dealspage.busy():                   # a Get it moves: follow it (w-193)
+            self._poll_torrents()
 
     def _feed_theatre_discover(self, loading: bool = False):
         if not hasattr(self, 'theatre'):
@@ -1020,12 +1032,16 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         news_on = bool(self.config.get('news', True))
         gamedb_on = bool(self.config.get('gamedb_enabled'))
         items = (getattr(self.newspage, 'data', None) or {}).get('items') or [] if news_on else []
+        free = self.dealspage.free_items()
         self.theatre.discover.set_data(items, getattr(self.dealspage, 'res', None) or {}, {
+            'free': free, 'free_services': list(self.dealspage._services),
             'owned_appids': {g['appid'] for g in self._games if g.get('appid')},
             'news_on': news_on, 'gamedb_on': gamedb_on, 'repacks_on': self.repacks_on(),
             'hide_setup': self.prefs.theatre_hide_gamedb, 'images': self.newspage._image_for,
-            'loading': loading or not (items or getattr(self.dealspage, 'res', None)),
+            'loading': loading or not (items or free or getattr(self.dealspage, 'res', None)),
             'error': str(getattr(self.newspage, 'error', '') or '')})
+        self.theatre.discover.set_statuses(self.dealspage.status_for,     # w-193: at once
+                                           self.dealspage.repacks())
         self.theatre.refresh_ribbon()               # the Ribbon's Discover folders
 
     def _hide_theatre_gamedb(self):
@@ -1036,9 +1052,17 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
 
     def _theatre_deal(self, item: dict, kind: str):
         """A on a deal or an upcoming game: what to do with it, in the sheet."""
+        title = item.get('title') or "Game"
+        if kind == 'free':                      # a giveaway: its store page, https only
+            url = gamedb.safe_url(item.get('url'))
+            if url:
+                self.theatre_sheet.choose(
+                    title, [(f"Claim on {item.get('store_label') or 'the store'} · leaves Theatre",
+                             G['external'], lambda: self.dealspage._open(url))],
+                    sub=freebies.ends_label(item))
+            return
         appid = item.get('appid')
         price = item.get('price') or {}
-        title = item.get('title') or "Game"
         sub = (f"-{int(price['cutPct'])}% · {price.get('currentStr')}"
                if kind == 'deal' and price.get('cutPct') and price.get('currentStr') else '')
         rows = []
@@ -1046,9 +1070,17 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
             rows.append(("Open in Steam · leaves Theatre", G['external'],
                          lambda: self.dealspage._open(f"steam://store/{appid}")))
         match = self.dealspage.repacks().get(str(appid)) if appid else None
-        if match and self.repacks_on():
-            rows.append(("Grab the FitGirl repack", G['download'],
-                         lambda: self._deal_repack('grab', item, match)))
+        if match and self.repacks_on():                  # w-193: Get it, or its way to Play
+            status, card = self.dealspage.status_for([f"appid:{appid}", f"slug:{match['slug']}"])
+            if status is not None and status is not IN_LIBRARY:
+                sub = status['text']
+            rows += action_items(status, card, self._deal_card_action)
+            if status is None or status is IN_LIBRARY:
+                rows += [("Get it", G['download'], lambda: self._deal_repack('get', item, match)),
+                         ("Download only", G['download'],
+                          lambda: self._deal_repack('get_only', item, match))]
+            rows.append(("Not this repack", G['close'],
+                         lambda: self._deal_repack('reject', item, match)))
         if appid and any(g.get('appid') == appid for g in self._games):
             rows.append(("Show game", G['play'], lambda: self.theatre.show_game_for(appid)))
         if rows:
@@ -1241,7 +1273,7 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         if self.page_built(self.SETTINGS):         # else it loads when first opened
             self.settings.load()
         self._apply_repacks()
-        self.nav[self.DEALS].setVisible(self.config.get('gamedb_enabled', False))
+        self._sync_deals()
         self.set_appearance({**self.prefs.appearance, **opts['appearance']})
         self.go(self.HOME)
         self.reload_library()
@@ -1487,7 +1519,8 @@ from .artpicker import ArtPickerPage  # noqa: E402
 from .config import ConfigError, load_config, save_config, steam_running  # noqa: E402
 from .customise_panel import HomePage  # noqa: E402
 from .dashboard import Dashboard, system_badge  # noqa: E402
-from .deals import DealsPage  # noqa: E402
+from .deals import action_items, DealsPage  # noqa: E402
+from .downloads import IN_LIBRARY  # noqa: E402
 from .details import DetailsPanel  # noqa: E402
 from .downloads import DownloadsPage  # noqa: E402
 from .gameinfo import is_installed  # noqa: E402
@@ -1496,6 +1529,7 @@ from .input import (ControllerInput, focus_and_reveal, FocusRing, HintBar,  # no
 from .install import InstallPage, RepackWatcher  # noqa: E402
 from .friends import PRESENCE_MS  # noqa: E402
 from .jobs import cli_cache_forget, cli_json, in_thread, JobManager  # noqa: E402
+from .make_room import MakeRoom  # noqa: E402
 from .modal import Modal  # noqa: E402
 from .setup import found_counts, SetupPage  # noqa: E402
 from .palette import action_entries, CommandPalette  # noqa: E402

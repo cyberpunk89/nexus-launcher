@@ -104,7 +104,8 @@ from .sunshine import (
     launch_log_path, prefix_processes, remove_steam_shortcut, steam_shortcut_url,
     SUNSHINE_APPS, SUNSHINE_ART, sunshine_entry, sunshine_has)  # noqa: F401
 from .uninstall import (
-    _owned_artwork_dir, _owned_game_dir, _rmtree_collect, cmd_uninstall)  # noqa: F401
+    _owned_artwork_dir, _owned_game_dir, _rmtree_collect, cmd_make_room, cmd_uninstall,
+    make_room, saves_state)  # noqa: F401
 from .apply import (
     _entry_paths, _proton_is_explicit, _require_entry, _save_profile, cmd_apply,
     cmd_from_protongen, cmd_keep_try, cmd_perf, cmd_protongen_default, cmd_set_launch,
@@ -128,7 +129,7 @@ from .downloads import (
     cmd_check_repack, cmd_repack_catalogue, cmd_repack_feed, cmd_repack_grab,
     cmd_repack_index, cmd_repack_page, cmd_repack_reject, cmd_torrent, send_alerts)  # noqa: F401
 from .info import (
-    _ago, _llm_config, cmd_apply_recipe, cmd_explain_log, cmd_game_tips, cmd_gamedb,
+    _ago, _llm_config, cmd_apply_recipe, cmd_explain_log, cmd_freebies, cmd_game_tips, cmd_gamedb,
     cmd_history, cmd_news, cmd_news_feed, cmd_news_source, cmd_store_info, compat_lines, CONFIG_SECRETS,
     config_secrets_doctor, gamedb_doctor)  # noqa: F401
 from .gamecmds import (

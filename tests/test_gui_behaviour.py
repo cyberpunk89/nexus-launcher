@@ -366,6 +366,15 @@ class Behaviour(unittest.TestCase):
         self.assertEqual(asked, [['--repack-grab', 'tin-harbour', '--json'],
                                  ['--repack-grab', 'moss', '--appid', '101', '--json',
                                   '--auto-install']])
+        # Get it (w-193) reads the page first, then grabs without an appid too.
+        asked.clear()
+        page = {'magnets': 1, 'client': 'transmission', 'size_bytes': 1 << 30}
+        with patch_gui('cli_json', lambda args, cb, *_a, **_k: (
+                asked.append(args), cb(page if args[0] == '--repack-page' else None, 'x'))):
+            self.win._deal_repack('get', {'title': 'Tin Harbour'},
+                                  {'slug': 'tin-harbour', 'confidence': 'exact'})
+        self.assertEqual(asked, [['--repack-page', 'tin-harbour', '--json'],
+                                 ['--repack-grab', 'tin-harbour', '--json', '--auto-install']])
 
     def test_same_reload_keeps_the_views(self):
         """An answer that says what the last one did rebuilds nothing (w-122);

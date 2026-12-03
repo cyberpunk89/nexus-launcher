@@ -41,8 +41,8 @@ UNIT_DIR = NX.CONFIG_DIR.parent / 'systemd' / 'user'
 
 # Seconds between runs of each task (torrents set their own pace).
 EVERY = {'scan': 60, 'scan_waiting': 30, 'scan_full': 600, 'feed': 1800, 'index': 1800,
-         'deals': 2700, 'proton': 6 * 3600, 'art': 6 * 3600, 'facts': 900, 'facts_idle': 3600,
-         'stats': 3600, 'slowplay': 15}
+         'deals': 2700, 'free': 2700, 'proton': 6 * 3600, 'art': 6 * 3600, 'facts': 900,
+         'facts_idle': 3600, 'stats': 3600, 'slowplay': 15}
 FACTS_BATCH = 10          # per site per run: 40 an hour at EVERY['facts']
 TICK = 1.0
 
@@ -126,8 +126,8 @@ class Agent:
         _say(f"Nexus agent started (pid {os.getpid()})")
         now = time.monotonic()
         # Staggered first runs, like the window's startup timers.
-        for i, task in enumerate(('torrents', 'scan', 'feed', 'index', 'deals', 'proton',
-                                  'art', 'facts', 'stats', 'slowplay')):
+        for i, task in enumerate(('torrents', 'scan', 'feed', 'index', 'deals', 'free',
+                                  'proton', 'art', 'facts', 'stats', 'slowplay')):
             self.due[task] = now + 5 + 10 * i
         last_state = 0.0
         while not self.stop:
@@ -281,6 +281,21 @@ class Agent:
                 if r['status'] == 'failed':
                     _say(f"[!] Game-db {what} upload: {r['error']['message']}")
         return EVERY['deals']
+
+    def task_free(self) -> float:
+        """New free games (GamerPower) on the ticked stores; no Game-db
+        needed. Only fetches while the alert is switched on."""
+        from nexus import alerts as A, freebies
+        s = A.settings()
+        if not s.get('free'):
+            return EVERY['free']
+        res = freebies.load()
+        if res['error'] and not res['items']:
+            _say(f"[!] Giveaways: {res['error']['message']}")
+            return EVERY['free']
+        send_alerts(A.fresh('free', A.free_alerts(res['items'], freebies.services()), s),
+                    desktop=not instance.window_running())
+        return EVERY['free']
 
     def task_proton(self) -> float:
         from nexus import alerts as A
@@ -525,6 +540,9 @@ def cmd_check_alerts(as_json: bool, dry_run: bool) -> None:
             from nexus import gamedb_upload
             gamedb.sync_games()
             gamedb_upload.upload_all()          # play sessions and library, when switched on
+    if s.get('free'):
+        from nexus import freebies
+        found += A.free_alerts(freebies.load(cache_only=dry_run)['items'], freebies.services())
     found += A.update_alerts(repackfeed.updates(load_registry()['games'].values()))
     found += A.proton_alerts(*ge_update())
     if dry_run:
@@ -532,6 +550,8 @@ def cmd_check_alerts(as_json: bool, dry_run: bool) -> None:
     else:
         new = []
         for kind in A.KINDS:
+            if kind == 'free' and not s.get('free'):
+                continue                    # off: don't prime it, or turning it on floods
             new += A.fresh(kind, [i for i in found if i['kind'] == kind], s)
         send_alerts(new)
     if as_json:

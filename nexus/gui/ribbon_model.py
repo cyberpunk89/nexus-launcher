@@ -291,7 +291,7 @@ def _collections(feed: Feed) -> Category:
 
 
 SHELF_NOUN = {'news': ("story", "stories"), 'deal': ("deal", "deals"),
-              'upcoming': ("game", "games")}
+              'upcoming': ("game", "games"), 'free': ("free game", "free games")}
 
 
 def _story_key(n: dict, i: int) -> str:
@@ -310,7 +310,8 @@ def _discover(feed: Feed) -> Category:
                               tags=split_tags(n.get('source') or ''),
                               value=n) for i, n in enumerate(found))
         else:
-            kids = tuple(Item(key=f"{kind}:{d.get('appid') or d.get('title') or i}", kind='deal',
+            kids = tuple(Item(key=f"{kind}:{d.get('appid') or d.get('id') or d.get('title') or i}",
+                              kind='deal',
                               title=d.get('title') or "", glyph='sparkles', value=d,
                               primary=f"deal:{kind}") for i, d in enumerate(found))
         one, many = SHELF_NOUN.get(kind, ("item", "items"))

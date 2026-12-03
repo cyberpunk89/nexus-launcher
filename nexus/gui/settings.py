@@ -1366,6 +1366,10 @@ class SettingsPage(QWidget):
                                            key='repack_updates'))
         self.al_proton = Switch()
         self._row(sec, "A new GE-Proton is out", "", self.al_proton, key='proton')
+        self.al_free = Switch()
+        self._row(sec, "A new free game on your services",
+                  "Epic, Steam, GOG and the others you tick under Deals → Free.",
+                  self.al_free, keywords="free giveaway claim epic gog steam itch", key='free')
         sec = self._group(cat, 'phone', "Send to your phone", 'cast',
                           "The ntfy topic or KDE Connect devices in config.toml [notify].")
         test = QPushButton("Send a test")
@@ -1920,7 +1924,7 @@ class SettingsPage(QWidget):
         for c in (self.repacks, self.steam, self.desktop, self.heroic, self.news, self.unattended,
                   self.trash_repack, self.gdb_enabled, self.gdb_games, self.gdb_sessions,
                   self.gdb_other, self.gdb_library, self.fr_enabled, self.al_atl, self.al_fitgirl,
-                  self.al_updates, self.al_proton, self.tor_slow):
+                  self.al_updates, self.al_proton, self.al_free, self.tor_slow):
             c.toggled.connect(self.commit)
         # Not in the loop: while [stats] count is unset, only a real flip may
         # write it, or any other save would answer the ask with "no".
@@ -2148,7 +2152,8 @@ class SettingsPage(QWidget):
             base = '~' + base[len(home):]
         lines['installing'] = base + " · " + ("repacks on" if self.repacks.isChecked() else
                                                "repacks off")
-        switches = [sw for sw in (self.al_atl, self.al_fitgirl, self.al_updates, self.al_proton)
+        switches = [sw for sw in (self.al_atl, self.al_fitgirl, self.al_updates, self.al_proton,
+                                  self.al_free)
                     if self.row_of[sw].available]
         on = sum(sw.isChecked() for sw in switches) + bool(self.al_sale.currentData())
         lines['alerts'] = (f"{on} of {len(switches) + 1} on · " +
@@ -2457,6 +2462,7 @@ class SettingsPage(QWidget):
         for box, k in ((self.al_atl, 'atl'), (self.al_fitgirl, 'fitgirl'),
                        (self.al_updates, 'repack_updates'), (self.al_proton, 'proton')):
             box.setChecked(c.get(f'alerts_{k}', True))
+        self.al_free.setChecked(c.get('alerts_free', False))
         cut = c.get('alerts_sale_min_cut', 0)
         if self.al_sale.findData(cut) < 0:               # a value set in config.toml by hand
             self.al_sale.addItem(f"{cut}% off or more", cut)
@@ -2595,6 +2601,7 @@ class SettingsPage(QWidget):
         for box, k in ((self.al_atl, 'atl'), (self.al_fitgirl, 'fitgirl'),
                        (self.al_updates, 'repack_updates'), (self.al_proton, 'proton')):
             put('alerts', k, box.isChecked(), c.get(f'alerts_{k}', True))
+        put('alerts', 'free', self.al_free.isChecked(), c.get('alerts_free', False))
         put('alerts', 'sale_min_cut', self.al_sale.currentData(), c.get('alerts_sale_min_cut', 0))
         proton = self.proton.currentData()
         changed = proton != self._proton_current

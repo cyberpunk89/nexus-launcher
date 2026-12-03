@@ -226,6 +226,14 @@ class WindowsInstall(Harness):
         self.assertNotIn('install_failed', meta)
         self.assertEqual(left, [])
 
+    def test_refused_disk_marks_reason_disk(self):
+        with mock.patch.object(IW, 'preflight_hard_disk_check', return_value=False):
+            code, out, written, meta, left = self.tracked_install()
+        self.assertEqual(code, 1, out)
+        self.assertIn("insufficient disk space", out)
+        self.assertEqual((meta['install_failed_reason'], meta['installed']), ('disk', False))
+        self.assertEqual(left, [])
+
     def test_update_on_top_has_no_expected(self):
         (self.base / 'test-game').mkdir(parents=True)          # installed before
         code, out, written, meta, left = self.tracked_install()
@@ -568,6 +576,22 @@ class WindowsSaves(Harness):
         self.assertIn("Nexus doesn't know where this game keeps its saves", out)
         self.assertIsNone(savedata.latest_save_backup('test-game'))
         self.assertIsNone(fi.registry_get('test-game'))
+
+    def test_saves_state_unknown_without_manifest(self):
+        self.index = saves.build_index([])
+        self.install_game()
+        self.put(self.game / 'saves' / 'slot1.sav', 'base')
+        state, hits = fi.uninstall.saves_state(fi.registry_get('test-game'), self.game)
+        self.assertEqual((state, hits), ('unknown', []))
+
+    def test_saves_state_found_from_manifest(self):
+        self.install_game()
+        entry = fi.registry_get('test-game')
+        self.assertEqual(fi.uninstall.saves_state(entry, self.game), ('none', []))
+        self.put(self.appdata / 'profile.sav', 'roaming')
+        state, hits = fi.uninstall.saves_state(entry, self.game)
+        self.assertEqual(state, 'found')
+        self.assertEqual([Path(h) for h in hits], [self.appdata / 'profile.sav'])
 
     def test_restore_keeps_the_current_saves_first(self):
         self.install_game()

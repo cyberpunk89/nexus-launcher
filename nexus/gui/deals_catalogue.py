@@ -17,7 +17,7 @@ from PyQt6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout, QPush
 from nexus import hypervisor
 
 from . import deal_model
-from .deals import _pill, DealArt, deal_links
+from .deals import _pill, action_items, DealArt, deal_links, set_bar, slim_bar
 from .deals_home import initials_tile, Row, run_menu
 from .theme import G, P, R, SP
 
@@ -36,7 +36,7 @@ def match_of(row: dict) -> dict:
 
 
 def item_of(row: dict) -> dict:
-    """The game a catalogue row's Grab is for: no appid unless the row has one."""
+    """The game a catalogue row's Get it is for: no appid unless the row has one."""
     item = {'title': row.get('title') or row.get('slug')}
     if row.get('appid') is not None:
         item['appid'] = row['appid']
@@ -200,9 +200,10 @@ class SpaceBar(QWidget):
 
 class CatalogueRow(Row):
     """One FitGirl game: tile, title (+HV), edition and older posts, price
-    (wishlist games), post date, your marks, Grab. Activated, it opens the
+    (wishlist games), post date, your marks, Get it. Activated, it opens the
     grab panel inline: sizes, a space bar, the fit line and the choices."""
-    grab = pyqtSignal(str, dict, dict)            # 'grab'|'download_auto'|'download'|'page'
+    grab = pyqtSignal(str, dict, dict)    # 'get'|'get_only'|'page'
+    card_action = pyqtSignal(str, dict)   # a pipeline action (pause, play…), its card (w-193)
     expand = pyqtSignal(object)
 
     def __init__(self, row: dict, wish: dict | None, base):
@@ -210,6 +211,8 @@ class CatalogueRow(Row):
         self.row, self.wish = row, wish
         self.title = row.get('title') or row['slug']
         self.panel: QWidget | None = None
+        self.status: dict | None = None           # the game's pipeline status (w-193)
+        self.deal_card: dict | None = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(SP['3'], SP['2'], SP['3'], SP['2'])
         outer.setSpacing(SP['2'])
@@ -263,19 +266,50 @@ class CatalogueRow(Row):
         box.setLayout(marks)
         box.setFixedWidth(MARKS_W)
         top.addWidget(box)
-        self.btn = QPushButton("Grab")
+        self.state = label("", "Muted")             # Downloading 42%… (w-193)
+        self.bar = slim_bar()                     # as wide as the status line
+        sbox = QVBoxLayout()
+        sbox.setSpacing(SP['1'])
+        sbox.addWidget(self.state)
+        sbox.addWidget(self.bar)
+        top.addLayout(sbox)
+        self.btn = QPushButton("Get it")
         self.btn.setObjectName("Chip")
         self.btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)          # the row's A / menu have it
-        self.btn.clicked.connect(self._grab)
+        self.btn.setToolTip("Download it with your torrent client and install it when it's "
+                            "done")
+        self.btn.clicked.connect(self._chip)
         top.addWidget(self.btn)
         outer.addLayout(top)
+        self.state.hide()                         # (in its parent by now)
+        self.bar.hide()
         self.mute_children()
         self.clicked.connect(self._toggle)
         self.menu.connect(self._menu)
         self.links = deal_links(wish, 'deal', base, set())[2] if wish else []
 
-    def _grab(self):
-        self.grab.emit('grab', item_of(self.row), match_of(self.row))
+    def _get(self):
+        self.grab.emit('get', item_of(self.row), match_of(self.row))
+
+    def _chip(self):
+        chip = (self.status or {}).get('chip')
+        if chip and self.deal_card is not None:
+            self.card_action.emit(chip[0], self.deal_card)
+        elif self.status is None:
+            self._get()
+
+    def set_status(self, status: dict | None, card: dict | None = None):
+        """The game's way to Play, in place (as DealCard.set_status)."""
+        if status == self.status and card == self.deal_card:
+            return
+        self.status, self.deal_card = status, card
+        text = (status or {}).get('text') or ''
+        self.state.setText(text)
+        self.state.setVisible(bool(text))
+        set_bar(self.bar, (status or {}).get('frac'))
+        primary = (status or {}).get('chip')
+        self.btn.setText(primary[1] if primary else "Get it")
+        self.btn.setVisible(status is None or primary is not None)
 
     def _toggle(self):
         if self.panel is not None:
@@ -284,10 +318,15 @@ class CatalogueRow(Row):
             self.expand.emit(self)
 
     def _menu(self, pos):
-        items = [("Grab", G['download'], self._grab),
-                 ("Open the repack page", G['external'],
-                  lambda: self.grab.emit('page', item_of(self.row), match_of(self.row)))]
-        run_menu(self, self.title, items, pos)
+        page = ("Open the repack page", G['external'],
+                lambda: self.grab.emit('page', item_of(self.row), match_of(self.row)))
+        if self.status is not None:
+            items = action_items(self.status, self.deal_card, self.card_action.emit)
+        else:
+            items = [("Get it", G['download'], self._get),
+                     ("Download only", G['download'],
+                      lambda: self.grab.emit('get_only', item_of(self.row), match_of(self.row)))]
+        run_menu(self, self.title, items + [page], pos)
 
     def collapse(self):
         if self.panel is not None:
@@ -328,12 +367,12 @@ class CatalogueRow(Row):
         ok = page is not None and not page.get('error') and page.get('magnets') \
             and page.get('client')
         if ok:
-            go = QPushButton("Grab — install when it's done")
+            go = QPushButton("Get it")
+            go.setToolTip("Download it and install it when it's done")
             go.setObjectName("Primary")
-            go.clicked.connect(lambda: self.grab.emit('download_auto', item_of(self.row),
-                                                      match_of(self.row)))
+            go.clicked.connect(self._get)          # asks first on HV or short, like the chip
             only = QPushButton("Download only")
-            only.clicked.connect(lambda: self.grab.emit('download', item_of(self.row),
+            only.clicked.connect(lambda: self.grab.emit('get_only', item_of(self.row),
                                                         match_of(self.row)))
             lay.addWidget(go, 0, Qt.AlignmentFlag.AlignBottom)
             lay.addWidget(only, 0, Qt.AlignmentFlag.AlignBottom)
@@ -351,6 +390,7 @@ class ResultsView(QWidget):
     your wishlist" and "On FitGirl, not on your wishlist" groups of rows."""
     back = pyqtSignal()
     repack = pyqtSignal(str, dict, dict)
+    card_action = pyqtSignal(str, dict)
     expand = pyqtSignal(object)
     changed = pyqtSignal()
     SORTS = (('new', "Sort: Newest post"), ('name', "Sort: Name"))
@@ -411,6 +451,7 @@ class ResultsView(QWidget):
             for r in rows:
                 row = CatalogueRow(r, wish_by.get(str(r.get('appid'))), base)
                 row.grab.connect(self.repack)
+                row.card_action.connect(self.card_action)
                 row.expand.connect(self._expand)
                 self.rows.append(row)
                 self.lay.addWidget(row)
@@ -420,6 +461,20 @@ class ResultsView(QWidget):
         elif self.total > len(match['rows']):
             self.lay.addWidget(label(f"Showing {len(match['rows'])} of {self.total}, refine "
                                      "the search.", "Muted"))
+
+    def set_statuses(self, status_for):
+        """Each row's pipeline status, by its slug (w-193), then In your
+        library for a game in Nexus; `status_for` is DealsPage.status_for."""
+        for r in self.rows:
+            appid = r.row.get('appid')
+            try:
+                status, card = status_for([f"slug:{r.row['slug']}"],
+                                          str(appid) if appid is not None else None)
+                if status is None and 'nexus' in (r.row.get('marks') or ()):
+                    status = IN_LIBRARY                   # installed, its card gone
+                r.set_status(status, card)
+            except RuntimeError:
+                pass
 
     def _expand(self, row):
         for r in self.rows:
@@ -559,6 +614,7 @@ class SearchMixin:
         m = deal_model.catalogue_match(cat.get('rows') or [], q, **self.results.options())
         wish_by = {str(g.get('appid')): g for g in self._data().get('wishlist') or []}
         self.results.set_rows(m, wish_by, self._base(), q, note)
+        self.results.set_statuses(self.status_for)
         self._sync_tags()
 
     def _expand_row(self, row):
@@ -618,7 +674,7 @@ class SearchMixin:
 def late_imports():
     """Sibling imports, run by deals.py once DealsPage exists: they import
     the window, which imports DealsPage back."""
-    global grab_fit_line, cli_json, clear_layout, EmptyState, label, set_glyph_icon
-    from .downloads import grab_fit_line
+    global grab_fit_line, IN_LIBRARY, cli_json, clear_layout, EmptyState, label, set_glyph_icon
+    from .downloads import grab_fit_line, IN_LIBRARY
     from .jobs import cli_json
     from .widgets import clear_layout, EmptyState, label, set_glyph_icon

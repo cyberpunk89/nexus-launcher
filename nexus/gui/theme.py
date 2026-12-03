@@ -1328,6 +1328,24 @@ def build_stylesheet(scale: float = 1.0) -> str:
     QLabel#ModalSub { color: $muted; font-size: ${fs_xs}px; }
     QLabel#ModalText { color: $subtext; font-size: ${fs_sm}px; }
     #ModalWell { background: $surface_1; border: 1px solid $border; border-radius: ${r_xl}px; }
+    /* Make room (w-192): its meter's numbers and the cover tiles' lines. */
+    QLabel#RoomBig { color: $text; font-size: ${fs_stat_big}px; font-weight: 600; }
+    QLabel#RoomOf { color: $subtext; font-size: ${fs_sm}px; }
+    QLabel#RoomKey, QLabel#RoomLine { color: $muted; font-size: ${fs_xs}px; }
+    QLabel#RoomName { color: $text; font-size: ${fs_sm}px; font-weight: 500; }
+    QLabel#RoomDrive { color: $text; font-size: ${fs_base}px; font-weight: 600; }
+    QPushButton#RoomTile { background: transparent; border: none; padding: 0; }
+    #RoomPill { background: $surface_2; border-radius: ${r_private}px;
+                min-height: ${pill_h}px; max-height: ${pill_h}px; }
+    #RoomPill[state="success"] { background: $success_18; }
+    #RoomPill[state="warning"] { background: $warning_18; }
+    #RoomPill[state="accent"] { background: $accent_16; }
+    #RoomPill[state="danger"] { background: $danger_18; }
+    QLabel#RoomPillText { color: $subtext; font-size: ${fs_xs_plus}px; font-weight: 600; }
+    #RoomPill[state="success"] QLabel#RoomPillText { color: $success; }
+    #RoomPill[state="warning"] QLabel#RoomPillText { color: $warning; }
+    #RoomPill[state="accent"] QLabel#RoomPillText { color: $accent; }
+    #RoomPill[state="danger"] QLabel#RoomPillText { color: $danger; }
     #NoteCard { background: $surface_1; border: 1px solid $border; border-radius: ${r_xl}px; }
     #NoteIcon { background: $accent_16; border-radius: ${r_control}px; }
     QLabel#NoteTitle { color: $text; font-size: ${fs_sm}px; font-weight: 600; }

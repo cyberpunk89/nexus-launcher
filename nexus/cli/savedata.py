@@ -236,12 +236,16 @@ def restore_manifest_saves(slug: str) -> tuple[int, list[Path]] | None:
 NO_SAVE_PATHS = "Nexus doesn't know where this game keeps its saves"
 
 
-def manifest_save_entry(entry: dict) -> tuple[list | None, str]:
+_LOAD = object()
+
+
+def manifest_save_entry(entry: dict, index=_LOAD) -> tuple[list | None, str]:
     """The Ludusavi manifest's save paths for a registry entry (a native
     Windows install), matched by store appid, else by name; (None, why) when
-    there are none to use."""
+    there are none to use. `index`: a save index already loaded (or None
+    when it couldn't be), so a run over many games loads it once."""
     from nexus import compat, saves
-    idx = saves.load_index()
+    idx = saves.load_index() if index is _LOAD else index
     if idx is None:
         return None, "Nexus couldn't load its list of save locations (offline?)"
     appid = compat.store_appid(entry)

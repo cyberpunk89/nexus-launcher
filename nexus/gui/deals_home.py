@@ -495,7 +495,8 @@ class HomeMixin:
             dim(card)
         card.activated.connect(self._open)
         card.repack_action.connect(self.repack)
-        card.set_download(self._downloads.get(str(g.get('appid'))))
+        card.card_action.connect(self.deal_action)
+        card.set_status(*self.status_for(*self._keys_of(card)))
         return card
 
     def _rail_data(self) -> tuple:

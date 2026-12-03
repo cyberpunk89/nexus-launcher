@@ -30,7 +30,8 @@ _STATE = {'verify': 'verifying', 'install': 'installing', 'finish': 'finishing'}
 # Why an install ended without the game (torrents.json install_failed_reason;
 # 'stopped' is the pipeline's own: killed, no heartbeat left).
 FAILED_STEPS = {'error': "The install didn't finish", 'uac': "The admin prompt was declined",
-                'cancelled': "Install cancelled", 'stopped': "The install stopped"}
+                'cancelled': "Install cancelled", 'stopped': "The install stopped",
+                'disk': "Not enough space to install"}
 
 
 def download_state(r: dict) -> str:
@@ -321,6 +322,7 @@ def _card(r: dict, p, now: float, alive) -> dict | None:
     c = {'key': f'torrent:{h}', 'hash': h,
          'title': r.get('title') or r.get('name') or h[:12],
          'slug': r.get('slug'), 'appid': r.get('appid'),
+         'repack_slug': r.get('repack_slug'),      # Get it's FitGirl slug (w-193)
          'stage': stage, 'state': state, 'step': step, 'error': error, 'reason': reason,
          'track': _track(stage, verified=verified, frac=frac,
                          failed=state in ('failed', 'error'), ready=ready,
@@ -472,6 +474,111 @@ def grab_fit(page: dict) -> dict:
             line('install', page.get('install_drive'), in_where, orig, page.get('install_free'))
     return {'same': same, 'drives': lines, 'install_known': orig is not None,
             'short_by': max((d['short_by'] for d in lines), default=0)}
+
+
+def get_it_plan(page: dict, match: dict) -> tuple[str, str | None]:
+    """What Get it does with `--repack-page --json` (w-193): ('go', None)
+    starts the download (installing when done) at once; ('ask', why) opens
+    the sheet first. `why`: 'no_client' (no torrent client set up),
+    'no_magnet' (the page has no magnet link), 'guess' (FitGirl matched the
+    game by name, not exactly), 'hv' (a hypervisor repack) or 'short' (a
+    drive is short of space, counting what is in flight: Make room)."""
+    if not page.get('client'):
+        return 'ask', 'no_client'
+    if not page.get('magnets'):
+        return 'ask', 'no_magnet'
+    if (match or {}).get('confidence') != 'exact':
+        return 'ask', 'guess'
+    if page.get('hv') or (match or {}).get('hv'):
+        return 'ask', 'hv'
+    if grab_fit(page)['short_by']:
+        return 'ask', 'short'
+    return 'go', None
+
+
+def deal_index(cards: list) -> dict:
+    """The pipeline cards by what a deal surface knows of its game:
+    'appid:N' (a wishlist deal; torrents.json keeps the appid as text),
+    'slug:S' (a FitGirl catalogue row: the repack's slug, which the card
+    keeps as repack_slug once the install names it after the library's)
+    and 'hash:H'. A game grabbed again
+    shows the card still on its way rather than a Ready one."""
+    out: dict = {}
+    for c in cards or ():
+        keys = [f"hash:{c.get('hash')}"]
+        if c.get('appid') is not None and str(c['appid']):
+            keys.append(f"appid:{c['appid']}")
+        for slug in {c.get('slug'), c.get('repack_slug')} - {None, ''}:
+            keys.append(f"slug:{slug}")
+        for k in keys:
+            had = out.get(k)
+            if had is None or had.get('state') == 'ready' or c.get('state') != 'ready':
+                out[k] = c
+    return out
+
+
+ROOM_MARGIN = 2 << 30         # free space left over after a make-room, at least
+
+
+def room_need(short_by, incoming) -> int:
+    """What a make-room frees on a drive: the shortfall plus a margin (2 GiB
+    or a tenth of what is coming in, the larger), since free space is an
+    estimate (preallocation, extraction temp, a size that is a label)."""
+    short_by = int(short_by or 0)
+    if short_by <= 0:
+        return 0
+    return short_by + max(ROOM_MARGIN, int(incoming or 0) // 10)
+
+
+def _room_rank(g: dict) -> tuple:
+    """Never played first (oldest install first), then least recently played."""
+    last = g.get('last_played')
+    return (0, g.get('installed_at') or '') if not last else (1, last)
+
+
+def room_plan(games: list, needs: list) -> list[dict]:
+    """Which games to remove so each drive's `need` is covered (w-192).
+
+    `games`: {slug, title, drive, bytes, last_played, installed_at, saves
+    ('found'|'none'|'unknown'), blocked (why it can't go now, or None)}.
+    `needs`: {drive, need} (room_need()). Per need: {drive, need, picks,
+    freed, uncovered, rows}; a game frees space only on its own drive. The
+    picks walk the games least recently played first until the need is
+    covered, then drop any pick the others already cover (most recently
+    played first), so no pick can be left out. A played game without found
+    saves is listed unticked ('no saves' / 'saves unknown'), never picked;
+    a never-played one has nothing to lose. A `trash` game (Windows, no
+    uninstaller: it goes to the Recycle Bin) frees nothing until the bin is
+    emptied, so it is listed ('recycle bin') but never picked or counted."""
+    out = []
+    for n in needs:
+        need = int(n.get('need') or 0)
+        rows = []
+        for g in sorted((g for g in games if g.get('drive') == n['drive']), key=_room_rank):
+            why = g.get('blocked')
+            if not why and g.get('trash'):
+                why = 'recycle bin'
+            if not why and g.get('last_played') and g.get('saves') != 'found':
+                why = 'saves unknown' if g.get('saves') == 'unknown' else 'no saves'
+            rows.append({k: g.get(k) for k in ('slug', 'title', 'bytes', 'last_played',
+                                               'installed_at', 'saves')}
+                        | {'why': why, 'pick': False, 'trash': bool(g.get('trash'))})
+        picks, freed = [], 0
+        for r in rows:
+            if freed >= need:
+                break
+            if not r['why'] and r['bytes']:
+                picks.append(r)
+                freed += r['bytes']
+        for r in reversed(list(picks)):
+            if freed - r['bytes'] >= need:
+                picks.remove(r)
+                freed -= r['bytes']
+        for r in picks:
+            r['pick'] = True
+        out.append({'drive': n['drive'], 'need': need, 'picks': [r['slug'] for r in picks],
+                    'freed': freed, 'uncovered': max(0, need - freed), 'rows': rows})
+    return out
 
 
 def _gb(n) -> str:

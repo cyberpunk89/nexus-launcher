@@ -11,6 +11,7 @@ agent never both send one.
     fitgirl = true          # wishlist games that get a FitGirl repack
     repack_updates = true   # newer repacks of games you installed
     proton = true           # a new GE-Proton release
+    free = false            # a new free game to claim on your services (off unless true)
 
 The first time a kind is checked, what's already true is only recorded:
 switching alerts on doesn't push forty games that were at their low all
@@ -25,7 +26,7 @@ from . import net, platform
 from .paths import CONFIG_PATH, DATA_DIR
 
 STATE = DATA_DIR / 'alerts.json'
-KINDS = ('atl', 'sale', 'fitgirl', 'repack_updates', 'proton')
+KINDS = ('atl', 'sale', 'fitgirl', 'repack_updates', 'proton', 'free')
 # Kinds whose condition can stop being true (a sale ends): their keys are
 # forgotten once they are, so the next sale or low alerts again.
 TRANSIENT = ('atl', 'sale')
@@ -49,6 +50,7 @@ def settings() -> dict:
                                                         'proton')}
     if not repacks:                       # Settings > Repack features off
         out['fitgirl'] = out['repack_updates'] = False
+    out['free'] = data.get('free') is True          # opt-in: a new kind, off until switched on
     out['sale'] = cut > 0
     out['sale_min_cut'] = cut
     return out
@@ -125,6 +127,20 @@ def proton_alerts(latest_ge: str | None, update: bool) -> list[dict]:
              'text': f"{latest_ge} is out — install it from Nexus's Proton page"}]
 
 
+def free_alerts(items: list[dict], services, now: float | None = None) -> list[dict]:
+    """One alert per giveaway (freebies items) still running on a ticked
+    service; the key is the giveaway's id, so each comes once."""
+    from . import freebies
+    now = time.time() if now is None else now
+    out = []
+    for g in freebies.filter_services(freebies.current(items or [], now), services):
+        end = g.get('ends_at')
+        when = f" (ends {time.strftime('%a', time.localtime(end))})" if end else ""
+        out.append({'key': f"free:{g['id']}", 'kind': 'free', 'title': g['title'],
+                    'text': f"New free game on {g['store_label']}: {g['title']}{when}"})
+    return out
+
+
 # ── deciding what's new, and sending it ──────────────────────────────────
 
 def fresh(kind: str, items: list[dict], s: dict | None = None,
@@ -163,7 +179,8 @@ def summarize(kind: str, new: list[dict]) -> tuple[str, str]:
             'sale': f"{len(new)} wishlist games are on sale",
             'fitgirl': f"{len(new)} wishlist games are on FitGirl",
             'repack_updates': f"FitGirl posted {len(new)} updates",
-            'proton': "New Proton releases"}.get(kind, f"{len(new)} alerts")
+            'proton': "New Proton releases",
+            'free': f"{len(new)} new free games on your services"}.get(kind, f"{len(new)} alerts")
     return head, names
 
 

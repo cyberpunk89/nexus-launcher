@@ -2,6 +2,7 @@
 
 import html
 import re
+import time
 from datetime import datetime
 
 from PyQt6.QtCore import pyqtSignal, QEvent, QPoint, QRectF, QSize, Qt, QTimer, QUrl
@@ -9,14 +10,33 @@ from PyQt6.QtGui import (QColor, QDesktopServices, QFont, QFontMetrics, QPainter
     QPixmap)
 from PyQt6.QtWidgets import (QApplication, QComboBox, QFrame, QGraphicsOpacityEffect,
     QGridLayout, QHBoxLayout,
-    QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+    QLabel, QLineEdit, QMenu, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout,
+    QWidget)
 
-from nexus import gamedb, hypervisor
+from nexus import freebies, gamedb, hypervisor, pipeline
 from nexus.features import has
 
 from .fmt import fmt_ago
 from . import deal_model
 from .theme import FONTS, FS, G, P, PILL_H, pill_qss, R, SOFT_TAG_H, SP
+
+
+def slim_bar() -> QProgressBar:
+    """The Downloads card's slim progress bar (CardProgress), for a deal
+    on its way (w-193); set_bar fills it."""
+    bar = QProgressBar()
+    bar.setObjectName("CardProgress")
+    bar.setTextVisible(False)
+    bar.setFixedHeight(4)
+    bar.setRange(0, 1000)
+    return bar
+
+
+def set_bar(bar: QProgressBar, frac):
+    """Shown with `frac` (0..1), hidden for None."""
+    if frac is not None:
+        bar.setValue(int(max(0.0, min(1.0, float(frac))) * 1000))
+    bar.setVisible(frac is not None)
 
 
 def _pill(text: str, role: str) -> QLabel:
@@ -97,6 +117,10 @@ def meta_html(bits) -> str:
 def deal_links(item: dict, kind: str, base: str | None, installed: set):
     """(primary url, primary label, [(label, url)]) for a Game-db item.
     Only https links (or the configured local Game-db) are kept."""
+    if kind == 'free':                        # a giveaway: its claim page, https only
+        url = gamedb.safe_url(item.get('url'))
+        return url, "Claim", ([(f"Claim on {item.get('store_label') or 'the store'}", url)]
+                              if url else [])
     appid = item.get('appid')
     price = item.get('price') or {}
     best = price.get('best') or {}
@@ -124,6 +148,21 @@ def deal_links(item: dict, kind: str, base: str | None, installed: set):
         if gdb:
             links.append(("Open in Game-db", gdb))
     return primary, primary_label, links
+
+
+# A pipeline action's glyph on a deal surface's chip and menu (w-193).
+DEAL_GLYPHS = {'pause': 'pause', 'resume': 'play', 'play': 'play', 'install': 'download',
+                 'show': 'search', 'retry': 'reset', 'room': 'storage', 'verify': 'check',
+                 'log': 'search', 'cancel': 'close'}
+
+
+def action_items(status: dict | None, card: dict | None, emit) -> list[tuple]:
+    """A pipeline status's actions as menu or sheet rows (text, glyph, fn):
+    fn calls emit(action, card) (w-193). None without a card."""
+    if not status or card is None:
+        return []
+    return [(text, G.get(DEAL_GLYPHS.get(a, 'check'), G['check']),
+             lambda a=a: emit(a, card)) for a, text in status.get('actions') or ()]
 
 
 def steam_hero_url(appid) -> str | None:
@@ -281,7 +320,8 @@ class DealCard(QFrame):
     https links (or the configured local Game-db) are ever opened."""
     W = 280
     activated = pyqtSignal(str)        # url (https:// or steam://)
-    repack_action = pyqtSignal(str, dict, dict)   # 'grab'|'page'|'reject', item, match
+    repack_action = pyqtSignal(str, dict, dict)   # 'get'|'get_only'|'page'|'reject', item, match
+    card_action = pyqtSignal(str, dict)           # a pipeline action (pause, play…), its card
 
     @staticmethod
     def art_h(w: int) -> int:
@@ -307,6 +347,12 @@ class DealCard(QFrame):
         lay.setContentsMargins(1, 1, 1, SP['3'])
         lay.setSpacing(SP['1_5'])
         self.art = DealArt(width - 2, self.art_h(width), R['card'] - 1)
+        if kind == 'free':
+            self.art.top_left.append((item.get('store_label') or "Free", 'accent'))
+            self.art.top_right.append(("Free", 'success'))
+            ends = freebies.ends_label(item)
+            if ends:
+                self.art.bottom_left.append((ends, 'glass'))
         if price.get('cutPct') and kind != 'tonight':
             self.art.top_left.append((f"-{price['cutPct']}%", 'accent'))
         if self.repack:
@@ -327,7 +373,7 @@ class DealCard(QFrame):
                 when = None                             # the chip under the title says it
             if when and when != item.get('releaseDateText'):
                 self.art.bottom_left.append((when, 'glass'))
-        self.art.set_url(item.get('headerImage'))
+        self.art.set_url(item.get('image') if kind == 'free' else item.get('headerImage'))
         lay.addWidget(self.art, 0, Qt.AlignmentFlag.AlignHCenter)
 
         body = QVBoxLayout()
@@ -349,6 +395,15 @@ class DealCard(QFrame):
             act = label(self.primary_label, None)
             act.setStyleSheet(f"color: {P['accent']}; font-size: {FS['sm']}px; font-weight: 600;")
             row.addWidget(act)
+        elif kind == 'free':
+            free = label("Free", None)
+            free.setStyleSheet(f"color: {P['success']}; font-size: {FS['base']}px;"
+                               f" font-weight: 600;")
+            row.addWidget(free)
+            if item.get('worth'):
+                old = label(f"<s>{html.escape(item['worth'])}</s>", "Muted")
+                old.setTextFormat(Qt.TextFormat.RichText)
+                row.addWidget(old, 0, Qt.AlignmentFlag.AlignBottom)
         elif kind == 'upcoming':
             # The countdown is on the art; here, the date itself.
             when = label(item.get('releaseDateText') or gamedb.release_label(item) or "TBA",
@@ -370,17 +425,26 @@ class DealCard(QFrame):
             row.addWidget(label("No price yet" if not item.get('comingSoon') else
                                 gamedb.release_label(item), "Muted"))
         row.addStretch()
-        self.grab = None
+        self.grab = self.claim = None
+        self.status: dict | None = None           # the game's pipeline status (w-193)
+        self.deal_card: dict | None = None        # and its pipeline card
+        if kind == 'free' and self.primary:
+            self.claim = QPushButton("Claim")
+            self.claim.setObjectName("Chip")
+            self.claim.setFocusPolicy(Qt.FocusPolicy.NoFocus)    # the card has the focus
+            set_glyph_icon(self.claim, G['external'], 14, 'accent')
+            self.claim.setToolTip(f"Open {item.get('store_label') or 'the store'}'s page, "
+                                  "where you claim it (Nexus never claims anything)")
+            self.claim.clicked.connect(self.activate)
+            row.addWidget(self.claim)
         if self.repack:
-            self.grab = QPushButton("Grab")
+            self.grab = QPushButton("Get it")
             self.grab.setObjectName("Chip")
             self.grab.setFocusPolicy(Qt.FocusPolicy.NoFocus)     # the card's menu has it too
+            self._chip_glyph = 'download'
             set_glyph_icon(self.grab, G['download'], 14, 'accent')
-            tip = f"Download {self.repack.get('title')} with your torrent client"
-            if self.repack.get('hv'):
-                tip += "\n" + hypervisor.note(self.repack['hv'])
-            self.grab.setToolTip(tip)
-            self.grab.clicked.connect(self._grab)
+            self.grab.setToolTip(self._get_tip())
+            self.grab.clicked.connect(self._chip)
             row.addWidget(self.grab)
         body.addLayout(row)
 
@@ -439,9 +503,13 @@ class DealCard(QFrame):
         body.addWidget(self.meta)
         self.dl = label("", None)
         self.dl.setStyleSheet(f"color: {P['accent']}; font-size: {FS['xs']}px; font-weight: 600;")
-        self.dl.setVisible(False)
+        self.dl.setWordWrap(True)                 # with its ETA (w-193)
         body.addWidget(self.dl)
+        self.bar = slim_bar()
+        body.addWidget(self.bar)
         lay.addLayout(body)
+        self.dl.setVisible(False)
+        self.bar.setVisible(False)
         lay.addStretch()
         for w in self.findChildren(QLabel):
             w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
@@ -461,33 +529,64 @@ class DealCard(QFrame):
         self.art.resize_to(w - 2, self.art_h(w))
         self._set_title()
 
-    def _grab(self):
-        self.repack_action.emit('grab', self.item, self.repack)
+    def _get_tip(self) -> str:
+        tip = (f"Download {self.repack.get('title')} with your torrent client and install "
+               "it when it's done")
+        if self.repack.get('hv'):
+            tip += "\n" + hypervisor.note(self.repack['hv'])
+        return tip
+
+    def _get(self):
+        self.repack_action.emit('get', self.item, self.repack)
+
+    def _chip(self):
+        """Get it, or the pipeline's next step once it is on its way (Play…)."""
+        chip = (self.status or {}).get('chip')
+        if chip and self.deal_card is not None:
+            self.card_action.emit(chip[0], self.deal_card)
+        elif self.status is None:
+            self._get()
 
     def repack_items(self) -> list[tuple]:
-        """The FitGirl entries for this card's menu: (text, glyph, fn)."""
+        """The FitGirl entries for this card's menu: (text, glyph, fn): Get
+        it and its siblings, or the pipeline's actions once it is on its way."""
         if not self.repack:
             return []
         emit = self.repack_action.emit
-        return [("Download repack", G['download'], self._grab),
-                ("Open the repack page", G['external'],
-                 lambda: emit('page', self.item, self.repack)),
+        page = ("Open the repack page", G['external'],
+                lambda: emit('page', self.item, self.repack))
+        if self.status is not None:
+            return action_items(self.status, self.deal_card, self.card_action.emit) + [page]
+        return [("Get it", G['download'], self._get),
+                ("Download only", G['download'],
+                 lambda: emit('get_only', self.item, self.repack)),
+                page,
                 ("Not this repack", G['close'],
                  lambda: emit('reject', self.item, self.repack))]
 
-    def set_download(self, row: dict | None):
-        """The repack's torrent, while one is going: "Downloading 42%"."""
-        text = ''
-        if row and not row.get('gone') and not row.get('installed'):
-            if row.get('done'):
-                text = "Downloaded — installing" if row.get('auto_install') else "Downloaded"
-            else:
-                text = (f"{'Paused' if row.get('paused') else 'Downloading'} "
-                        f"{row.get('percent', 0):.0f}%")
+    def set_status(self, status: dict | None, card: dict | None = None):
+        """The game's way to Play (w-193), in place: the status line under
+        the facts and the chip (Get it, then the pipeline's next step, hidden
+        while it moves on its own). None: back to Get it."""
+        if status == self.status and card == self.deal_card:
+            return
+        self.status, self.deal_card = status, card
+        text = (status or {}).get('text') or ''
         self.dl.setText(text)
         self.dl.setVisible(bool(text))
-        if self.grab is not None:
-            self.grab.setEnabled(not text)
+        set_bar(self.bar, (status or {}).get('frac'))
+        if self.grab is None:
+            return
+        primary = (status or {}).get('chip')
+        label_, glyph = (primary[1], DEAL_GLYPHS.get(primary[0], 'check')) if primary \
+            else ("Get it", 'download')
+        if self.grab.text() != label_:
+            self.grab.setText(label_)
+        if glyph != self._chip_glyph:
+            self._chip_glyph = glyph
+            set_glyph_icon(self.grab, G.get(glyph, G['check']), 14, 'accent')
+        self.grab.setToolTip(self._get_tip() if status is None else text)
+        self.grab.setVisible(status is None or primary is not None)
 
     def activate(self):
         if self.primary:
@@ -549,12 +648,12 @@ class DealCard(QFrame):
 
 # The home and the search live in their own modules (w-146); they need
 # DealCard and friends from above, so they are imported here.
-from . import deals_catalogue as DC, deals_home as DH  # noqa: E402
+from . import deals_catalogue as DC, deals_free as DF, deals_home as DH  # noqa: E402
 from . import deal_spotlight as DS  # noqa: E402
 from .deal_spotlight import DealSpotlight  # noqa: E402,F401  (win_controller, tests)
 
 
-class DealsPage(DH.HomeMixin, DC.SearchMixin, QWidget):
+class DealsPage(DF.FreeMixin, DH.HomeMixin, DC.SearchMixin, QWidget):
     """Game-db in Nexus, as a storefront (w-146): For you picks, jump chips
     and four shelves beside a price-watch rail (deals_home); See all opens
     the grid of store tiles — deals (sortable, FitGirl matches marked),
@@ -566,8 +665,11 @@ class DealsPage(DH.HomeMixin, DC.SearchMixin, QWidget):
     counts = pyqtSignal(int)
     open_settings = pyqtSignal()
     repack = pyqtSignal(str, dict, dict)      # a FitGirl action on a wishlist game
+    deal_action = pyqtSignal(str, dict)       # a pipeline action from a deal surface (w-193)
+    PENDING_S = 60                            # "Starting…" with no card yet, at most
     MAX_CARDS = 200                           # building more stalls every keystroke
-    SECTIONS = (('deals', "Deals"), ('upcoming', "Upcoming"), ('backlog', "Backlog"))
+    SECTIONS = (('deals', "Deals"), ('upcoming', "Upcoming"), ('backlog', "Backlog"),
+                ('free', "Free"))
     DEAL_FILTERS = (('sale', "On sale"), ('atl', "All-time low"), ('fitgirl', "On FitGirl"),
                     ('all', "All wishlist"))
     SORTS = (('best', "Best deal"), ('discount', "Biggest discount"), ('price', "Lowest price"),
@@ -583,13 +685,18 @@ class DealsPage(DH.HomeMixin, DC.SearchMixin, QWidget):
         super().__init__()
         self.prefs = prefs
         self.res: dict = {}
-        self._downloads: dict = {}
+        self._index: dict = {}                # pipeline.deal_index of the last poll (w-193)
+        self._library: set = set()            # the appids in the library, as text
+        self._pending: dict = {}              # key -> (hash or None, monotonic): Starting…
+        self._dl_sig = None
+        self._shown: set = set()              # the keys deal surfaces showed (busy())
         st = getattr(prefs, 'deals_state', None) or {}
         self._section = st.get('section') if st.get('section') in dict(self.SECTIONS) else 'deals'
         self._filter = st.get('filter') if st.get('filter') in dict(self.DEAL_FILTERS) else 'sale'
         self._sort = st.get('sort') if st.get('sort') in dict(self.SORTS) else 'best'
         self._budget = st.get('budget') if st.get('budget') in dict(self.BUDGETS) else '1to3'
         self._hide_owned = st.get('hide_owned') is True
+        self._init_free(st)
         self._view = 'grid' if st.get('view') == 'grid' else 'home'    # 'results' never kept
         self._query = ''
         self._taste: list = []
@@ -712,6 +819,8 @@ class DealsPage(DH.HomeMixin, DC.SearchMixin, QWidget):
         self.list.setContentsMargins(0, 0, 0, 0)
         self.list.setSpacing(SP['3'])
         body.addLayout(self.list)
+        body.addWidget(self.attribution, 0, Qt.AlignmentFlag.AlignLeft)
+        body.addWidget(self.connect_line)
         body.addStretch()
         self.scroll.setWidget(host)
         # Columns follow the viewport, not the page: a page filled while hidden
@@ -748,6 +857,7 @@ class DealsPage(DH.HomeMixin, DC.SearchMixin, QWidget):
         self.home.repack.connect(self.repack)
         self.results.back.connect(self.back)
         self.results.repack.connect(self.repack)
+        self.results.card_action.connect(self.deal_action)
         self.results.expand.connect(self._expand_row)
         self.results.changed.connect(self._fill_results)
         self.scope.changed.connect(self._scope_changed)
@@ -755,7 +865,8 @@ class DealsPage(DH.HomeMixin, DC.SearchMixin, QWidget):
 
     # ---- data ----
     def refresh(self, force=False):
-        if self._busy or (self._loaded and not force):
+        self.refresh_free(force)
+        if not self._gamedb or self._busy or (self._loaded and not force):
             return
         self._busy = True
         self.btn_refresh.setEnabled(False)
@@ -819,35 +930,49 @@ class DealsPage(DH.HomeMixin, DC.SearchMixin, QWidget):
     def _save_state(self):
         if self.prefs is None:
             return
-        # view and scope are new (w-146): older builds ignore them.
-        self.prefs.deals_state = {'section': self._section, 'filter': self._filter,
+        # view and scope are new (w-146), services and free_seen (w-191): older
+        # builds ignore them. With Game-db off the section you had is kept.
+        if self._gamedb:
+            self._remembered = self._section
+        self.prefs.deals_state = {'section': self._remembered, 'filter': self._filter,
                                   'sort': self._sort, 'budget': self._budget,
                                   'hide_owned': self._hide_owned,
                                   'view': 'grid' if self._view == 'grid' else 'home',
-                                  'scope': self.scope.scope()}
+                                  'scope': self.scope.scope(),
+                                  'services': list(self._services),
+                                  'free_seen': list(self._free_seen)}
         self.prefs.save()
 
     # ---- rendering ----
     def _render(self):
-        r = self.res
-        err = r.get('error') or {}
-        if r.get('configured', False) and err:
-            msg = err.get('message', 'unknown error')
-            ago = fmt_ago(r.get('fetched_at'))
-            when = ((f" — showing data from {ago}" if ago else " — showing the last data")
-                    if r.get('summary') else '')
-            self.banner.setText(html.escape(msg) + when)
-        self.banner.setVisible(bool(r.get('configured', False) and err))
-        if r.get('summary'):
-            self.counts.emit(int((self._data().get('radar') or {}).get('onSaleCount') or 0))
         self._fill_tabs()
         self._fill()
+        self.emit_counts()
+
+    def _sync_banner(self):
+        """Game-db's error (and the age of what is shown), or on Free the
+        giveaways'."""
+        r = self.res
+        if self._section == 'free':
+            text = self._free_banner()
+        else:
+            err = r.get('error') or {}
+            text = ''
+            if r.get('configured', False) and err:
+                ago = fmt_ago(r.get('fetched_at'))
+                when = ((f" — showing data from {ago}" if ago else " — showing the last data")
+                        if r.get('summary') else '')
+                text = html.escape(err.get('message', 'unknown error')) + when
+        self.banner.setText(text)
+        self.banner.setVisible(bool(text))
 
     def _sync_tags(self):
         """The soft tags by the title: "9 on sale" and the sync age, or in
         the results "9 for “x”" and the FitGirl list's age."""
         d, view = self._data(), self.view()
-        if view == 'results':
+        if self._section == 'free':
+            count, sync = self._free_tags()
+        elif view == 'results':
             cat = self.catalogue or {}
             q = self.search.text().strip()
             n = self.results.total
@@ -898,8 +1023,10 @@ class DealsPage(DH.HomeMixin, DC.SearchMixin, QWidget):
         d = self._data()
         has = bool(self.res.get('summary'))
         view = self.view()
+        free = self._section == 'free'
         n = {'deals': (d.get('radar') or {}).get('onSaleCount'),
-             'upcoming': len(gamedb.upcoming(d)) or None}
+             'upcoming': len(gamedb.upcoming(d)) or None,
+             'free': len(self.free_items()) or None}
         for key, _text in self.SECTIONS:
             self.seg.set_badge(key, str(n[key]) if n.get(key) else '')
         self.seg.set_current(self._section, animate=False)
@@ -918,16 +1045,21 @@ class DealsPage(DH.HomeMixin, DC.SearchMixin, QWidget):
             for key, text in self.BUDGETS:
                 self._chip(self.sub, text, key == self._budget,
                            lambda _=False, k=key: self._pick('_budget', k))
+        elif free:
+            self._free_chips(self.sub)
         self.sub.addStretch()
         grid = view == 'grid'
-        self.sub_host.setVisible(has and self._section in ('deals', 'backlog'))
-        self.bar_host.setVisible(has and grid and self._section != 'upcoming')
+        self.sub_host.setVisible(free or (has and self._section in ('deals', 'backlog')))
+        self.bar_host.setVisible(free or (has and grid and self._section != 'upcoming'))
         self.summary.setVisible(grid)
         self.sort.setVisible(self._section == 'deals')
         self.owned_chip.setVisible(has and self._section in ('deals', 'upcoming')
                                    and view != 'results')
-        self.search.setVisible(has)
-        self.home.setVisible(has and view == 'home')
+        self.search.setVisible(has and not free)
+        self.attribution.setVisible(free)
+        self.connect_line.setVisible(free and not self._gamedb)
+        self._sync_banner()
+        self.home.setVisible(has and view == 'home' and not free)
         self.results.setVisible(view == 'results')
         self.back_btn.setVisible(self._section == 'deals' and view != 'home')
         self.title.setText("FitGirl results" if view == 'results' else "Deals")
@@ -1147,6 +1279,9 @@ class DealsPage(DH.HomeMixin, DC.SearchMixin, QWidget):
         self._cards, self._grids = [], []
         self._cols = 0
         self.summary.setText("")
+        if self._section == 'free':
+            self._fill_free()
+            return
         r = self.res
         d = self._data()
         if r and not r.get('configured'):
@@ -1199,7 +1334,8 @@ class DealsPage(DH.HomeMixin, DC.SearchMixin, QWidget):
                                                 self._tile_w())
                     card.activated.connect(self._open)
                     card.repack_action.connect(self.repack)
-                card.set_download(self._downloads.get(str(g.get('appid'))))
+                    card.card_action.connect(self.deal_action)
+                card.set_status(*self.status_for(*self._keys_of(card)))
                 self._cards.append(card)
                 grid._cards.append(card)
             shown += len(grid._cards)
@@ -1289,22 +1425,86 @@ class DealsPage(DH.HomeMixin, DC.SearchMixin, QWidget):
             self._fill_tabs()
             self._fill()
 
-    def set_downloads(self, rows: list[dict]):
-        """The torrents Nexus grabbed for wishlist games, onto their cards."""
-        by_appid = {str(r['appid']): r for r in rows if r.get('appid') is not None}
-        if by_appid == self._downloads:
+    # ---- w-193: each deal surface follows its game from Get it to Play ----
+    @staticmethod
+    def _keys_of(card) -> tuple[list[str], str | None]:
+        """A deal card's index keys (its appid, then its repack's slug) and
+        its appid as text (for In your library)."""
+        appid = card.item.get('appid')
+        keys = [f"appid:{appid}"] if appid is not None else []
+        if card.repack and card.repack.get('slug'):
+            keys.append(f"slug:{card.repack['slug']}")
+        return keys, (str(appid) if appid is not None else None)
+
+    has_log = None              # the window's (card -> bool): its install left a log
+
+    def status_for(self, keys: list[str], appid: str | None = None) -> tuple:
+        """(status, pipeline card) for a surface: Starting… after a Get it
+        (even over an old Ready or failed card of the same game), else its
+        card's status, else In your library, else (None, None). The keys
+        asked count for busy()."""
+        self._shown.update(keys)
+        card = next((self._index[k] for k in keys if k in self._index), None)
+        pend = next((self._pending[k] for k in keys if k in self._pending), None)
+        if pend is not None and (card is None or (card.get('state') in ('ready', 'failed')
+                                                  and card.get('hash') != pend[0])):
+            return STARTING, None
+        if card is not None:
+            return deal_status(card, bool(self.has_log and self.has_log(card))), card
+        if appid is not None and appid in self._library:
+            return IN_LIBRARY, None
+        return None, None
+
+    def set_downloads(self, cards: list[dict], library_appids=()):
+        """The pipeline's cards (`--torrents --all` → pipeline) and the
+        appids in the library, onto every deal surface, in place."""
+        now = time.monotonic()
+        index = pipeline.deal_index(cards)
+        for k, (h, at) in list(self._pending.items()):
+            c = index.get(k)
+            if (h and f"hash:{h}" in index) or now - at > self.PENDING_S or (
+                    c is not None and c.get('state') not in ('ready', 'failed')):
+                del self._pending[k]
+        self._index = index
+        self._library = {str(a) for a in library_appids or () if a is not None}
+        sig = (repr(cards), sorted(self._library), sorted(self._pending))
+        if sig == self._dl_sig:
             return
-        self._downloads = by_appid
+        self._dl_sig = sig
+        self._apply_statuses()
+
+    def mark_pending(self, key: str, h: str | None = None):
+        """Get it was pressed ('slug:S'): Starting… until the poll brings
+        its card (`h`: the hash --repack-grab answered)."""
+        self._pending[key] = (h, time.monotonic())
+        self._dl_sig = None
+        self._apply_statuses()
+
+    def clear_pending(self, key: str):
+        if self._pending.pop(key, None) is not None:
+            self._dl_sig = None
+            self._apply_statuses()
+
+    def busy(self) -> bool:
+        """A Get it is starting, or a game a deal surface shows is on its
+        way: poll fast. Downloads no deal shows don't count."""
+        return bool(self._pending) or any(
+            deal_moving(self._index[k]) for k in self._shown if k in self._index)
+
+    def _apply_statuses(self):
+        self._shown = set()                 # status_for fills it again
         for card in getattr(self, '_cards', []) + self.home.all_cards():
             try:
-                card.set_download(by_appid.get(str(card.item.get('appid'))))
+                card.set_status(*self.status_for(*self._keys_of(card)))
             except RuntimeError:
                 pass
+        self.results.set_statuses(self.status_for)
 
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
 from .actions import ActionSheet  # noqa: E402
+from .downloads import deal_moving, deal_status, IN_LIBRARY, STARTING  # noqa: E402
 from .art import ART  # noqa: E402
 from .details import ElideLabel  # noqa: E402
 from .gameinfo import TIER_COLORS  # noqa: E402
@@ -1315,4 +1515,5 @@ from .widgets import (clear_layout, EmptyState, icon_button, label, SegmentedCon
     set_glyph_icon)  # noqa: E402
 DH.late_imports()
 DC.late_imports()
+DF.late_imports()
 DS.late_imports()

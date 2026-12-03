@@ -609,6 +609,13 @@ Details:
   the agent's job); `--gamedb-delete-sessions`. `--doctor` reports
   the sync state of both, a config.toml that holds the token but isn't 0600, and a Steam
   account mismatch between Game-db and Nexus.
+- **Free games** (no Game-db needed): `--freebies [--refresh] [--json]` lists the PC games
+  you can claim for free right now on Epic, Steam, GOG, itch.io and DRM-free, from the
+  public GamerPower giveaways list (cached 2 h in `~/.cache/nexus/freebies.json`; offline or
+  when GamerPower fails it shows the last list, flagged stale). Deals → Free in the window
+  shows them with a countdown and a Claim button that opens the store page (Nexus never
+  claims anything), filtered by the stores you tick. Settings → Alerts → "A new free game on
+  your services" (off by default) sends one alert per new giveaway.
 
 ## Steam friends (optional)
 
@@ -1077,6 +1084,7 @@ list. Flags whose help says *Internal* are the app's own plumbing and may change
 |---|---|
 | `--uninstall SLUG --save-backup` | Back up the game's saves before removing it (without it, you're asked; with `--yes` and no `--save-backup`, saves are not backed up) |
 | `--uninstall SLUG --remove-snapshots` | Also delete the game's btrfs snapshots, which hold copies of its saves (without it, you're asked; with `--yes`, they are kept). The integrity baseline is always removed with the game |
+| `--make-room PATH=BYTES… [--keep SLUG,…]` | Which games to uninstall so BYTES more fit on each PATH's drive (the app's "Make room…" before an install): least recently played first (never played first), the fewest that cover it; a played game whose saves weren't found is listed but never picked, and `--keep` games (running, busy) stay. Read-only: nothing is removed. `--json` for the app |
 | `--restore-saves SLUG` | Copy the newest save backup back into the game's prefix |
 | `--check-integrity SLUG` | Hash the installed files against a saved baseline (made on the first run) to catch corruption |
 | `--check-integrity SLUG --rebaseline` | Accept the current files as the new baseline |

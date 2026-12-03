@@ -101,8 +101,7 @@ def _install_win(args, install_base: Path, report: 'InstallReport') -> None:
         log.print("\nAborted due to low memory.")
         sys.exit(1)
     if not preflight_hard_disk_check(install_base, repack_size, skip=args.skip_disk_check):
-        log.print("\nAborted due to insufficient disk space.")
-        sys.exit(1)
+        refuse_low_disk(report)
 
     if args.force and game_dir.exists():
         aside = game_dir.with_name(f"{game_dir.name}.old-{datetime.now():%Y%m%d-%H%M%S}")
@@ -510,6 +509,7 @@ from .install import _best_effort, safety_gate  # noqa: E402
 from .registry import load_registry, register_game, registry_get  # noqa: E402
 from .repack import (_install_session, clear_incomplete_marker, exe_candidates, find_setup_exe,
     INNO_SILENT, InstallReport, preflight_hard_disk_check, preflight_hard_memory_check,
+    refuse_low_disk,
     repack_fingerprint, repack_info, verify_bins, write_incomplete_marker)  # noqa: E402
 from .sgdb import fetch_artwork  # noqa: E402
 from nexus.inno import inno_header  # noqa: E402

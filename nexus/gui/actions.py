@@ -3,10 +3,10 @@
 import html
 from typing import NamedTuple
 
-from PyQt6.QtCore import pyqtSignal, QEvent, Qt, QUrl
-from PyQt6.QtGui import QColor, QFont, QIcon, QPainter
-from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QMenu, QPushButton, QScrollArea, QVBoxLayout,
-    QWidget)
+from PyQt6.QtCore import pyqtSignal, QEvent, QSize, Qt, QUrl
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter
+from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QMenu, QPushButton, QScrollArea, QSizePolicy,
+    QStyle, QStyleOptionButton, QStylePainter, QVBoxLayout, QWidget)
 
 from ..features import has
 from .common import COLLECTION_NAMES
@@ -250,6 +250,40 @@ def build_game_menu(parent: QWidget, game: dict, act, stage: str | None = None) 
     return m
 
 
+class SheetRow(QPushButton):
+    """A sheet's row: never wider than the sheet. A QPushButton asks for its
+    whole text's width, which pushed the scroll host past the panel and
+    clipped the wrapped lines above it; a long text is drawn elided instead,
+    the whole of it in the tooltip. text() stays the whole text (callers and
+    tests read it; Windows fonts are wider, so eliding the text itself broke
+    them on the VM). `full` is the text as given."""
+
+    def __init__(self, text: str):
+        super().__init__(amp(text))
+        self.full = text
+        self.setObjectName("SheetRow")
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, self.sizePolicy().verticalPolicy())
+
+    def minimumSizeHint(self):
+        return QSize(0, super().minimumSizeHint().height())
+
+    def _shown(self) -> str:
+        # the room the text has: the row less its icon, the gap, padding and border
+        room = self.width() - self.iconSize().width() - 2 * SP['3'] - SP['2'] - 4
+        return QFontMetrics(self.font()).elidedText(self.full, Qt.TextElideMode.ElideRight,
+                                                    max(0, room))
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self.setToolTip(self.full if self._shown() != self.full else "")
+
+    def paintEvent(self, ev):
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        opt.text = amp(self._shown())
+        QStylePainter(self).drawControl(QStyle.ControlElement.CE_PushButton, opt)
+
+
 class ActionSheet(Overlay):
     """The game menu for a controller: a panel of big rows sliding over a
     dimmed page. D-pad moves, A runs, B or X closes. Used wherever a pad is
@@ -275,7 +309,7 @@ class ActionSheet(Overlay):
         lay.setSpacing(int(SP['1'] * scale))
         self.title = label("", "SheetTitle", wrap=True)
         lay.addWidget(self.title)
-        self.sub = label("", "Muted")
+        self.sub = label("", "Muted", wrap=True)
         lay.addWidget(self.sub)
         lay.addSpacing(int(SP['3'] * scale))
         self.scroll = QScrollArea()
@@ -367,8 +401,7 @@ class ActionSheet(Overlay):
                 self.rows.addWidget(label(item.upper(), "SheetSection"))
                 continue
             text, glyph, fn, *rest = item
-            b = QPushButton(amp(text))
-            b.setObjectName("SheetRow")
+            b = SheetRow(text)
             role = rest[0] if rest and isinstance(rest[0], str) else \
                 'accent' if rest and rest[0] else 'subtext'
             b.setProperty('danger', role == 'danger')

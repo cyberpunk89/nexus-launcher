@@ -96,6 +96,7 @@ def load_config() -> dict:
     al = data.get('alerts', {}) if isinstance(data.get('alerts'), dict) else {}
     for k in ('atl', 'fitgirl', 'repack_updates', 'proton'):
         cfg[f'alerts_{k}'] = al.get(k, True) is not False
+    cfg['alerts_free'] = al.get('free') is True            # opt-in, unlike the others
     try:
         cfg['alerts_sale_min_cut'] = max(0, min(100, int(al.get('sale_min_cut', 0))))
     except (TypeError, ValueError):

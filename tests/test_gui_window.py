@@ -152,6 +152,70 @@ class Pure(unittest.TestCase):
         self.assertFalse(finishing([dict(row, state='paused')]))
         self.assertFalse(finishing([dict(row, done=True)]))
 
+    def test_deal_status_lines(self):
+        """w-193: what a deal surface shows for its pipeline card."""
+        import time as _t
+        from nexus import pipeline
+        from nexus.gui.downloads import deal_status
+        now = _t.time()
+        base = {'hash': 'a' * 40, 'title': 'Test Game', 'slug': 'test-game', 'appid': '10',
+                'tracked': True, 'auto_install': True, 'percent': 42.0, 'done': False,
+                'state': 'downloading', 'rate': 5 << 20, 'eta': 600, 'size': 10 << 30,
+                'original_bytes': 30 << 30}
+
+        def st(prog=None, **kw):
+            row = {**base, **kw}
+            c = pipeline.cards([row], {row['hash']: prog} if prog else {}, now, {4242})[0]
+            return deal_status(c)
+
+        def acts(s):
+            return [a for a, _t in s['actions']]
+        s = st()
+        self.assertEqual((s['text'], s['primary'], s['moving']),
+                         ("Downloading 42% · Download done in about 10 min", None, True))
+        self.assertEqual(acts(s), ['pause', 'cancel'])
+        self.assertEqual(dict(s['actions'])['cancel'], "Cancel…")
+        self.assertEqual(s['chip'], ('cancel', "Cancel…"))     # Cancel on the card itself
+        self.assertAlmostEqual(s['frac'], 0.42 * 0.62, places=3)   # the slim bar
+        s = st(state='paused')
+        self.assertEqual((s['text'], s['primary'], s['moving']),
+                         ("Paused at 42%", ('resume', "Resume"), False))
+        self.assertEqual(acts(s), ['resume', 'cancel'])
+        self.assertEqual(s['chip'], ('resume', "Resume"))
+        self.assertIsNotNone(s['frac'])
+        s = st(done=True, percent=100.0, auto_install=False, state='seeding')
+        self.assertEqual((s['text'], s['primary']), ("Downloaded", ('install', "Install")))
+        self.assertNotIn('cancel', acts(s))               # only while it downloads
+        prog = {'stage': 'install', 'step': 'Unpacking', 'written': 12 << 30,
+                'expected': 30 << 30, 'rate': 100 << 20, 'update': False,
+                'started_at': now - 60, 'updated_at': now - 1, 'pid': 4242}
+        s = st(prog, done=True, percent=100.0, install_started='2026-01-01T00:00:00')
+        self.assertEqual((s['text'], s['primary'], s['moving']),
+                         ("Installing 40% · Done in about 3 min, est.", None, True))
+        self.assertEqual((acts(s), s['chip']), ([], None))
+        s = st(done=True, percent=100.0, installed=True,
+               installed_at=datetime.fromtimestamp(now - 60).isoformat())
+        self.assertEqual((s['text'], s['primary'], s['moving']),
+                         ("Ready to play", ('play', "Play"), False))
+        self.assertEqual(acts(s), ['play', 'show'])
+        self.assertIsNone(s['frac'])
+        started = datetime.fromtimestamp(now - 120).isoformat()
+        s = st(done=True, percent=100.0, install_started=started,
+               install_failed=datetime.fromtimestamp(now - 60).isoformat(),
+               install_failed_reason='disk')
+        self.assertEqual((s['text'], s['primary']),
+                         ("Not enough space to install", ('room', "Make room…")))
+        self.assertEqual(acts(s), ['room', 'retry'])
+        c = pipeline.cards([{**base, 'done': True, 'percent': 100.0, 'install_started': started,
+                             'install_failed': datetime.fromtimestamp(now - 60).isoformat()}],
+                           {}, now, set())[0]
+        self.assertIn('log', [a for a, _t in deal_status(c, has_log=True)['actions']])
+        self.assertNotIn('log', [a for a, _t in deal_status(c)['actions']])
+        s = st(error='tracker down')
+        self.assertEqual((s['text'], s['primary']), ("Download error", ('resume', "Try again")))
+        self.assertIn('cancel', acts(s))
+        self.assertTrue(st(state='queued')['moving'])
+
     def test_theatre_rows_per_source(self):
         import time as _t
         now = _t.time()
@@ -780,6 +844,7 @@ class Window(unittest.TestCase):
 
     def _deals(self):
         d = self.win.dealspage
+        d.set_gamedb(True)                # these are the Game-db sections
         # Not the state the real app left in library.json.
         d._section, d._view, d._filter, d._sort, d._hide_owned, d._query = (
             'deals', 'grid', 'sale', 'best', False, '')
@@ -905,11 +970,13 @@ class Window(unittest.TestCase):
         chips = [b.text() for b in d.sub_host.findChildren(QPushButton)]
         self.assertIn("On FitGirl  2", chips)
         self.assertIn("2 games", d.summary.text())
-        # A download for the game shows on its card and disables Grab.
-        d.set_downloads([{'hash': 'a' * 40, 'appid': '10', 'percent': 42, 'tracked': True}])
+        # A download for the game shows on its card, in place of Get it (w-193).
         card = next(c for c in d._cards if c.item['appid'] == 10)
-        self.assertEqual(card.dl.text(), "Downloading 42%")
-        self.assertFalse(card.grab.isEnabled())
+        self.assertEqual(card.grab.text(), "Get it")
+        d.set_downloads(self._pipeline_data([self._deal_row(percent=42)])['pipeline'])
+        self.assertEqual(card.dl.text(), "Downloading 42% · Download done in about 10 min")
+        self.assertEqual(card.grab.text(), "Cancel…")         # Cancel on the card itself
+        self.assertFalse(card.bar.isHidden())
         d.forget_repack('11')
         self.assertEqual([c.item['appid'] for c in d._cards], [10])
 
@@ -960,10 +1027,12 @@ class Window(unittest.TestCase):
             rows = [b for b in self.win.sheet.findChildren(QPushButton)
                     if b.objectName() == 'SheetRow']
             self.assertEqual(rows[0].text(), "Download — install when it's done")
+            self.assertEqual(card.dl.text(), "")          # it asked: no Starting… left behind
             rows[0].click()
             grab = next(a for a in calls if a[0] == '--repack-grab')
             self.assertEqual(grab, ['--repack-grab', 'hollow-knight-silksong', '--appid', '10',
                                     '--json', '--auto-install'])
+            self.assertEqual(card.dl.text(), "Starting…")   # until the poll brings its card
 
     def test_grab_sheet_names_both_drives(self):
         d = self._deals()
@@ -985,12 +1054,255 @@ class Window(unittest.TestCase):
         self.assertEqual([r.text() for r in rows[:2]],
                          ["Download — install when it's done", "Download only"])
         self.assertTrue(all(r.isEnabled() for r in rows[:2]))       # say it, don't block
-        # Same drive, enough room: one "about" line, no shortfall.
+        # Same drive, enough room: one "about" line, no shortfall (Get it would
+        # start at once now: the sheet is Download only's on a guess, say).
         page.update(install_drive='1', install_mount='/dl', committed={}, free_bytes=500 * 10**9)
-        with patch_gui('cli_json', lambda a, cb, *_x, **_k: cb(page, None)):
-            card.grab.click()
+        self.win._grab_sheet(card.item, card.repack, page, None)
         self.assertIn("Needs about 40.0 GB on /dl (500.0 GB free)", self.win.sheet.sub.text())
         self.assertNotIn("short by", self.win.sheet.sub.text())
+
+    # ---- w-193: Get it, from a deal to Play ----
+    FITS = {'title': 'Hollow Knight: Silksong', 'repack_size': '5 GB', 'original_size': '8 GB',
+            'size_bytes': 5 << 30, 'original_bytes': 8 << 30, 'magnets': 1,
+            'client': 'transmission', 'dest': '/dl', 'free_bytes': 500 << 30, 'hv': None}
+
+    @staticmethod
+    def _deal_row(**kw):
+        """A tracked torrent of a Get it, as `--torrents --all` lists it."""
+        r = {'hash': 'a' * 40, 'title': 'Hollow Knight: Silksong',
+             'slug': 'hollow-knight-silksong', 'appid': '10', 'tracked': True,
+             'auto_install': True, 'percent': 42.0, 'done': False, 'state': 'downloading',
+             'rate': 1 << 20, 'eta': 600, 'size': 5 << 30, 'original_bytes': 8 << 30}
+        r.update(kw)
+        return r
+
+    def _cli(self, calls, page):
+        def fake(a, cb, *_x, **_k):
+            calls.append(a)
+            if a[0] == '--repack-page':
+                cb(page, None)
+            elif a[0] == '--repack-grab':
+                cb({'hash': 'a' * 40, 'name': 'x', 'repack_size': '5 GB'}, None)
+        return fake
+
+    def test_get_it_starts_at_once_when_it_fits(self):
+        d = self._deals()
+        calls = []
+        card = next(c for c in d._cards if c.item['appid'] == 10)
+        with patch_gui('cli_json', self._cli(calls, self.FITS)):
+            card.grab.click()
+        self.assertEqual([a[0] for a in calls[:2]], ['--repack-page', '--repack-grab'])
+        self.assertEqual(calls[1], ['--repack-grab', 'hollow-knight-silksong', '--appid', '10',
+                                    '--json', '--auto-install'])
+        self.assertFalse(self.win.sheet.isVisible())
+        self.assertEqual(card.dl.text(), "Starting…")
+        self.assertTrue(d.busy())
+        # Download only: the same check, no --auto-install.
+        calls.clear()
+        with patch_gui('cli_json', self._cli(calls, self.FITS)):
+            self.win._deal_repack('get_only', card.item, card.repack)
+        self.assertEqual(calls[1][-1], '--json')
+        # The grab failed: Starting… goes.
+        with patch_gui('cli_json', lambda a, cb, *_x, **_k: cb(
+                self.FITS if a[0] == '--repack-page' else {'error': {'message': 'no'}}, None)):
+            self.win._deal_repack('get', card.item, card.repack)
+        self.assertEqual(card.dl.text(), "")
+        self.assertFalse(d.busy())
+
+    def test_get_it_opens_sheet_when_short(self):
+        d = self._deals()
+        calls = []
+        card = next(c for c in d._cards if c.item['appid'] == 10)
+        short = {**self.FITS, 'free_bytes': 1 << 30}
+        with patch_gui('cli_json', self._cli(calls, short)), \
+                mock.patch.object(self.win.room, 'open') as opened:
+            card.grab.click()
+            self.assertEqual([a[0] for a in calls], ['--repack-page'])     # nothing started
+            self.assertTrue(self.win.sheet.isVisible())
+            self.assertIn("short by", self.win.sheet.sub.text())
+            self.assertIn("Make room for it…", [b.full for b in self.win.sheet.findChildren(
+                QPushButton) if b.objectName() == 'SheetRow' and not b.isHidden()])
+            next(b for b in self.win.sheet.findChildren(QPushButton)
+                 if b.objectName() == 'SheetRow' and b.full == "Make room for it…").click()
+            then = opened.call_args[0][1]
+            self.assertEqual(then[0], "Get it now")
+            then[1]()                                  # room made: Get it reads the page again
+        self.assertEqual([a[0] for a in calls], ['--repack-page', '--repack-page'])
+        self.assertEqual(card.dl.text(), "")
+
+    def test_get_it_asks_for_a_guess(self):
+        d = self._deals()
+        calls = []
+        card = next(c for c in d._cards if c.item['appid'] == 11)       # 'close': FitGirl?
+        with patch_gui('cli_json', self._cli(calls, self.FITS)):
+            card.grab.click()
+        self.assertEqual([a[0] for a in calls], ['--repack-page'])
+        self.assertTrue(self.win.sheet.sub.text().startswith(
+            "FitGirl matched this by name — check it's the right game"))
+        self.win.sheet.close_sheet()
+        # An HV repack asks too, its note first.
+        calls.clear()
+        card = next(c for c in d._cards if c.item['appid'] == 10)
+        with patch_gui('cli_json', self._cli(calls, {**self.FITS, 'hv': 'hv'})):
+            card.grab.click()
+        self.assertEqual([a[0] for a in calls], ['--repack-page'])
+        from nexus import hypervisor
+        self.assertTrue(self.win.sheet.sub.text().startswith(hypervisor.note('hv')))
+        self.win.sheet.close_sheet()
+
+    def test_deal_card_follows_pipeline_in_place(self):
+        d = self._deals()
+        card = next(c for c in d._cards if c.item['appid'] == 10)
+        ids = [id(c) for c in d._cards]
+        now = time.time()
+        steps = [
+            (self._deal_row(), "Downloading 42% · Download done in about 10 min", "Cancel…"),
+            (self._deal_row(state='paused'), "Paused at 42%", "Resume"),
+            (self._deal_row(done=True, percent=100.0, auto_install=False, state='seeding'),
+             "Downloaded", "Install"),
+            (self._deal_row(done=True, percent=100.0, installed=True, slug='hollow',
+                            installed_at=datetime.fromtimestamp(now - 60).isoformat()),
+             "Ready to play", "Play")]
+        for row, text, chip in steps:
+            d.set_downloads(self._pipeline_data([row], now)['pipeline'])
+            self.assertEqual(card.dl.text(), text)
+            self.assertEqual(None if card.grab.isHidden() else card.grab.text(), chip, text)
+        self.assertEqual([id(c) for c in d._cards], ids)                 # never rebuilt
+        with mock.patch.object(self.win, '_pipeline_action') as act:
+            d.set_downloads(self._pipeline_data(
+                [steps[-1][0]], now)['pipeline'])
+            self.win.downloads.data = self._pipeline_data([steps[-1][0]], now)
+            card.grab.click()
+        self.assertEqual(act.call_args[0][0], 'play')
+        # A day on, the card is gone and the game is in the library.
+        d.set_downloads([], {10})
+        self.assertEqual((card.dl.text(), card.grab.isHidden()), ("In your library", True))
+        d.set_downloads([], set())
+        self.assertEqual((card.dl.text(), card.grab.text()), ("", "Get it"))
+        # Refused for space: Make room… on the chip.
+        started = datetime.fromtimestamp(now - 120).isoformat()
+        d.set_downloads(self._pipeline_data([self._deal_row(
+            done=True, percent=100.0, install_started=started,
+            install_failed=datetime.fromtimestamp(now - 60).isoformat(),
+            install_failed_reason='disk')], now)['pipeline'])
+        self.assertEqual((card.dl.text(), card.grab.text()),
+                         ("Not enough space to install", "Make room…"))
+
+    def test_get_it_again_and_busy_counts_only_deals(self):
+        d = self._deals()
+        card = next(c for c in d._cards if c.item['appid'] == 10)
+        now = time.time()
+        ready = self._deal_row(done=True, percent=100.0, installed=True,
+                               installed_at=datetime.fromtimestamp(now - 60).isoformat())
+        d.set_downloads(self._pipeline_data([ready], now)['pipeline'])
+        self.assertEqual(card.dl.text(), "Ready to play")
+        # Got again while the old Ready card is still there: Starting… wins.
+        d.mark_pending('slug:hollow-knight-silksong', 'b' * 40)
+        self.assertEqual(card.dl.text(), "Starting…")
+        d.set_downloads(self._pipeline_data([ready], now)['pipeline'])
+        self.assertEqual(card.dl.text(), "Starting…")
+        new = self._deal_row(hash='b' * 40)
+        d.set_downloads(self._pipeline_data([ready, new], now)['pipeline'])
+        self.assertEqual(card.dl.text(), "Downloading 42% · Download done in about 10 min")
+        self.assertFalse(d._pending)
+        self.assertTrue(d.busy())
+        # A download no deal shows keeps nothing busy.
+        other = self._deal_row(hash='c' * 40, appid='999', slug='other-game')
+        d.set_downloads(self._pipeline_data([other], now)['pipeline'])
+        self.assertFalse(d.busy())
+        # A failed install with a log offers Show log.
+        d.has_log = lambda c: True
+        started = datetime.fromtimestamp(now - 120).isoformat()
+        d.set_downloads(self._pipeline_data([self._deal_row(
+            done=True, percent=100.0, install_started=started,
+            install_failed=datetime.fromtimestamp(now - 60).isoformat())], now)['pipeline'])
+        self.assertIn("Show log", [t for t, _g, _f in card.repack_items()])
+
+    def test_catalogue_row_follows_by_slug(self):
+        d = self.win.dealspage
+        d.results.set_rows({'rows': [{'slug': 'tin-harbour', 'title': 'Tin Harbour'}],
+                            'total': 1}, {}, None, '')
+        d.results.set_statuses(d.status_for)
+        row = d.results.rows[0]
+        self.assertEqual(row.btn.text(), "Get it")
+        asked = []
+        with patch_gui('cli_json', lambda a, cb, *_x, **_k: asked.append(a)):
+            row.btn.click()
+        self.assertEqual(asked, [['--repack-page', 'tin-harbour', '--json']])
+        self.assertEqual(row.state.text(), "Starting…")
+        d.set_downloads(self._pipeline_data([self._deal_row(
+            slug='tin-harbour', appid=None, title='Tin Harbour')])['pipeline'])
+        self.assertEqual(row.state.text(), "Downloading 42% · Download done in about 10 min")
+        self.assertEqual(row.btn.text(), "Cancel…")
+        self.assertFalse(row.bar.isHidden())
+        self.assertFalse(d._pending)                   # its card came: Starting… is done
+        # Installed: the card's slug is the library's now; repack_slug keeps the row.
+        now = time.time()
+        d.set_downloads(self._pipeline_data([self._deal_row(
+            slug='tin-harbour-lib', repack_slug='tin-harbour', appid=None, done=True,
+            percent=100.0, installed=True,
+            installed_at=datetime.fromtimestamp(now - 60).isoformat())], now)['pipeline'])
+        self.assertEqual((row.state.text(), row.btn.text()), ("Ready to play", "Play"))
+        # A day on (the card gone), the row's "In Nexus" mark says the rest.
+        d.results.set_rows({'rows': [{'slug': 'tin-harbour', 'title': 'Tin Harbour',
+                                      'marks': ['nexus']}], 'total': 1}, {}, None, '')
+        d.set_downloads([], set())
+        row = d.results.rows[0]
+        self.assertEqual((row.state.text(), row.btn.isHidden()), ("In your library", True))
+
+    def test_catalogue_panel_get_it_asks_first_for_hv(self):
+        d = self.win.dealspage
+        d.results.set_rows({'rows': [{'slug': 'tin-harbour', 'title': 'Tin Harbour',
+                                      'hv': 'hv'}], 'total': 1}, {}, None, '')
+        row = d.results.rows[0]
+        page = {**self.FITS, 'hv': 'hv'}
+        row.set_page(page)
+        go = next(b for b in row.panel.findChildren(QPushButton) if b.text() == "Get it")
+        calls = []
+        with patch_gui('cli_json', self._cli(calls, page)):
+            go.click()
+        self.assertEqual([a[0] for a in calls], ['--repack-page'])     # asked, nothing grabbed
+        self.assertTrue(self.win.sheet.isVisible())
+        self.win.sheet.close_sheet()
+
+    def test_get_it_cancel_keeps_the_data(self):
+        d = self._deals()
+        data = self._pipeline_data([self._deal_row()])
+        self.win.downloads.data = data
+        d.set_downloads(data['pipeline'])
+        card = next(c for c in d._cards if c.item['appid'] == 10)
+        self.assertIn("Cancel…", [t for t, _g, _f in card.repack_items()])
+        self.assertNotIn("Get it", [t for t, _g, _f in card.repack_items()])
+        sent = []
+        with patch_gui('cli_json', lambda a, cb, *_x, **_k: sent.append(a)):
+            next(f for t, _g, f in card.repack_items() if t == "Cancel…")()
+            self.assertTrue(self.win.sheet.isVisible())
+            rows = [b for b in self.win.sheet.findChildren(QPushButton)
+                    if b.objectName() == 'SheetRow']
+            self.assertEqual([r.full for r in rows],
+                             ["Keep downloading", "Cancel, keep the files"])
+            self.assertIs(QApplication.focusWidget(), rows[0])
+            rows[1].click()
+        self.assertEqual(sent, [['--torrent-remove', 'a' * 40, '--json']])   # no --delete-data
+
+    def test_get_it_polls_fast_on_deals(self):
+        w = self.win
+        d = self._deals()
+        data = {**self._pipeline_data([self._deal_row()]), 'configured': True}
+        with mock.patch.object(d, 'load_catalogue'), mock.patch.object(d, 'refresh'):
+            w.go(w.DEALS)
+        with patch_gui('cli_json', lambda a, cb, *_x, **_k: cb(data, None)):
+            w._torrent_polling = False
+            w._poll_torrents()
+        self.assertEqual(w._torrent_timer.interval(), 2000)
+        card = next(c for c in d._cards if c.item['appid'] == 10)
+        self.assertEqual(card.dl.text(), "Downloading 42% · Download done in about 10 min")
+        # Paused: nothing moves, the usual pace.
+        data = {**self._pipeline_data([self._deal_row(state='paused')]), 'configured': True}
+        with patch_gui('cli_json', lambda a, cb, *_x, **_k: cb(data, None)):
+            w._torrent_polling = False
+            w._poll_torrents()
+        self.assertGreater(w._torrent_timer.interval(), 2000)
 
     def _pipeline_data(self, rows, now=None):
         """`--torrents --all --json` as the CLI builds it (w-93's cards)."""
@@ -1254,6 +1566,18 @@ class Window(unittest.TestCase):
         self.assertEqual({k: v for k, v in saved[-1].items() if k[0] == 'alerts'},
                          {('alerts', 'proton'): False, ('alerts', 'sale_min_cut'): 50})
 
+    def test_free_alert_switch_saves_alerts_free(self):
+        st = self.win.settings
+        saved = []
+        with patch_gui('save_config', saved.append), \
+                patch_gui('load_config', return_value={}):
+            st.load()
+            self.assertFalse(st.al_free.isChecked())                # off by default
+            self.assertEqual(saved, [])
+            st.al_free.setChecked(True)
+        self.assertEqual({k: v for k, v in saved[-1].items() if k[0] == 'alerts'},
+                         {('alerts', 'free'): True})
+
     @linux_features
     def test_agent_switch_asks_before_turning_on(self):
         st = self.win.settings
@@ -1507,6 +1831,25 @@ class Window(unittest.TestCase):
             w._alerts_checked({'alerts': alerts}, '')
             w.show()
         self.assertEqual(said, ["Nexus", "Nexus"])
+
+    def test_free_alert_toast_has_a_free_action(self):
+        w = self.win
+        w.config = {**w.config, 'gamedb_enabled': True}
+        w.dealspage.set_gamedb(True)
+        w.dealspage._section = 'deals'
+        w.show()
+        toasts = []
+        one = {'kind': 'free', 'title': 'Epic One', 'text': 'New free game on Epic: Epic One'}
+        with mock.patch.object(w, 'toast', lambda *a: toasts.append(a)):
+            w._alerts_checked({'alerts': [one]}, '')
+            w._alerts_checked({'alerts': [one, one, one, one]}, '')
+        self.assertEqual(toasts[0][0], "New free game on Epic: Epic One.")
+        self.assertEqual(toasts[1][0],
+                         "4 new free games to claim: Epic One, Epic One, Epic One…")
+        self.assertEqual([t for t, _fn in toasts[0][2]], ["Free"])
+        with patch_gui('cli_json', lambda *a, **k: None):
+            toasts[0][2][0][1]()                                  # the action
+        self.assertEqual((w.current(), w.dealspage.section()), (w.DEALS, 'free'))
 
     def test_facts_fill_skips_with_an_agent_or_a_game(self):
         from nexus import instance
@@ -5007,7 +5350,7 @@ class Window(unittest.TestCase):
         w.config = {**w.config, 'news': False, 'gamedb_enabled': False, 'repacks': False}
         w._sync_theatre_tabs()
         th = w.theatre
-        self.assertTrue(th.tabs.item('discover').isHidden())
+        self.assertFalse(th.tabs.item('discover').isHidden())      # Free to claim is always there
         self.assertTrue(th.tabs.item('downloads').isHidden())
         w.config = {**w.config, 'gamedb_enabled': True, 'repacks': True}
         w._sync_theatre_tabs()
@@ -5312,7 +5655,9 @@ class Window(unittest.TestCase):
             w.theatre.tabs.set_current('home', emit=True)
             w.config = {**w.config, 'news': False, 'gamedb_enabled': False}
             w.theatre.tabs.set_current('discover', emit=True)
-            self.assertEqual((nr.call_count, dr.call_count), (1, 1))       # off: nothing fetched
+            # News off: not fetched. The Deals page is always asked now (Free
+            # needs no Game-db); it skips Game-db itself while that is off.
+            self.assertEqual((nr.call_count, dr.call_count), (1, 2))
         w.set_theatre(False)
 
     def test_theatre_reader_steps_b_order_and_options(self):
@@ -5367,13 +5712,124 @@ class Window(unittest.TestCase):
             w.dealspage.res = self.DEALS
             w.config = {**w.config, 'repacks': True}
             self.assertEqual(rows(self.DEALS['summary']['wishlist'][0]),
-                             ["Open in Steam · leaves Theatre", "Grab the FitGirl repack"])
+                             ["Open in Steam · leaves Theatre", "Get it", "Download only",
+                              "Not this repack"])
+            # Get it pressed: Starting… on its Discover card and in the sheet.
+            w.dealspage.mark_pending('slug:on-sale')
+            self.assertEqual(rows(self.DEALS['summary']['wishlist'][0]),
+                             ["Open in Steam · leaves Theatre", "Not this repack"])
+            self.assertEqual(ch.call_args[1]['sub'], "Starting…")
+            w.config = {**w.config, 'news': True, 'gamedb_enabled': True}
+            w._feed_theatre_discover()                 # Theatre opens: no poll needed
+            card = next(c for c in w.theatre.discover.cards if c.item.get('appid') == 5)
+            self.assertEqual(card.facts.text(), "Starting…")
+            w.dealspage.clear_pending('slug:on-sale')
+            rows(self.DEALS['summary']['wishlist'][0])
             self.assertEqual(ch.call_args[1]['sub'], "-50% · $10")
             owned = self.DEALS['summary']['wishlist'][2]                     # appid 1: in the library
             self.assertEqual(rows(owned), ["Open in Steam · leaves Theatre", "Show game"])
             w.config = {**w.config, 'repacks': False}
             self.assertEqual(rows(self.DEALS['summary']['wishlist'][0]),
                              ["Open in Steam · leaves Theatre"])
+        w.set_theatre(False)
+
+    def test_theatre_deal_sheet_offers_get_it_and_card_actions(self):
+        """w-193: Get it from the couch; once on its way, its card's actions."""
+        from nexus import pipeline
+        w = self.win
+        w.activateWindow()
+        w.set_theatre(True)
+        w.config = {**w.config, 'repacks': True}
+        w.dealspage.res = self.DEALS
+        item = self.DEALS['summary']['wishlist'][0]                    # appid 5, 'on-sale'
+        asked = []
+        with patch_gui('cli_json', lambda a, cb, *_x, **_k: asked.append(a)):
+            w._theatre_deal(item, 'deal')
+            rows = [b for b in w.theatre_sheet.findChildren(QPushButton)
+                    if b.objectName() == 'SheetRow' and not b.isHidden()]
+            next(b for b in rows if b.full == "Get it").click()
+            QApplication.processEvents()
+        self.assertEqual(asked, [['--repack-page', 'on-sale', '--json']])
+        row = {'hash': 'c' * 40, 'title': 'On sale repack', 'slug': 'on-sale', 'appid': '5',
+               'tracked': True, 'auto_install': True, 'percent': 30.0, 'done': False,
+               'state': 'downloading', 'rate': 1 << 20, 'eta': 600, 'size': 5 << 30}
+        cards = pipeline.cards([row], {}, time.time(), set())
+        w.downloads.data = {'torrents': [row], 'pipeline': cards, 'drives': []}
+        w._feed_deal_statuses()
+        self._discover(w)                          # a rebuilt shelf keeps the statuses
+        card = next(c for c in w.theatre.discover.cards if c.item.get('appid') == 5)
+        self.assertTrue(card.facts.text().startswith("Downloading 30% · "))
+        with mock.patch.object(w.theatre_sheet, 'choose') as ch:
+            w._theatre_deal(item, 'deal')
+        self.assertEqual([x[0] for x in ch.call_args[0][1]],
+                         ["Open in Steam · leaves Theatre", "Pause", "Cancel…",
+                          "Not this repack"])
+        self.assertEqual(ch.call_args[1]['sub'], card.facts.text())
+        sent = []
+        with patch_gui('cli_json', lambda a, cb, *_x, **_k: sent.append(a)):
+            ch.call_args[0][1][1][2]()                                  # Pause
+        self.assertEqual(sent, [['--torrent-pause', 'c' * 40, '--json']])
+        # Its card gone: the facts line is the price again.
+        w.downloads.data = {'torrents': [], 'pipeline': [], 'drives': []}
+        w._feed_deal_statuses()
+        self.assertEqual(card.facts.text(), "$10")
+        w.set_theatre(False)
+
+    FREE_ITEM = {'id': 7, 'title': 'Free Quest', 'store': 'epic', 'stores': ['epic'],
+                 'store_label': 'Epic', 'worth': '$19.99', 'image': None,
+                 'url': 'https://www.gamerpower.com/open/7', 'ends_at': None}
+
+    def test_discover_free_shelf_without_gamedb(self):
+        from nexus.gui import theatre_discover as TD
+        ctx = {'news_on': False, 'gamedb_on': False, 'free': [self.FREE_ITEM]}
+        self.assertEqual([(t, k, [i['title'] for i in items])
+                          for t, k, items in TD.shelves([], {}, ctx)],
+                         [("Free on Epic", 'free', ["Free Quest"])])
+        steam = {**self.FREE_ITEM, 'id': 8, 'title': 'Steam Thing', 'store': 'steam',
+                 'stores': ['steam']}
+        both = {**ctx, 'free': [steam, self.FREE_ITEM]}         # w-200: a shelf per store
+        self.assertEqual([(t, [i['title'] for i in items])
+                          for t, _k, items in TD.shelves([], {}, both)],
+                         [("Free on Epic", ["Free Quest"]), ("Free on Steam", ["Steam Thing"])])
+        self.assertEqual([t for t, _k, _i in TD.shelves([], {}, {**both,
+                                                                 'free_services': ['steam']})],
+                         ["Free on Steam"])
+        self.assertEqual(TD.shelves([], {}, {**ctx, 'free': []}), [])
+        w = self.win
+        w.activateWindow()
+        w.set_theatre(True)
+        w.dealspage.free_res = {'items': [self.FREE_ITEM], 'fetched_at': None, 'stale': False,
+                                'error': None}
+        w.dealspage._free_loaded = True
+        d, shelves = self._discover(w, news=[], deals={}, gamedb_enabled=False)
+        self.assertEqual(shelves(), [("Free on Epic", ["Free Quest"])])
+        card = d.cards[0]
+        self.assertEqual((card.kind, card.facts.text()), ('free', ""))
+        self.assertEqual(card.art.top_left, [("Epic", 'accent')])
+        w.dealspage.free_res = {}
+        w.set_theatre(False)
+
+    def test_pad_A_on_free_opens_claim_sheet(self):
+        w = self.win
+        w.activateWindow()
+        w.set_theatre(True)
+        item = {**self.FREE_ITEM, 'ends_at': time.time() + 2 * 86400 + 600}
+        w.dealspage.free_res = {'items': [item], 'fetched_at': None, 'stale': False,
+                                'error': None}
+        w.dealspage._free_loaded = True
+        d, _ = self._discover(w, news=[], deals={}, gamedb_enabled=False)
+        card = d.cards[0]
+        with mock.patch.object(w.theatre_sheet, 'choose') as ch:
+            card.activated.emit(card)                                 # A
+        title, rows = ch.call_args[0][0], ch.call_args[0][1]
+        self.assertEqual(title, "Free Quest")
+        self.assertEqual([r[0] for r in rows], ["Claim on Epic · leaves Theatre"])
+        self.assertEqual(ch.call_args[1]['sub'], "ends in 2d")
+        opened = []
+        with mock.patch.object(w.dealspage, '_open', opened.append):
+            rows[0][2]()
+        self.assertEqual(opened, ['https://www.gamerpower.com/open/7'])
+        w.dealspage.free_res = {}
         w.set_theatre(False)
 
     def test_theatre_library_sort_filter_and_group(self):
@@ -6378,6 +6834,7 @@ class Deals(unittest.TestCase):
         w = self.win
         w.resize(width, 850)
         d = w.dealspage
+        d.set_gamedb(True)                # the Game-db sections (Free alone is tested below)
         d._section, d._view, d._filter, d._sort, d._hide_owned, d._query = (
             'deals', 'home', 'sale', 'best', False, '')
         d.set_taste(list(taste))
@@ -6388,6 +6845,66 @@ class Deals(unittest.TestCase):
         d._render()
         QApplication.processEvents()
         return d
+
+    # ---- w-191: Free, with and without Game-db ----
+    def _free_win(self, gamedb_on):
+        w = self.win
+        w.config = {**w.config, 'gamedb_enabled': gamedb_on}
+        d = w.dealspage
+        d._free_loaded, d._free_busy = True, False
+        d.free_res = {'items': [{'id': 1, 'title': 'Epic One', 'store': 'epic',
+                                 'stores': ['epic'], 'store_label': 'Epic', 'worth': None,
+                                 'image': None, 'url': 'https://www.gamerpower.com/open/1',
+                                 'ends_at': None}],
+                      'fetched_at': time.time(), 'stale': False, 'error': None}
+        return d
+
+    def test_deals_tab_shows_free_only_without_gamedb(self):
+        d = self._free_win(True)
+        d.set_gamedb(True)
+        d._section = 'upcoming'
+        calls = []
+        self.win.config['gamedb_enabled'] = False
+        with mock.patch.object(d, 'load_catalogue'), \
+                patch_gui('cli_json', lambda args, cb, *_a: calls.append(args)):
+            self.win._sync_deals()
+            self.assertFalse(self.win.nav[self.win.DEALS].isHidden())     # always there
+            self.win.go(self.win.DEALS)
+            QApplication.processEvents()
+            d.refresh(force=True)
+        self.assertEqual(d.section(), 'free')
+        seg = d.seg
+        self.assertTrue(seg.item('free').isVisibleTo(d.tabs))
+        for k in ('deals', 'upcoming', 'backlog'):
+            self.assertFalse(seg.item(k).isVisibleTo(d.tabs), k)
+        self.assertFalse(d.connect_line.isHidden())
+        self.assertIn("need Game-db", d.connect_line.findChild(QLabel).text())
+        self.assertEqual([a for a in calls if '--gamedb' in a], [])       # Game-db is not asked
+        self.assertIn(['--freebies', '--json', '--refresh'], calls)
+        self.assertEqual([c.item['id'] for c in d._cards], [1])
+        got = []
+        d.open_settings.connect(lambda: got.append(1))
+        d.connect_btn.click()
+        self.assertEqual(got, [1])
+        self.win.config['gamedb_enabled'] = True
+        self.win._sync_deals()
+        self.assertEqual(d.section(), 'upcoming')                          # what you had
+        self.assertTrue(seg.item('deals').isVisibleTo(d.tabs))
+        self.assertTrue(d.connect_line.isHidden())
+
+    def test_section_restored_to_free_when_gamedb_off(self):
+        d = self._free_win(True)
+        d.set_gamedb(True)
+        d.prefs.deals_state = {}
+        d._section = 'upcoming'
+        saved = []
+        with mock.patch.object(d.prefs, 'save', lambda: saved.append(dict(d.prefs.deals_state))):
+            d.set_gamedb(False)
+            self.assertEqual(d.section(), 'free')
+            d._toggle_service('gog')                       # any save while Game-db is off
+            self.assertEqual(saved[-1]['section'], 'upcoming')    # the real one is kept
+            d.set_gamedb(True)
+        self.assertEqual(d.section(), 'upcoming')
 
     # ---- slice 4: the home ----
     def test_home_shows_for_you_chips_and_shelves(self):
@@ -6529,7 +7046,7 @@ class Deals(unittest.TestCase):
         self.assertEqual(asked, [['--repack-page', 'lantern-keeper-2', '--json']])
         self.assertIsNotNone(d.results.rows[1].panel)
         texts = [b.text() for b in d.results.rows[1].panel.findChildren(QPushButton)]
-        self.assertEqual(texts, ["Grab — install when it's done", "Download only", "Open page"])
+        self.assertEqual(texts, ["Get it", "Download only", "Open page"])
         self.assertTrue(d.back())
         self.assertEqual(d.view(), 'home')
 
@@ -9247,6 +9764,450 @@ class HomeCustomise(unittest.TestCase):
         self.assertFalse(p.rail_undo.isEnabled())
         p.set_can_undo(True)
         self.assertTrue(p.btn_undo.isEnabled() and p.rail_undo.isEnabled())
+
+
+@unittest.skipIf(nx is None, "PyQt6 not available")
+class MakeRoomSheet(unittest.TestCase):
+    """Make room before an install (w-192): the sheet from `--make-room`,
+    the uninstall chain (one job at a time, stops on a failure) and the
+    question once there's room. No job ever runs: submit is recorded."""
+    setUpClass = classmethod(Window.setUpClass.__func__)
+    tearDownClass = classmethod(Window.tearDownClass.__func__)
+    setUp_window = Window.setUp
+    tearDown = Window.tearDown
+    _pipeline_data = Window._pipeline_data
+    GB = 1 << 30
+
+    def setUp(self):
+        self.setUp_window()
+        self.submitted = []
+        self.win.jobs.submit = lambda job: self.submitted.append(job) or job
+        self.calls = []
+        self.answers = []
+        def cli(a, cb, *_x, **_k):             # only --make-room answers; the rest wait
+            if a[0] == '--make-room':
+                self.calls.append(a)
+                cb(self.answers.pop(0), None)
+        p = patch_gui('cli_json', cli)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def row(self, slug, gb, why=None, saves='found', pick=False, last='2025-01-01T00:00:00'):
+        return {'slug': slug, 'title': slug.title(), 'bytes': gb * self.GB, 'last_played': last,
+                'saves': saves, 'why': why, 'pick': pick}
+
+    def answer(self, free=10, rows=None, need=12):
+        rows = rows if rows is not None else [
+            self.row('alpha', 8, pick=True), self.row('beta', 6, pick=True),
+            self.row('gamma', 20, why='no saves', saves='none'),
+            self.row('delta', 30, why='in use')]
+        return {'drives': [{'drive': '1', 'mount': '/games', 'path': '/games',
+                            'need': need * self.GB, 'free': free * self.GB, 'of': [0], 'rows': rows,
+                            'picks': [r['slug'] for r in rows if r['pick']],
+                            'freed': 0, 'uncovered': 0}]}
+
+    def m(self):
+        return self.win._modal()
+
+    def panel(self):
+        p = self.win.room.panel
+        self.assertTrue(p is not None and p.isVisible(), self.m().title.text())
+        return p
+
+    def tiles(self):
+        """slug -> tile, in the picker or the progress."""
+        return self.panel().tiles
+
+    def tile(self, slug):
+        return self.tiles()[slug]
+
+    def click(self, text):
+        """A modal button by its text's start, else a tile by its title."""
+        m = self.m()
+        b = next((b for b in (m.primary, m.btn_cancel, m.btn_extra)
+                  if b.isVisible() and b.text().replace('&&', '&').startswith(text)), None)
+        if b is None and self.win.room.panel is not None:
+            b = next((t for t in self.win.room.panel.tiles.values()
+                      if t.full.startswith(text)), None)
+        self.assertIsNotNone(b, (m.title.text(), m.primary.text(), m.btn_cancel.text()))
+        b.click()
+        QApplication.processEvents()
+
+    def said(self):
+        m = self.m()
+        return " ".join(lb.text() for lb in [m.title, m.sub, m.note]
+                        + m.findChildren(QLabel, "ModalText") if not lb.isHidden())
+
+    def sheet_rows(self):
+        """The Grab sheet's rows' whole texts (an entry point; still a sheet)."""
+        return [b.full for b in self.win.sheet.findChildren(QPushButton)
+                if b.objectName() == 'SheetRow' and not b.isHidden()]
+
+    def sections(self):
+        return [lb.text() for lb in self.panel().findChildren(QLabel, "SheetSection")
+                if lb.text()]
+
+    def open(self, then=None, title=''):
+        self.answers.append(self.answer())
+        self.win.game('steam-1')['playing'] = True
+        self.win.room.open([{'path': '/games/new', 'short_by': 10 * self.GB,
+                             'incoming': 30 * self.GB}], then, title=title)
+        QApplication.processEvents()
+
+    def finish(self, state='done'):
+        job = self.submitted[-1]
+        job.state, job.step = state, "Done" if state == 'done' else "Failed (exit 1)"
+        self.win.room._job_finished(job)        # (the window's own _job_done wants a real job)
+        QApplication.processEvents()
+
+    def toasts(self):
+        p = mock.patch.object(self.win, 'toast')
+        t = p.start()
+        self.addCleanup(p.stop)
+        return t
+
+    def test_picks_ticked_no_saves_unticked(self):
+        toast = self.toasts()
+        self.open(title="Big Game")
+        args = self.calls[0]
+        # the shortfall plus the margin (a tenth of 30 GiB beats 2 GiB)
+        self.assertEqual(args[:2], ['--make-room', f"/games/new={13 * self.GB}"])
+        self.assertIn('steam-1', args[args.index('--keep') + 1].split(','))
+        self.assertEqual(self.win.room.ticks, {'alpha', 'beta'})
+        m = self.m()
+        self.assertEqual(m.title.text(), "Make room for Big Game")
+        self.assertTrue(m.sub.text().startswith("On /games · least recently played first"))
+        self.assertEqual(m.note.text(),
+                         "Saves are backed up before each game goes. Snapshots are kept.")
+        self.assertEqual((m.btn_cancel.text(), m.primary.text()),
+                         ("Not now", "Remove 2 games · 15.0 GB"))
+        self.assertFalse(m.primary.icon().isNull())             # the board's trash
+        self.assertIs(QApplication.focusWidget(), self.tile('alpha'))   # never on Remove
+        self.assertTrue(self.tile('alpha').full.startswith("Alpha · 8.6 GB · played"))
+        self.assertEqual(self.tile('gamma').full,
+                         "Gamma · 21.5 GB · played 1y ago · no saves found")
+        self.assertEqual(self.tile('delta').full, "Delta · 32.2 GB · played 1y ago · in use")
+        self.click("Gamma")                                     # ticked by hand only
+        self.assertEqual(self.win.room.ticks, {'alpha', 'beta', 'gamma'})
+        self.assertEqual(m.primary.text(), "Remove 3 games · 36.5 GB")
+        self.click("Delta")                                     # in use: never
+        self.assertNotIn('delta', self.win.room.ticks)
+        self.assertEqual(toast.call_args[0][0], "That game can't go now.")
+        for slug in ('alpha', 'beta', 'gamma'):
+            self.click(slug.title())
+        self.assertEqual(m.primary.text(), "Remove")
+        self.assertFalse(m.primary.isEnabled())                 # nothing ticked
+        self.assertEqual(self.submitted, [])
+
+    def test_picker_sections_ticks_and_locked_tiles(self):
+        self.open()
+        self.assertEqual(self.sections(), ["TICKED FOR YOU", "ALSO ON /GAMES", "CAN'T GO NOW"])
+        t = self.tiles()
+        self.assertEqual(list(t), ['alpha', 'beta', 'gamma', 'delta'])
+        self.assertEqual([t[s].on for s in t], [True, True, False, False])
+        self.assertEqual([t[s].locked for s in t], [False, False, False, True])
+        self.assertEqual([t[s].pill.full for s in t],
+                         ["Saves found", "Saves found", "No saves found", "In use"])
+        self.assertEqual(t['gamma'].pill.property('state'), 'warning')
+        self.assertEqual(t['alpha'].line.text(), "Played 1y ago")
+        # The tiles stay in their section when the ticks change (focus stays).
+        t['gamma'].setFocus()
+        self.click("Gamma")
+        self.assertIs(self.tiles()['gamma'], t['gamma'])
+        self.assertTrue(t['gamma'].on)
+        self.assertIs(QApplication.focusWidget(), t['gamma'])
+
+    def test_grid_fits_the_window_again_on_resize(self):
+        w = self.win
+        self.open()
+        base = self.panel().base_w
+        size = w.size()
+        w.resize(size.width(), 520)
+        for _ in range(3):
+            QApplication.processEvents()
+        small = self.panel().tile_w
+        self.assertLess(small, base)
+        self.assertEqual(self.tile('alpha').cover.art_size()[0], small)
+        w.resize(size.width(), 1000)
+        for _ in range(3):
+            QApplication.processEvents()
+        self.assertEqual(self.panel().tile_w, base)
+
+    def test_meter_numbers(self):
+        self.open(title="Big Game")
+        g = self.panel().gauges['1']
+        self.assertEqual(g.texts(), ["15.0 GB", "freed of 12.9 GB needed", "Enough",
+                                     "Free now 10.7 GB", "Ticked 15.0 GB",
+                                     "Big Game fits here"])
+        shares, mark = g.meter.shares()
+        ax = 24 * 1.08                                   # free 10 + ticked 14 GiB, a little more
+        self.assertAlmostEqual(shares[0], 10 / ax, 3)
+        self.assertAlmostEqual(shares[1], 14 / ax, 3)
+        self.assertAlmostEqual(mark, 22 / ax, 3)          # free + needed (12 GiB)
+        self.click("Alpha")
+        self.assertEqual(g.texts()[:3], ["6.4 GB", "freed of 12.9 GB needed", "Short by 6.4 GB"])
+        self.assertEqual(g.pill.property('state'), 'warning')
+
+    def test_recycle_bin_rows_free_nothing(self):
+        rows = [self.row('binned', 40, why='recycle bin', pick=False),
+                self.row('real', 6, pick=True)]
+        rows[0]['trash'] = True
+        self.answers.append(self.answer(rows=rows))
+        self.win.room.open([{'path': '/games', 'short_by': self.GB, 'incoming': 0}])
+        QApplication.processEvents()
+        self.assertEqual(self.tile('binned').full, "Binned · 42.9 GB · played 1y ago · goes to "
+                         "the Recycle Bin, frees space when emptied")
+        self.assertEqual(self.tile('binned').pill.full, "Recycle Bin")
+        self.assertIn("Binned goes to the Recycle Bin: it frees space only once the bin is "
+                      "emptied", " ".join(lb.text() for lb in
+                                          self.panel().findChildren(QLabel, "ModalSub")))
+        self.click("Binned")
+        self.assertEqual(self.panel().gauges['1'].big.text(), "6.4 GB")     # not 49.4
+        self.assertEqual(self.m().primary.text(), "Remove 2 games · 6.4 GB")
+
+    def test_chain_runs_one_at_a_time_and_stops_on_failure(self):
+        self.open()
+        self.click("Gamma")
+        self.click("Remove 3 games")
+        self.assertEqual([j.argv[-4:] for j in self.submitted],
+                         [['--uninstall', 'alpha', '--yes', '--save-backup']])
+        m = self.m()
+        self.assertEqual(m.title.text(), "Making room")
+        self.assertEqual(m.sub.text(), "Removing 1 of 3 · one game at a time")
+        self.assertTrue(m.primary.isHidden())
+        self.assertEqual(m.btn_cancel.text(), "Hide")
+        self.assertEqual(list(self.tiles()), ['alpha', 'beta', 'gamma'])   # only those going
+        a, b, c = (self.tile(s) for s in ('alpha', 'beta', 'gamma'))
+        self.assertEqual((a.line.text(), a.pill.full, a.step[1]),
+                         ("1 of 3", "Backing up saves", "Backing up saves then removing"))
+        self.assertEqual(c.pill.full, "Waiting")
+        self.assertEqual(self.panel().gauges['1'].pill.full, "0 of 3 done")
+        self.finish('done')
+        self.assertEqual([j.slug for j in self.submitted], ['alpha', 'beta'])
+        self.assertEqual(m.sub.text(), "Removing 2 of 3 · one game at a time")
+        self.assertEqual((a.line.text(), a.pill.full), ("Removed", "Freed"))
+        self.assertEqual(b.pill.full, "Backing up saves")
+        self.assertEqual(self.panel().gauges['1'].texts()[:3],
+                         ["8.6 GB", "freed of 12.9 GB needed", "1 of 3 done"])
+        self.finish('failed')
+        self.assertEqual(len(self.submitted), 2)                # gamma never started
+        self.assertEqual(m.title.text(), "Making room stopped")
+        self.assertIn("Couldn't remove Beta: Failed (exit 1). Nothing else was removed. "
+                      "Alpha was removed first.", self.said())
+        self.assertEqual(m.primary.text(), "Show log")
+        self.assertFalse(self.win.room.busy())
+        self.assertEqual(len(self.calls), 1)                    # no recheck after a failure
+
+    def test_a_pick_that_became_busy_stops_and_a_queued_one_is_adopted(self):
+        from nexus.gui.jobs import Job
+        self.open()
+        # beta's uninstall was already asked for elsewhere: that job is the one
+        argv = [*nx.CLI, '--uninstall', 'beta', '--yes', '--save-backup']
+        theirs = Job(argv, "Uninstalling Beta", 'beta', 'task')
+        with mock.patch.object(self.win.jobs, 'find',
+                               lambda a: theirs if list(a) == argv else None):
+            self.click("Remove 2 games")
+            self.finish('done')                                 # alpha
+            self.assertEqual(len(self.submitted), 1)            # beta not submitted again
+            self.assertIs(self.win.room.job, theirs)
+        # a fresh run: alpha starts playing before its turn
+        self.win.room.job = None
+        self.win.room.queue = []
+        self.submitted.clear()
+        self.m().cancel()
+        self.open()
+        self.win.game('alpha')['playing'] = True
+        self.click("Remove 2 games")
+        self.assertEqual(self.submitted, [])
+        self.assertEqual(self.m().title.text(), "Making room stopped")
+        self.assertIn("Alpha is in use now", self.said())
+
+    def test_space_free_asks_and_does_not_start(self):
+        then = mock.Mock()
+        self.open(then=("Install now", then), title="Big Game")
+        self.click("Remove 2 games")
+        self.finish()
+        self.answers.append(self.answer(free=25))               # gained 15 GiB of 10 short
+        self.finish()
+        m = self.m()
+        self.assertEqual(m.title.text(), "Space is free · Install now")
+        self.assertEqual(m.sub.text(), "26.8 GB free on /games now")
+        self.assertIn("Removed Alpha, Beta. Their saves are backed up; snapshots are kept. "
+                      "Big Game fits now.", self.said())
+        self.assertEqual(m.card.width(), 440)                   # the standard modal
+        self.assertIsNone(self.win.room.panel)
+        then.assert_not_called()
+        self.assertEqual((m.primary.text(), m.btn_cancel.text()), ("Install now", "Not now"))
+        self.click("Install now")
+        then.assert_called_once_with()
+        self.assertFalse(m.isVisible())
+
+    def test_closed_sheet_gets_a_toast_not_the_sheet_again(self):
+        toast = self.toasts()
+        then = mock.Mock()
+        self.open(then=("Install now", then))
+        self.click("Remove 2 games")
+        self.click("Hide")                                      # the user goes elsewhere
+        self.assertFalse(self.m().isVisible())
+        self.finish()
+        self.answers.append(self.answer(free=25))
+        self.finish()
+        self.assertFalse(self.m().isVisible())                  # not reopened
+        text, kind, actions, _ms = toast.call_args[0]
+        self.assertTrue(text.startswith("Space is free · Install now — Removed Alpha, Beta."))
+        self.assertEqual([a[0] for a in actions], ["Install now"])
+        then.assert_not_called()
+
+    def test_still_short_says_so(self):
+        self.open(then=("Install now", mock.Mock()))
+        self.click("Remove 2 games")
+        self.finish()
+        self.answers.append(self.answer(free=14))               # gained 4 of 10
+        self.finish()
+        m = self.m()
+        self.assertEqual(m.title.text(), "Still short by 6.4 GB")
+        self.assertEqual(m.sub.text(), "on /games")
+        self.assertEqual((m.primary.text(), m.btn_cancel.text()), ("Make room…", "Not now"))
+        self.answers.append(self.answer(rows=[]))
+        self.click("Make room…")
+        self.assertEqual(self.calls[-1][1], f"/games={9 * self.GB}")   # 6 short + 3 margin
+        self.assertIn("Nothing Nexus installed on /games can go.",
+                      [lb.text() for lb in self.panel().findChildren(QLabel, "ModalText")])
+        self.assertFalse(m.primary.isEnabled())
+
+    def test_no_drive_says_so(self):
+        toast = self.toasts()
+        self.win.room.open([{'path': None, 'short_by': self.GB, 'incoming': 0}])
+        self.assertEqual(toast.call_args[0][0], "Couldn't tell which drive that is.")
+        self.assertEqual(self.calls, [])
+
+    def test_a_recheck_without_the_drive_is_never_free(self):
+        for gone in ({'drives': []}, None,
+                     {'drives': [{**self.answer()['drives'][0], 'free': None}]}):
+            then = mock.Mock()
+            self.open(then=("Install now", then))
+            self.click("Remove 2 games")
+            self.finish()
+            self.answers.append(gone)
+            self.finish()
+            self.assertEqual(self.m().title.text(), "Still short by 10.7 GB", gone)
+            self.assertIn("Couldn't check the free space again", self.said())
+            then.assert_not_called()
+
+    def test_theatre_pad_reaches_remove(self):
+        from PyQt6.QtCore import QEvent
+        from PyQt6.QtGui import QKeyEvent
+        w = self.win
+        w.set_theatre(True)
+        w.activateWindow()
+        QApplication.processEvents()
+        self.open(title="Big Game")
+        m = w.theatre_modal
+        self.assertTrue(m.isVisible())
+        self.assertIs(self.win.room.panel.scale, m.scale)
+        self.assertIs(QApplication.focusWidget(), self.tile('alpha'))
+        for t in self.tiles().values():        # elided in Theatre's own (larger) type
+            fm = t.pill.text.fontMetrics()
+            self.assertLessEqual(fm.horizontalAdvance(t.pill.text.text()), t.pill.max_w, t.slug)
+            self.assertEqual(t.pill.text.font().pixelSize(), int(round(11 * m.scale)))
+        with mock.patch.object(w.hints, 'isVisible', return_value=True), \
+                mock.patch.object(w.hints, 'show_hints') as shown:
+            w._update_hints()
+        self.assertEqual(shown.call_args[0][0], [('a', 'Untick'),
+                                                 ('y', "Remove 2 games · 15.0 GB"),
+                                                 ('b', "Not now")])
+
+        def key(k):
+            QApplication.sendEvent(QApplication.focusWidget(),
+                                   QKeyEvent(QEvent.Type.KeyPress, k,
+                                             Qt.KeyboardModifier.NoModifier))
+            QApplication.processEvents()
+        key(Qt.Key.Key_Right)                                  # D-pad: 2D over the tiles
+        self.assertIs(QApplication.focusWidget(), self.tile('beta'))
+        QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Space)   # A: untick beta
+        QApplication.processEvents()
+        self.assertEqual(self.win.room.ticks, {'alpha'})
+        for _ in range(8):
+            if QApplication.focusWidget() is m.primary:
+                break
+            key(Qt.Key.Key_Down)
+        if QApplication.focusWidget() is not m.primary:
+            key(Qt.Key.Key_Right)
+        self.assertIs(QApplication.focusWidget(), m.primary)
+        self.assertEqual(m.primary.text(), "Remove 1 game · 8.6 GB")
+        with mock.patch.object(w.hints, 'isVisible', return_value=True), \
+                mock.patch.object(w.hints, 'show_hints') as shown:
+            w._update_hints()                                  # on Remove: Y still says so
+        self.assertEqual(shown.call_args[0][0], [('a', 'Select'),
+                                                 ('y', "Remove 1 game · 8.6 GB"),
+                                                 ('b', "Not now")])
+        w._pad_action('search')                                # Y: Remove
+        self.assertEqual([j.slug for j in self.submitted], ['alpha'])
+        self.assertEqual(m.title.text(), "Making room")
+
+    def test_forecast_row_and_disk_card_open_it(self):
+        w = self.win
+        dl = w.downloads
+        w.go(w.DOWNLOADS)
+        now = time.time()
+        h = 'd' * 40
+        rows = [{'hash': h, 'name': 'Big Game', 'title': 'Big Game', 'percent': 100.0,
+                 'done': True, 'state': 'seeding', 'tracked': True, 'auto_install': True,
+                 'size': 5 << 30, 'installed': False, 'path': '/dl/Big Game',
+                 'original_bytes': 40 << 30, 'repack_bytes': 5 << 30,
+                 'install_started': datetime.fromtimestamp(now - 100).isoformat(),
+                 'install_failed': datetime.fromtimestamp(now - 50).isoformat(),
+                 'install_failed_reason': 'disk'}]
+        from nexus import pipeline
+        cards = pipeline.cards(rows, {}, now, set(), drive_ids={'install': '7'})
+        drives = pipeline.forecast(cards, [{'id': '7', 'mount': '/games', 'free': 10 << 30,
+                                            'total': 100 << 30}])
+        dl.set_data({**self._pipeline_data(rows, now), 'pipeline': cards, 'drives': drives})
+        QApplication.processEvents()
+        card = dl.cards[f'torrent:{h}']
+        self.assertEqual(card.step.text(), "Not enough space to install")
+        self.assertEqual(card.btns['room'].text(), "Make room…")
+        room = dl.forecast.rows['7'][3]
+        self.assertFalse(room.isHidden())
+        with mock.patch.object(w.room, 'open') as opened, \
+                mock.patch('pathlib.Path.is_dir', return_value=True):
+            room.click()
+            needs, then = opened.call_args[0]
+            self.assertEqual(needs, [{'path': '/games', 'short_by': 30 << 30,
+                                      'incoming': 40 << 30}])
+            self.assertEqual(then()[0], "Install now")       # asked after the removals
+            dl.data = {**dl.data, 'pipeline': []}
+            self.assertIsNone(then())                       # no refusal left: no question
+            dl.set_data({**self._pipeline_data(rows, now), 'pipeline': cards,
+                         'drives': drives})
+            card.btns['room'].click()
+            needs, then = opened.call_args[0]
+            self.assertEqual((needs[0]['path'], needs[0]['short_by'], then[0]),
+                             ('/games', 30 << 30, "Install now"))
+            with mock.patch.object(w, '_install_download') as inst:
+                then[1]()
+            self.assertEqual(inst.call_args[0][0]['hash'], h)
+
+    def test_grab_sheet_offers_it(self):
+        page = {'title': 'Test Game', 'repack_size': '10 GB', 'original_size': '30 GB',
+                'size_bytes': 10 * 10**9, 'original_bytes': 30 * 10**9, 'magnets': 1,
+                'client': 'transmission', 'dest': '/dl/x', 'free_bytes': 50 * 10**9,
+                'dest_drive': '1', 'dest_mount': '/dl', 'install_dest': '/games/x',
+                'install_free': 20 * 10**9, 'install_drive': '2', 'install_mount': '/games',
+                'committed': {'2': 5 * 10**9}}
+        item, match = {'title': 'Test Game', 'appid': 10}, {'slug': 'test-game'}
+        self.win._grab_sheet(item, match, page, None)
+        self.assertIn("Make room for it…", self.sheet_rows())
+        with mock.patch.object(self.win.room, 'open') as opened:
+            next(b for b in self.win.sheet.findChildren(QPushButton)
+                 if b.objectName() == 'SheetRow' and b.full == "Make room for it…").click()
+        needs, then = opened.call_args[0]
+        self.assertEqual(needs, [{'path': '/games', 'short_by': 15 * 10**9,
+                                  'incoming': 30 * 10**9}])
+        self.assertEqual(then[0], "Get it now")
+        # Room enough: no row.
+        self.win._grab_sheet(item, match, {**page, 'install_free': 500 * 10**9}, None)
+        self.assertNotIn("Make room for it…", self.sheet_rows())
 
 
 def tearDownModule():

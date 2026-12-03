@@ -15,9 +15,30 @@ UA = f"nexus/{__version__} (+https://github.com/cyberpunk89/nexus-launcher)"
 
 
 class NetError(Exception):
-    def __init__(self, message: str = '', status: int | None = None):
+    def __init__(self, message: str = '', status: int | None = None,
+                 retry_after: float | None = None):
         super().__init__(message)
         self.status = status               # the HTTP status, when there was one
+        self.retry_after = retry_after     # seconds the server asked us to wait, if it did
+
+
+def retry_after(headers, now: float | None = None) -> float | None:
+    """Seconds from a Retry-After header (a number, or an HTTP date); None
+    without a usable one."""
+    try:
+        value = str(headers.get('Retry-After') or '').strip() if headers else ''
+    except AttributeError:
+        return None
+    if not value:
+        return None
+    if value.isdigit():
+        return float(value)
+    try:
+        from email.utils import parsedate_to_datetime
+        when = parsedate_to_datetime(value).timestamp()
+    except (TypeError, ValueError, IndexError):
+        return None
+    return max(0.0, when - (time.time() if now is None else now))
 
 
 def errors() -> tuple:
@@ -133,7 +154,8 @@ def get(url: str, timeout: float = 20, headers: dict | None = None,
         with _open(_request(url, headers), timeout) as r:
             data = r.read(limit + 1)
     except errors() as e:
-        raise NetError(f"{url}: {getattr(e, 'reason', e)}", getattr(e, 'code', None)) from None
+        raise NetError(f"{url}: {getattr(e, 'reason', e)}", getattr(e, 'code', None),
+                       retry_after(getattr(e, 'headers', None))) from None
     if len(data) > limit:
         raise NetError(f"{url}: response larger than {limit} bytes")
     return data

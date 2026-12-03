@@ -315,6 +315,8 @@ class ControllerMixin:
                     modal.type_with(self.theatre.search if self._theatre else self.desk_search)
             elif act == 'search' and kb is not modal:
                 kb.type(' ')
+            elif act == 'search' and self.room.picking():   # Make room (w-192): Y removes
+                modal._submit()
             self._update_hints()
             return
         if act in ('start', 'quick'):
@@ -736,6 +738,14 @@ class ControllerMixin:
             elif isinstance(f, FriendToggle):          # Play together (w-83): A ticks
                 self.hints.show_hints([('a', 'Remove' if f.isChecked() else 'Add'),
                                        ('b', 'Cancel')])
+            elif self.room.picking():                  # Make room (w-192): A ticks, Y removes
+                tile = isinstance(f, RoomTile)
+                self.hints.show_hints(
+                    [('a', ("Can't go" if f.locked else 'Untick' if f.on else 'Tick')
+                      if tile else 'Select')]
+                    + ([('y', modal.primary.text().replace('&&', '&'))]
+                       if modal.primary.isVisible() and modal.primary.isEnabled() else [])
+                    + [('b', modal.btn_cancel.text())])
             else:
                 self.hints.show_hints([('a', 'Type' if f is not None and f is modal.field
                                         else 'Select'), ('b', 'Cancel')])
@@ -856,6 +866,7 @@ from .friends import FriendToggle  # noqa: E402
 from .gameinfo import can_quick_play, now_playing  # noqa: E402
 from .input import focus_and_reveal  # noqa: E402
 from .jobs import in_thread  # noqa: E402
+from .make_room import RoomTile  # noqa: E402
 from .quickmenu import QuickRow  # noqa: E402
 from .library import ListView  # noqa: E402
 from .ribbon_model import steps_in_place  # noqa: E402

@@ -326,8 +326,7 @@ def _install(args, install_base: Path, report: 'InstallReport') -> None:
                 log.print("\nAborted due to low memory.")
                 sys.exit(1)
             if not preflight_hard_disk_check(install_base, repack_size, skip=args.skip_disk_check):
-                log.print("\nAborted due to insufficient disk space.")
-                sys.exit(1)
+                refuse_low_disk(report)
 
             suffix = f" (attempt {attempt + 1}/{MAX_SETUP_RETRIES + 1})" if attempt else ""
             log.print(f"\n[3/4] Running {setup_exe.name} via {runner_label}...{suffix}")
@@ -601,6 +600,7 @@ from .registry import register_game, registry_get, update_registry_entry  # noqa
 from .repack import (_install_session, clear_incomplete_marker, DISK_SPACE_WARN_MULTIPLIER,
     exe_candidates, existing_install_root, find_setup_exe, inno_args, InstallReport,
     MAX_SETUP_RETRIES, preflight_hard_disk_check, preflight_hard_memory_check,
+    refuse_low_disk,
     read_meminfo, repack_fingerprint, repack_info, setup_redists, silent_setup_overrides,
     silent_target, verify_bins, write_incomplete_marker)  # noqa: E402
 from .runner import (_umu_env, browser_muted, damaged_protons, find_proton, init_prefix,

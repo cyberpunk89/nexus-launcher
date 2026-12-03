@@ -944,9 +944,10 @@ class LibraryMixin:
             self._art_filled = True
             QTimer.singleShot(6000, lambda: alive(self) and cli_json(
                 ['--fill-art', '--if-stale', '--json'], self._art_fill_done, 600000))
-        if not self._deals_warmed and self.config.get('gamedb_enabled'):
-            # One cached call (45 min): keeps the sidebar badge and the details
-            # panel's deal line warm without opening the Deals page.
+        if not self._deals_warmed:
+            # One cached call each (45 min; the free list 2 h): keeps the sidebar
+            # badge and the details panel's deal line warm without opening the
+            # Deals page. Game-db's part only runs with Game-db on.
             self._deals_warmed = True
             QTimer.singleShot(2500, self.dealspage.refresh)
         if self._showing(self.STORAGE):

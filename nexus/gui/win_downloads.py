@@ -9,7 +9,7 @@ from pathlib import Path
 from PyQt6.QtCore import QUrl
 from PyQt6.QtGui import QDesktopServices
 
-from nexus import alerts, hypervisor, instance, net, paths as NX, steamlib, torrent
+from nexus import alerts, hypervisor, instance, net, paths as NX, pipeline, steamlib, torrent
 from nexus.features import has
 
 from . import drops
@@ -108,8 +108,9 @@ class DownloadsMixin:
         """Follow the torrent client: every torrent for the Downloads page,
         Nexus's own on the Install page and Deals cards, and install a
         finished one that asked for it. Every 2 s while Downloads is on
-        screen or a download is seconds from done, 10 s while something
-        downloads, a minute otherwise; stops when no client is set up."""
+        screen, a download is seconds from done or a Get it moves on Deals
+        (or Theatre's Discover), 10 s while something downloads, a minute
+        otherwise; stops when no client is set up."""
         if self._torrent_polling or not self.repacks_on():
             return
         self._torrent_polling = True
@@ -127,7 +128,7 @@ class DownloadsMixin:
             try:
                 self.downloads.set_data(data)
                 self.install.set_downloads(mine, self.downloads.data.get('pipeline'))
-                self.dealspage.set_downloads(mine)
+                self._feed_deal_statuses()
                 self._feed_theatre_downloads()
             except RuntimeError:
                 return
@@ -167,11 +168,22 @@ class DownloadsMixin:
                 self._torrent_timer.start(2000)       # Theatre idles at 60 s on a finished list
             elif finishing(rows):
                 self._torrent_timer.start(2000)       # see the finish (and install) at once
+            elif self.dealspage.busy() and (self._showing(self.DEALS) or (
+                    self._theatre and self.theatre.tabs.current() == 'discover')):
+                self._torrent_timer.start(2000)       # a Get it on screen moves (w-193)
             elif active or any(not r.get('done') and r.get('auto_install') for r in mine):
                 self._torrent_timer.start(10_000)
             else:
                 self._torrent_timer.start(60_000)
         cli_json(['--torrents', '--all', '--json'], done, 20000)
+
+    def _feed_deal_statuses(self):
+        """The pipeline's cards onto Deals and Theatre's Discover (w-193)."""
+        self.dealspage.set_downloads(self.downloads.data.get('pipeline') or [],
+                                     {g['appid'] for g in self._games if g.get('appid')})
+        if self._theatre:
+            self.theatre.discover.set_statuses(self.dealspage.status_for,
+                                               self.dealspage.repacks())
 
     # ---- Theatre's Downloads tab ----
     def _feed_theatre_downloads(self):
@@ -211,6 +223,8 @@ class DownloadsMixin:
         c = r['ref']
         if action in ('pause', 'resume'):
             self._torrent_send(action, [c['hash']], False)
+        elif action == 'room':
+            self._pipeline_action('room', c)
         elif action in ('install', 'retry', 'verify'):
             if self._card_queued_job(c) is not None:     # already waiting: its queue controls
                 self._download_options(r)
@@ -249,7 +263,8 @@ class DownloadsMixin:
         if r['primary'] and r['primary'] != 'options' and not (qjob and r['primary'] == 'install'):
             from .downloads import PRIMARY_LABELS
             glyph = {'pause': 'pause', 'resume': 'play', 'play': 'play', 'install': 'download',
-                     'show': 'search', 'retry': 'reset'}.get(r['primary'], 'check')
+                     'show': 'search', 'retry': 'reset', 'room': 'storage'}.get(r['primary'],
+                                                                                 'check')
             items.append((labels.get(r['primary'], PRIMARY_LABELS[r['primary']]),
                           G.get(glyph, G['check']),
                           lambda: self._theatre_download(r['primary'], r)))
@@ -369,6 +384,8 @@ class DownloadsMixin:
                 self.downloads.clear_failed((data or {}).get('unknown') or [])
                 self._poll_torrents()
             cli_json(['--torrent-clear-history', *hashes, '--json'], done, 10000)
+        elif action == 'room':
+            self._card_make_room(c)
         elif action in ('retry', 'verify', 'install'):
             r = next((x for x in self.downloads.data.get('torrents') or []
                       if x.get('hash') == c.get('hash')), None)
@@ -392,6 +409,62 @@ class DownloadsMixin:
             job = self._card_job(c)
             if job is not None:
                 self._open_job(job)
+
+    # ---- Make room before an install (w-192) ----
+    def _forecast_make_room(self, d: dict):
+        """The forecast's "Make room…" on a short drive. Once there's room,
+        Install now re-runs the installs on that drive refused for space."""
+        drive = str(d.get('id'))
+
+        def then():         # asked once the removals are done: a refusal meanwhile counts
+            return (("Install now", lambda: self._reinstall_disk(drive))
+                    if self._disk_failed(drive) else None)
+        self.room.open([{'path': d.get('mount'), 'short_by': d.get('short_by') or 0,
+                         'incoming': d.get('to_write') or 0}], then)
+
+    def _card_make_room(self, c: dict):
+        """A card whose install was refused for space: room on its install
+        drive, then Install now (the same as its Retry)."""
+        drive = str((c.get('drives') or {}).get('install'))
+        d = next((x for x in self.downloads.data.get('drives') or []
+                  if str(x.get('id')) == drive), None)
+        if d is None:
+            self.toast("Couldn't tell which drive it installs to.", 'warn', None, 5000)
+            return
+        need = c.get('original_bytes') or c.get('repack_bytes') or 0
+        short = max(d.get('short_by') or 0, need - (d.get('free') or 0), 0)
+        h = c.get('hash')
+        self.room.open([{'path': d.get('mount'), 'short_by': short, 'incoming': need}],
+                       ("Install now", lambda: self._pipeline_action(
+                           'retry', {'hash': h, 'title': c.get('title')})),
+                       title=c.get('title') or '')
+
+    def _disk_failed(self, drive: str) -> list[dict]:
+        """The downloads whose install on this drive was refused for space."""
+        rows = {r.get('hash'): r for r in self.downloads.data.get('torrents') or []}
+        out = []
+        for c in self.downloads.data.get('pipeline') or []:
+            if c.get('state') == 'failed' and c.get('reason') == 'disk' \
+                    and str((c.get('drives') or {}).get('install')) == drive:
+                r = rows.get(c.get('hash'))
+                if r and r.get('path') and Path(r['path']).is_dir():
+                    out.append(r)
+        return out
+
+    def _reinstall_disk(self, drive: str):
+        for r in self._disk_failed(drive):
+            if r['hash'] not in {h for j in self.jobs.active() for h in j.argv}:
+                self._install_download(r)
+
+    def _install_make_room(self, path: str, short_by: int, incoming: int):
+        """The Install page's "won't fit": room, then Install now (its button)."""
+        self.room.open([{'path': path, 'short_by': short_by, 'incoming': incoming}],
+                       ("Install now", self._install_page_go),
+                       title=self.install.name.text().strip() if alive(self.install) else '')
+
+    def _install_page_go(self):
+        if alive(self.install):
+            self.install._go()
 
     def _agent_message(self, argv: list[str]):
         """From the background agent (nexus/cli/agent.py), which watches the
@@ -493,14 +566,40 @@ class DownloadsMixin:
             self.dealspage.forget_repack(appid)
             self.toast(f"Won't suggest “{match.get('title')}” for {item.get('title')} again.",
                        'info', None, 5000)
-        elif action in ('download', 'download_auto'):    # the Deals results' inline panel
-            self._grab(item, match, action == 'download_auto')
-        elif action == 'grab':
+        elif action in ('get', 'get_only'):
+            self._get_it(item, match, action == 'get')
+        elif action == 'grab':                           # always the sheet (the spotlight)
             self.toast(f"Reading the repack page for {item.get('title')}…", 'info', None, 3000)
             cli_json(['--repack-page', match['slug'], '--json'],
                      lambda data, err: self._grab_sheet(item, match, data, err), 40000)
 
-    def _grab_sheet(self, item: dict, match: dict, page, err):
+    def _get_it(self, item: dict, match: dict, auto: bool):
+        """Get it (w-193): read the repack page, then start at once when it
+        fits (installing when done unless `auto` is off: Download only), or
+        ask in the sheet why not (no client or magnet, a guessed match, an
+        HV repack, a drive short of space). The deal shows Starting… meanwhile."""
+        key = f"slug:{match['slug']}"
+        self.dealspage.mark_pending(key)
+
+        def done(page, err):
+            if not alive(self):
+                return
+            if page is None or page.get('error'):
+                self.dealspage.clear_pending(key)
+                self.toast("Couldn't read the repack page — "
+                           f"{(page or {}).get('error') or err}", 'error', None, 0)
+                return
+            plan, why = pipeline.get_it_plan(page, match)
+            if plan == 'go':
+                self._grab(item, match, auto)
+                return
+            self.dealspage.clear_pending(key)
+            self._grab_sheet(item, match, page, None, why)
+        cli_json(['--repack-page', match['slug'], '--json'], done, 40000)
+
+    def _grab_sheet(self, item: dict, match: dict, page, err, why: str | None = None):
+        """The Grab sheet: sizes, the fit line, the choices. `why` (Get it's
+        reason to ask, w-193) comes first: a guessed match or an HV repack."""
         if not alive(self):
             return
         if page is None or page.get('error'):
@@ -516,7 +615,11 @@ class DownloadsMixin:
         elif page.get('dest'):
             sub += f" · to {page['dest']}"
         hv = page.get('hv') or match.get('hv')
-        if hv:
+        if why == 'guess':
+            sub = "FitGirl matched this by name — check it's the right game\n" + sub
+        elif why == 'hv' and hv:
+            sub = hypervisor.note(hv) + "\n" + sub
+        if hv and why != 'hv':
             sub += "\n" + hypervisor.note(hv)
         sheet = self.theatre_sheet if self._theatre else self.sheet
         items = []
@@ -529,17 +632,31 @@ class DownloadsMixin:
             items += [("Download — install when it's done", G['download'],
                        lambda: self._grab(item, match, True), True),
                       ("Download only", G['download'], lambda: self._grab(item, match, False))]
+            fit = pipeline.grab_fit(page)
+            needs = [{'path': ln['where'], 'short_by': ln['short_by'], 'incoming': ln['need']}
+                     for ln in fit['drives'] if ln['short_by']]
+            if needs:                                    # w-192: Get it now reads the page again
+                items.append(("Make room for it…", G['storage'], lambda: self.room.open(
+                    needs, ("Get it now", lambda: self._deal_repack('get', item, match)),
+                    title=match.get('title') or item.get('title') or '')))
         items.append(("Open the repack page", G['external'],
                       lambda: self._deal_repack('page', item, match)))
         sheet.choose(f"{title}: {page.get('title') or match.get('title')}", items, sub)
         self._update_hints()
 
     def _grab(self, item: dict, match: dict, auto: bool):
+        key = f"slug:{match['slug']}"
+        self.dealspage.mark_pending(key)                  # Starting… (w-193)
+
         def done(data, err):
+            if not alive(self):
+                return
             if data is None or (data or {}).get('error'):
+                self.dealspage.clear_pending(key)
                 msg = ((data or {}).get('error') or {}).get('message') or err or "it failed"
                 self.toast(f"Couldn't start the download — {msg}", 'error', None, 0)
                 return
+            self.dealspage.mark_pending(key, data.get('hash'))
             self.toast(f"Downloading {item.get('title')} ({data.get('repack_size') or '?'})"
                        + (" — it installs when it's done." if auto else "."), 'success',
                        [("Downloads", lambda: self.go(self.DOWNLOADS))], 6000)
@@ -548,6 +665,46 @@ class DownloadsMixin:
         appid = ['--appid', str(item['appid'])] if item.get('appid') is not None else []
         cli_json(['--repack-grab', match['slug']] + appid + ['--json']
                  + (['--auto-install'] if auto else []), done, 40000)
+
+    # ---- a deal surface's pipeline actions (w-193) ----
+    def _deal_card(self, c: dict) -> dict | None:
+        """The card as the last poll has it (the surface's copy may be old)."""
+        h = (c or {}).get('hash')
+        return next((x for x in self.downloads.data.get('pipeline') or []
+                     if h and x.get('hash') == h), None)
+
+    def _card_has_log(self, c: dict) -> bool:
+        """Whether a card's failed install left a log here (Show log)."""
+        return self._card_job(c) is not None
+
+    def _deal_card_action(self, action: str, c: dict):
+        """Pause, Resume, Cancel…, Install, Play… from a Deals card or row,
+        or Theatre's deal sheet: the Downloads page's own actions."""
+        c = self._deal_card(c)
+        if c is None:
+            self._poll_torrents()
+            return
+        if action in ('pause', 'resume'):
+            self._torrent_send(action, [c['hash']], False)
+        elif action == 'cancel':
+            self._deal_cancel(c)
+        elif self._theatre:
+            self._theatre_card_action(action, {'kind': 'card', 'ref': c, 'primary': None,
+                                               'title': c.get('title') or "Game"})
+        else:
+            self._pipeline_action(action, c)
+
+    def _deal_cancel(self, c: dict):
+        """Cancel… asks first, Keep downloading focused; Cancel removes the
+        torrent from the client and keeps what it downloaded."""
+        sheet = self.theatre_sheet if self._theatre else self.sheet
+        h = c['hash']
+        sheet.choose(f"Cancel {c.get('title') or 'the download'}?", [
+            ("Keep downloading", G['check'], lambda: None),
+            ("Cancel, keep the files", G['close'],
+             lambda: self._torrent_send('remove', [h], False))],
+            text="The torrent leaves the client; what it downloaded stays in its folder.",
+            focus=0)
 
     def _check_repack_feed(self):
         """Ask the CLI whether FitGirl posted newer repacks of installed
@@ -608,6 +765,12 @@ class DownloadsMixin:
         if data.get('alerts') and not self.isVisible():
             for title, body in alerts.messages(data['alerts']):
                 notify_desktop(title, body)
+        free = [a for a in data.get('alerts') or () if a.get('kind') == 'free']
+        if free:
+            text = (free[0]['text'] + "." if len(free) == 1 else
+                    f"{len(free)} new free games to claim: "
+                    + ", ".join(a['title'] for a in free[:3]) + ("…" if len(free) > 3 else "."))
+            self.toast(text, 'info', [("Free", self._show_free)], 10000)
         deals = [a for a in data.get('alerts') or () if a.get('kind') in ('atl', 'sale')]
         if not deals:
             return
@@ -615,6 +778,11 @@ class DownloadsMixin:
                 f"{len(deals)} wishlist games just hit a low or a sale: "
                 + ", ".join(a['title'] for a in deals[:3]) + ("…" if len(deals) > 3 else "."))
         self.toast(text, 'info', [("Deals", lambda: self.go(self.DEALS))], 10000)
+
+    def _show_free(self):
+        self.dealspage.show_section('free')
+        self.dealspage.refresh_free(force=True)         # the check just fetched it
+        self.go(self.DEALS)
 
     def _sync_repack_index(self):
         """FitGirl's catalogue against the wishlist (the CLI syncs at most

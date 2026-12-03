@@ -333,6 +333,27 @@ class InstallCommand(unittest.TestCase):
         self.page.silent.setChecked(False)
         self.assertIn('--interactive', self.page._command('/r/Game', 'Name'))
 
+    def test_wont_fit_offers_make_room(self):
+        # w-192: "won't fit" (free below the repack's size) offers Make room…,
+        # which asks for the installed size where the game goes.
+        self.page.show()
+        self.page._pick('/r/Repack')
+        info = {'name': 'Repack', 'size_bytes': 18 * 10**9, 'original_bytes': 31 * 10**9,
+                'free_bytes': 9 * 10**9, 'install_dir': '/games/repack'}
+        self.page._detected_now(('/r/Repack', ''), info)
+        self.assertIn("won't fit", self.page.facts.text())
+        self.assertFalse(self.page.btn_room.isHidden())
+        asked = []
+        self.page.make_room.connect(lambda *a: asked.append(a))
+        self.page.btn_room.click()
+        # the base, not the game's folder (a subvolume on a reinstall)
+        self.assertEqual(asked, [(str(Path('/games')), 22 * 10**9, 31 * 10**9)])
+        # "may not fit" (below the installed size only): no offer
+        self.page._detected_now(('/r/Repack', ''), {**info, 'free_bytes': 25 * 10**9})
+        self.assertIn("may not fit", self.page.facts.text())
+        self.assertTrue(self.page.btn_room.isHidden())
+        self.page.hide()
+
     def test_install_all_queues_finished_downloads(self):
         sent = []
         self.page.submit.connect(lambda cmd, name, slug: sent.append((nx.cli_args(cmd)[0], slug)))

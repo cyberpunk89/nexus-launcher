@@ -23,8 +23,9 @@ MAX_CARDS = 12                  # per shelf: a couch isn't a feed reader
 def shelves(news: list[dict], res: dict, ctx: dict) -> list[tuple[str, str, list[dict]]]:
     """The shelves, (title, kind, items) in order, each cut to MAX_CARDS and
     those with nothing left out: News for your games, On sale from your
-    wishlist, Coming soon, Latest news. Pure (the Ribbon's Discover folders
-    use it too). `ctx`: owned_appids, news_on, gamedb_on."""
+    wishlist, Coming soon, Free to claim, Latest news. Pure (the Ribbon's
+    Discover folders use it too). `ctx`: owned_appids, news_on, gamedb_on,
+    free (the giveaways on your services), free_services (the ticked stores)."""
     owned = ctx.get('owned_appids') or set()
     out: list[tuple[str, str, list[dict]]] = []
     rest: list[dict] = []
@@ -40,6 +41,10 @@ def shelves(news: list[dict], res: dict, ctx: dict) -> list[tuple[str, str, list
         wish.sort(key=lambda g: -(g['price'].get('cutPct') or 0))
         out.append(("On sale from your wishlist", 'deal', wish))
         out.append(("Coming soon", 'upcoming', gamedb.upcoming(summary)))
+    from nexus import freebies                     # w-200: one shelf per store, no Game-db needed
+    for store, games in freebies.by_store(list(ctx.get('free') or []),
+                                          ctx.get('free_services') or freebies.SERVICES):
+        out.append((f"Free on {freebies.LABEL[store]}", 'free', games))
     if ctx.get('news_on'):
         out.append(("Latest news", 'news', rest))
     return [(t, k, items[:MAX_CARDS]) for t, k, items in out if items[:MAX_CARDS]]
@@ -56,7 +61,8 @@ class TheatreCard(QFrame):
         super().__init__()
         self.kind, self.item = kind, item
         self.key = (item.get('link') or item.get('url') or item.get('title')
-                    if kind == 'news' else f"{kind}:{item.get('appid') or item.get('title')}")
+                    if kind == 'news' else
+                    f"{kind}:{item.get('appid') or item.get('id') or item.get('title')}")
         self.setObjectName("TheatreCard")
         self.setFixedWidth(self.W)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -80,8 +86,13 @@ class TheatreCard(QFrame):
             if owned:
                 self.art.top_right.append(("In your library" if kind == 'friends' else "Owned",
                                            'glass'))
-            self.art.set_url(item.get('headerImage'))
-            if kind == 'friends':                   # w-82: friends in it, on Theatre's Home
+            self.art.set_url(item.get('image') if kind == 'free' else item.get('headerImage'))
+            if kind == 'free':                      # w-191: a giveaway (no Game-db needed)
+                from nexus import freebies
+                self.art.top_left.append((item.get('store_label') or "Free", 'accent'))
+                self.art.top_right.append(("Free", 'success'))
+                facts = freebies.ends_label(item)
+            elif kind == 'friends':                   # w-82: friends in it, on Theatre's Home
                 from .friends import AvatarStack, who_text
                 d = 42                              # 30 px at Theatre's 1.4x
                 self.stack = AvatarStack(item.get('people') or [], d, 3, ring='surface_2',
@@ -96,6 +107,8 @@ class TheatreCard(QFrame):
         body = QVBoxLayout()
         body.setContentsMargins(SP['4'], 0, SP['4'], 0)
         body.setSpacing(SP['1'])
+        self._facts = facts
+        self.status: dict | None = None        # its game's pipeline status (w-193)
         self.facts = plain_label(facts, "TheatreSub")
         body.addWidget(self.facts)
         self.title = plain_label(item.get('title') or "", "TheatreMeta")
@@ -105,6 +118,14 @@ class TheatreCard(QFrame):
         self.title.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         body.addWidget(self.title)
         lay.addLayout(body)
+
+    def set_status(self, status: dict | None):
+        """A deal's way to Play (w-193), in place: its status ("Downloading
+        42%") takes the facts line's place; None puts the facts back."""
+        if status == self.status:
+            return
+        self.status = status
+        self.facts.setText((status or {}).get('text') or self._facts)
 
     def keyPressEvent(self, ev):
         if ev.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
@@ -246,6 +267,17 @@ class TheatreDiscover(QScrollArea):
         elif had_setup and self.setup is not None:
             QTimer.singleShot(0, lambda: self.setup is not None and alive(self.setup)
                               and focus_and_reveal(self.setup))
+
+    def set_statuses(self, status_for, repacks: dict):
+        """Each deal card's pipeline status (w-193), in place, by its appid
+        and its FitGirl match's slug (`repacks`: {appid: match}), so a Get
+        it's Starting… shows too. `status_for` is DealsPage.status_for."""
+        for c in self.cards:
+            appid = c.item.get('appid')
+            if c.kind in ('deal', 'upcoming') and appid is not None:
+                slug = (repacks.get(str(appid)) or {}).get('slug')
+                keys = [f"appid:{appid}"] + ([f"slug:{slug}"] if slug else [])
+                c.set_status(status_for(keys, str(appid))[0])
 
     def first_focus(self):
         return next(iter(self.cards), None) or self.setup or self

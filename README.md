@@ -125,6 +125,10 @@ and Switch pads). Start it with F11, the controller's Menu button or `nexus --th
 - **Deals, Upcoming and Backlog** (with a [Game-db](#game-db) server): wishlist sales sorted
   by how close they are to an all-time low, a countdown for unreleased games, and tonight's
   three picks for the time you have.
+- **Free games** (Deals → Free, no Game-db needed): the PC games you can claim for free right
+  now on Epic, Steam, GOG, itch.io and DRM-free, with a countdown and a button that opens the
+  store page, filtered by the stores you use; an optional alert for each new one. Giveaways
+  via [GamerPower.com](https://www.gamerpower.com).
 - **News:** gaming news and patch notes for your games, as a magazine.
 - **Alerts:** a quiet background agent and tray icon tell you about sales, repack updates
   and new Proton builds; Discord status and phone notifications are optional.

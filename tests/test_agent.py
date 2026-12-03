@@ -114,6 +114,65 @@ class Alerts(unittest.TestCase):
         self.assertEqual((s['proton'], s['atl'], s['sale'], s['sale_min_cut']),
                          (False, True, True, 30))
 
+    # ── free games (GamerPower), from nexus.freebies ──
+
+    @staticmethod
+    def free(id, title, store='epic', ends=4 * 86400, **kw):
+        import time
+        from nexus import freebies
+        return {'id': id, 'title': title, 'store': store, 'stores': [store],
+                'store_label': freebies.LABEL[store], 'worth': None, 'image': None,
+                'url': 'https://www.gamerpower.com/x', 'ends_at': time.time() + ends, **kw}
+
+    def test_free_off_by_default(self):
+        from nexus.paths import CONFIG_PATH
+        CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        old = CONFIG_PATH.read_text() if CONFIG_PATH.exists() else None
+        self.addCleanup(lambda: CONFIG_PATH.write_text(old) if old is not None
+                        else CONFIG_PATH.unlink(missing_ok=True))
+        CONFIG_PATH.write_text('')
+        self.assertIs(alerts.settings()['free'], False)
+        CONFIG_PATH.write_text('[alerts]\nfree = "yes"\n')
+        self.assertIs(alerts.settings()['free'], False)
+        CONFIG_PATH.write_text('[alerts]\nfree = true\n')
+        self.assertIs(alerts.settings()['free'], True)
+        self.assertIn('free', alerts.KINDS)
+        self.assertNotIn('free', alerts.TRANSIENT)
+
+    def test_free_first_check_records_then_one_per_giveaway(self):
+        s = dict(self.s, free=True)
+        one = [self.free(1, 'Game One')]
+        self.assertEqual(alerts.fresh('free', alerts.free_alerts(one, ['epic']), s), [])
+        self.assertEqual(alerts.fresh('free', alerts.free_alerts(one, ['epic']), s), [])
+        two = one + [self.free(2, 'Game Two', 'gog')]
+        got = alerts.fresh('free', alerts.free_alerts(two, ['epic', 'gog']), s)
+        self.assertEqual([(i['key'], i['kind']) for i in got], [('free:2', 'free')])
+        self.assertRegex(got[0]['text'], r'^New free game on GOG: Game Two \(ends \w{3}\)$')
+        self.assertEqual(alerts.fresh('free', alerts.free_alerts(two, ['epic', 'gog']), s), [])
+
+    def test_free_switched_off_records_without_alerting(self):
+        off = dict(self.s, free=False)
+        alerts.fresh('free', [], off)
+        got = alerts.free_alerts([self.free(1, 'G')], ['epic'])
+        self.assertEqual(alerts.fresh('free', got, off), [])
+        self.assertEqual(alerts.fresh('free', got, dict(self.s, free=True)), [])   # known now
+
+    def test_expired_or_unticked_service_never_alerts(self):
+        items = [self.free(1, 'Gone', ends=-60), self.free(2, 'Steam one', 'steam'),
+                 self.free(3, 'No end', ends_at=None)]
+        got = alerts.free_alerts(items, ['epic', 'steam'])
+        self.assertEqual([i['key'] for i in got], ['free:2', 'free:3'])
+        self.assertEqual([i['key'] for i in alerts.free_alerts(items, ['epic'])], ['free:3'])
+        self.assertEqual(alerts.free_alerts(items, []), [])
+        self.assertTrue(alerts.free_alerts(items[2:], ['epic'])[0]['text'].endswith('Epic: No end'))
+
+    def test_free_grouped_past_GROUP(self):
+        new = alerts.free_alerts([self.free(n, f'G{n}') for n in range(alerts.GROUP + 1)],
+                                 ['epic'])
+        msgs = alerts.messages(new)
+        self.assertEqual(len(msgs), 1)
+        self.assertEqual(msgs[0][0], f"{alerts.GROUP + 1} new free games on your services")
+
 
 class Claims(unittest.TestCase):
     def setUp(self):
@@ -246,6 +305,95 @@ class AgentTasks(unittest.TestCase):
             delay = self.agent.task_torrents()
             self.agent.task_torrents()                           # never twice
         return delay, spawned, sent
+
+    def _free_items(self, *ids):
+        return [Alerts.free(i, f'Game {i}') for i in ids]
+
+    def test_task_free_runs_without_gamedb(self):
+        from nexus import freebies, gamedb
+        alerts.STATE.unlink(missing_ok=True)
+        self.addCleanup(alerts.STATE.unlink, missing_ok=True)
+        sent, items = [], self._free_items(1)
+        res = lambda: {'items': items, 'fetched_at': 1.0, 'stale': False, 'error': None}  # noqa: E731
+        s = {'free': True, 'atl': True, 'sale': False, 'sale_min_cut': 0, 'fitgirl': True,
+             'repack_updates': True, 'proton': True}
+        with mock.patch.object(gamedb, 'configured', return_value=False), \
+                mock.patch.object(freebies, 'load', side_effect=lambda **k: res()), \
+                mock.patch.object(freebies, 'services', return_value=['epic']), \
+                mock.patch.object(alerts, 'settings', return_value=s), \
+                mock.patch.object(instance, 'window_running', return_value=True), \
+                mock.patch.object(A, 'send_alerts', side_effect=lambda n, **k: sent.append(n)), \
+                mock.patch.object(A, '_say'):
+            self.assertEqual(self.agent.task_free(), A.EVERY['free'])    # first look: recorded
+            items.append(self._free_items(2)[0])
+            self.agent.task_free()
+        self.assertEqual([[i['key'] for i in n] for n in sent], [[], ['free:2']])
+        self.assertEqual(A.EVERY['free'], 2700)
+
+    def test_task_free_survives_an_outage_with_nothing_cached(self):
+        from nexus import freebies
+        down = {'items': [], 'fetched_at': None, 'stale': True, 'error': {'message': 'down'}}
+        with mock.patch.object(freebies, 'load', return_value=down), \
+                mock.patch.object(A, 'send_alerts') as send, mock.patch.object(A, '_say'):
+            self.assertEqual(self.agent.task_free(), A.EVERY['free'])
+        send.assert_not_called()
+
+    def test_check_alerts_includes_free_without_gamedb(self):
+        from nexus import freebies, gamedb, repackfeed
+        alerts.STATE.unlink(missing_ok=True)
+        self.addCleanup(alerts.STATE.unlink, missing_ok=True)
+        s = {'free': True, 'atl': True, 'sale': False, 'sale_min_cut': 0, 'fitgirl': True,
+             'repack_updates': True, 'proton': True}
+        asked = []
+        load = lambda **k: asked.append(k) or {'items': self._free_items(7), 'fetched_at': 1.0,   # noqa: E731
+                                             'stale': False, 'error': None}
+        with mock.patch.object(gamedb, 'configured', return_value=False), \
+                mock.patch.object(freebies, 'load', side_effect=load), \
+                mock.patch.object(freebies, 'services', return_value=['epic']), \
+                mock.patch.object(alerts, 'settings', return_value=s), \
+                mock.patch.object(repackfeed, 'updates', return_value={}), \
+                patch_cli('load_registry', return_value={'games': {}}), \
+                patch_cli('ge_update', return_value=(None, False)), \
+                patch_cli('send_alerts'), \
+                mock.patch('sys.stdout', io.StringIO()) as out:
+            cli.cmd_check_alerts(True, True)                    # --dry-run: cache only
+            self.assertEqual(asked, [{'cache_only': True}])
+            dry = json.loads(out.getvalue())
+            self.assertEqual([i['key'] for i in dry['alerts']], ['free:7'])
+            out.truncate(0)
+            out.seek(0)
+            cli.cmd_check_alerts(True, False)                   # primes
+            self.assertEqual(json.loads(out.getvalue())['alerts'], [])
+            self.assertEqual(asked[-1], {'cache_only': False})
+
+    def test_check_alerts_free_off_does_not_prime_it(self):
+        from nexus import freebies, gamedb, repackfeed
+        alerts.STATE.unlink(missing_ok=True)
+        self.addCleanup(alerts.STATE.unlink, missing_ok=True)
+        base = {'atl': True, 'sale': False, 'sale_min_cut': 0, 'fitgirl': True,
+                'repack_updates': True, 'proton': True}
+        items = [self._free_items(1)[0]]
+        load = lambda **k: {'items': items, 'fetched_at': 1.0, 'stale': False,   # noqa: E731
+                            'error': None}
+
+        def check(free_on):
+            with mock.patch.object(gamedb, 'configured', return_value=False), \
+                    mock.patch.object(freebies, 'load', side_effect=load), \
+                    mock.patch.object(freebies, 'services', return_value=['epic']), \
+                    mock.patch.object(alerts, 'settings',
+                                      return_value={**base, 'free': free_on}), \
+                    mock.patch.object(repackfeed, 'updates', return_value={}), \
+                    patch_cli('load_registry', return_value={'games': {}}), \
+                    patch_cli('ge_update', return_value=(None, False)), \
+                    patch_cli('send_alerts'), \
+                    mock.patch('sys.stdout', io.StringIO()) as out:
+                cli.cmd_check_alerts(True, False)
+            return [i['key'] for i in json.loads(out.getvalue())['alerts']]
+        self.assertEqual(check(False), [])
+        self.assertNotIn('free', alerts._load()['primed'])       # switched off: not primed
+        self.assertEqual(check(True), [])                        # first on-check only records
+        items.append(self._free_items(2)[0])
+        self.assertEqual(check(True), ['free:2'])
 
     def test_slowplay_runs_only_without_a_window(self):
         from nexus import slowplay

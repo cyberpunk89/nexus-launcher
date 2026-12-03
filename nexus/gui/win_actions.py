@@ -54,6 +54,12 @@ def antivirus_text(ev: dict) -> tuple[str, str]:
     return title, f"{what}\n\n{means}\n\n{todo}"
 
 
+def uninstall_argv(slug: str, save_backup: bool, remove_snapshots: bool) -> list[str]:
+    """The CLI arguments of one unattended uninstall (Storage, Make room)."""
+    return (['--uninstall', slug, '--yes'] + (['--save-backup'] if save_backup else [])
+            + (['--remove-snapshots'] if remove_snapshots else []))
+
+
 class ActionsMixin:
     """Part of MainWindow (nexus/gui/window.py), which mixes it in; `self` is
     the window."""
@@ -515,11 +521,7 @@ class ActionsMixin:
             else:
                 ok.append(g)
         for g in ok:
-            args = ['--uninstall', g['slug'], '--yes']
-            if save_backup:
-                args.append('--save-backup')
-            if remove_snapshots:
-                args.append('--remove-snapshots')
+            args = uninstall_argv(g['slug'], save_backup, remove_snapshots)
             self.run(args, f"Uninstalling {g.get('display_name', g['slug'])}", g['slug'],
                      'task', bool(g.get('steam')))
         parts = [f"Uninstalling {len(ok)} game{'s' if len(ok) != 1 else ''}"] if ok else []

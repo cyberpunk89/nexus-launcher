@@ -135,6 +135,12 @@ def build_parser() -> argparse.ArgumentParser:
                              'on-disk size (stats only, but slow for a large library)')
     parser.add_argument('--uninstall', metavar='SLUG',
                         help='Remove a game (prefix + Steam shortcut + desktop entry) and exit')
+    parser.add_argument('--make-room', nargs='+', metavar='PATH=BYTES', dest='make_room',
+                        help='Which games to uninstall so BYTES more fit on the drive of each '
+                             'PATH: least recently played first, only games whose saves '
+                             'were found (or never played); --json for the app')
+    parser.add_argument('--keep', metavar='SLUG,...',
+                        help='With --make-room, games that must stay (running or busy)')
     parser.add_argument('--save-backup', action='store_true', dest='save_backup',
                         help='With --uninstall, back up detected save-game files before '
                              'removing the prefix (default: off — asks interactively unless '
@@ -626,6 +632,9 @@ def build_parser() -> argparse.ArgumentParser:
     g7.add_argument('--gamedb-delete-sessions', action='store_true',
                     dest='gamedb_delete_sessions',
                     help='Delete every play session this Game-db account got from Nexus')
+    g7.add_argument('--freebies', action='store_true',
+                    help='Free games to claim now (Epic, Steam, GOG, itch.io, DRM-free) from '
+                         'GamerPower; needs no Game-db (cached 2 h; --refresh to bypass)')
     g9 = parser.add_argument_group('Steam friends')
     g9.add_argument('--friends', action='store_true',
                     help="Your Steam friends: who plays what now and who owns which game "
@@ -989,6 +998,7 @@ COMMANDS = (
      lambda a, base: sys.exit(cmd_trash_repack(Path(a.trash_repack_dir).expanduser()))),
     ('discard_incomplete',
      lambda a, base: sys.exit(cmd_discard_incomplete(base, a.discard_incomplete))),
+    ('make_room', lambda a, base: cmd_make_room(base, a.make_room, a.keep, a.json)),
     ('uninstall',
      lambda a, base: cmd_uninstall(base, a.uninstall, yes=a.yes, save_backup=a.save_backup,
                                     remove_snapshots=a.remove_snapshots)),
@@ -1042,6 +1052,7 @@ COMMANDS = (
     ('deals', lambda a, base: cmd_gamedb('deals', a.refresh, a.json, a.time)),
     ('upcoming', lambda a, base: cmd_gamedb('upcoming', a.refresh, a.json, a.time)),
     ('backlog', lambda a, base: cmd_gamedb('backlog', a.refresh, a.json, a.time)),
+    ('freebies', lambda a, base: cmd_freebies(a.refresh, a.json)),
     ('gamedb_lookup', _cmd_gamedb_lookup),
     ('friends', lambda a, base: cmd_friends(a.refresh, a.json, a.presence)),
     ('gamedb_sync', _cmd_gamedb_sync),
@@ -1190,7 +1201,8 @@ from .gamecmds import (add_existing_to_steam, cmd_achievements, cmd_add_heroic, 
     cmd_rename, cmd_repair_launchers, cmd_scan, cmd_set_exe, cmd_trash_repack)  # noqa: E402
 from .friends import cmd_friends  # noqa: E402
 from .heroic import remove_heroic_entry  # noqa: E402
-from .info import (cmd_apply_recipe, cmd_explain_log, cmd_game_facts, cmd_game_tips, cmd_gamedb,
+from .info import (cmd_apply_recipe, cmd_explain_log, cmd_freebies, cmd_game_facts,
+    cmd_game_tips, cmd_gamedb,
     cmd_history, cmd_insights, cmd_news, cmd_news_feed, cmd_news_source, cmd_store_info)  # noqa: E402
 from .manage import cmd_library, cmd_list, cmd_running  # noqa: E402
 from .protoncmds import (cmd_list_protons, cmd_proton_install, cmd_proton_migrate,
@@ -1207,7 +1219,7 @@ from .savedata import (_report_failed_copies, backup_manifest_saves, backup_pref
     restore_manifest_saves, restore_prefix_saves)  # noqa: E402
 from .sunshine import (cmd_launch, cmd_launch_via, cmd_sunshine, cmd_track_session,
     remove_steam_shortcut)  # noqa: E402
-from .uninstall import cmd_uninstall  # noqa: E402
+from .uninstall import cmd_make_room, cmd_uninstall  # noqa: E402
 from .install import cmd_install  # noqa: E402
 from .install_win import cmd_install_win  # noqa: E402
 from .backup import cmd_export_settings, cmd_import_settings  # noqa: E402

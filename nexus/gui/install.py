@@ -440,6 +440,8 @@ class InstallPage(QWidget):
     reindex = pyqtSignal()
     pasted = pyqtSignal(list)               # Ctrl+V: drops.classify() of the clipboard
     auto_install = pyqtSignal(str, bool)    # (torrent hash, on): "Installs when done" flipped
+    make_room = pyqtSignal(str, object, object)   # (where, short by, incoming): won't fit
+    # (w-192; object: byte counts overflow a C int)
 
     def __init__(self):
         super().__init__()
@@ -625,7 +627,15 @@ class InstallPage(QWidget):
         self.name.editingFinished.connect(self._end_name)
         col.addWidget(self.name)
         self.facts = label("", "Muted", wrap=True)
-        col.addWidget(self.facts)
+        facts = QHBoxLayout()
+        facts.setSpacing(SP['2'])
+        facts.addWidget(self.facts, 1)
+        # "won't fit": the games to remove so it does (w-192)
+        self.btn_room = QPushButton("Make room…")
+        self.btn_room.setObjectName("OvLink")
+        self.btn_room.clicked.connect(self._make_room)
+        facts.addWidget(self.btn_room, 0, Qt.AlignmentFlag.AlignTop)
+        col.addLayout(facts)
         col.addStretch(1)
         head.addLayout(col, 1)
         lay.addLayout(head)
@@ -698,11 +708,13 @@ class InstallPage(QWidget):
         self.use_base = Switch("Use my base profile")
         self.use_base_row = self._row("Use my base profile", "Unticked: this game starts plain "
                                       "and doesn't follow the base.", self.use_base)
-        self.use_base_chips = QHBoxLayout()
-        self.use_base_chips.setSpacing(SP['1'])
+        # the base's switches wrap under the name (a plain row ran wider than
+        # the text column and spilled over the line and the switch)
+        chips_host = QWidget()
+        self.use_base_chips = FlowLayout(chips_host, 0, SP['1'])
         texts = next(lay_ for lay_ in self.use_base_row.findChildren(QVBoxLayout)
                      if lay_.indexOf(self.use_base_row.title) >= 0)
-        texts.insertLayout(1, self.use_base_chips)          # under the name
+        texts.insertWidget(1, chips_host)                   # under the name
         how = QVBoxLayout()
         how.setSpacing(0)
         how.addWidget(self.silent_row)
@@ -759,7 +771,8 @@ class InstallPage(QWidget):
         self.footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self.footer)
         for w in (self.warning, self.safety, self.show_all, self.safety_ok, self.btn_clam,
-                  self.picked, self.in_prefix, self.base_note, self.facts, self.footer):
+                  self.picked, self.in_prefix, self.base_note, self.facts, self.footer,
+                  self.btn_room):
             w.setVisible(False)
         # Windows: setup.exe runs as itself, no prefix, no Proton, no Heroic
         # (hide the widget and its row: these were never shown, and a
@@ -910,7 +923,6 @@ class InstallPage(QWidget):
         shown, more, every = base_chips(tiles, 3)
         for text in shown + ([f"+{more}"] if more else []):
             self.use_base_chips.addWidget(chip_label(text, ", ".join(every)))
-        self.use_base_chips.addStretch(1)
         tip = ("The game starts from your base launch profile (Settings › Playing) and follows "
                "it: " + (", ".join(every) if every else "your protongen defaults") + ". "
                "Unticked: it starts plain.")
@@ -1060,6 +1072,7 @@ class InstallPage(QWidget):
         self.facts.setText(text)
         self.facts.setStyleSheet("" if role == 'muted' else f"color: {P[role]};")
         self.facts.setVisible(bool(text))
+        self.btn_room.setVisible(bool(text) and self._room_need() is not None)
         # the rail
         rail = self.steps
         if not picked:
@@ -1469,6 +1482,24 @@ class InstallPage(QWidget):
                                  f"reuses its prefix — useful for an update or DLC repack.")
         self.warning.setVisible(bool(info.get('installed')))
         self._sync_panel()
+
+    def _room_need(self) -> tuple[str, int, int] | None:
+        """(where, short by, incoming) when the picked repack won't fit
+        (facts_line's danger), else None. Where: the install base, not the
+        game's folder (base/slug), which on a reinstall can be a btrfs
+        subvolume with a drive id of its own."""
+        info = self._detected or {}
+        size, orig, free = (info.get(k) for k in ('size_bytes', 'original_bytes', 'free_bytes'))
+        where = info.get('install_dir')
+        if not (size and free is not None and free < size and where):
+            return None
+        need = max(size, orig or 0)
+        return str(Path(where).parent), need - free, need
+
+    def _make_room(self):
+        need = self._room_need()
+        if need is not None:
+            self.make_room.emit(*need)
 
     def _go(self):
         """The Install button: submit, with `_from_panel` set while it goes

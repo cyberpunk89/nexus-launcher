@@ -152,6 +152,13 @@ class Stages(unittest.TestCase):
         c = card({**r, 'install_failed': iso(NOW - 200)}, prog())
         self.assertEqual(c['state'], 'installing')
 
+    def test_disk_failure_says_not_enough_space(self):
+        r = row(done=True, percent=100.0, install_started=iso(NOW - 100),
+                install_failed=iso(NOW - 50), install_failed_reason='disk')
+        c = card(r)
+        self.assertEqual((c['state'], c['reason'], c['step']),
+                         ('failed', 'disk', "Not enough space to install"))
+
     def test_update_has_no_percent(self):
         r = row(done=True, percent=100.0, install_started=iso(NOW - 100))
         c = card(r, prog(update=True, expected=None))
@@ -570,6 +577,174 @@ class GrabFit(unittest.TestCase):
         # Free space unknown (no client, a folder that isn't here): no verdict.
         fit = P.grab_fit({'size_bytes': 10 * GB, 'dest': None, 'free_bytes': None})
         self.assertEqual((fit['drives'], fit['short_by']), ([], 0))
+
+
+class GetIt(unittest.TestCase):
+    """w-193: Get it starts at once when it fits, else asks in the sheet."""
+    PAGE = {**GrabFit.PAGE, 'committed': {}, 'magnets': 1, 'client': 'transmission',
+            'hv': None}
+    MATCH = {'slug': 'test-game', 'confidence': 'exact'}
+
+    def test_goes_when_it_fits(self):
+        self.assertEqual(P.get_it_plan(self.PAGE, self.MATCH), ('go', None))
+        # Free space unknown (an older CLI's page): nothing says it's short.
+        page = {'size_bytes': 10 * GB, 'magnets': 1, 'client': 'qbittorrent'}
+        self.assertEqual(P.get_it_plan(page, self.MATCH), ('go', None))
+
+    def test_asks_when_short(self):
+        page = {**self.PAGE, 'committed': {'1': 65 * GB}}
+        self.assertEqual(P.get_it_plan(page, self.MATCH), ('ask', 'short'))
+
+    def test_asks_for_guess_and_hv(self):
+        self.assertEqual(P.get_it_plan(self.PAGE, {**self.MATCH, 'confidence': 'close'}),
+                         ('ask', 'guess'))
+        self.assertEqual(P.get_it_plan(self.PAGE, {'slug': 'x'}), ('ask', 'guess'))
+        self.assertEqual(P.get_it_plan({**self.PAGE, 'hv': 'both'}, self.MATCH), ('ask', 'hv'))
+        self.assertEqual(P.get_it_plan(self.PAGE, {**self.MATCH, 'hv': 'hv'}), ('ask', 'hv'))
+
+    def test_asks_without_client_or_magnet(self):
+        self.assertEqual(P.get_it_plan({**self.PAGE, 'client': None}, self.MATCH),
+                         ('ask', 'no_client'))
+        self.assertEqual(P.get_it_plan({**self.PAGE, 'magnets': 0}, self.MATCH),
+                         ('ask', 'no_magnet'))
+        # No client comes first: nothing else can be done about it.
+        self.assertEqual(P.get_it_plan({**self.PAGE, 'client': None, 'magnets': 0,
+                                        'hv': 'hv'}, {'slug': 'x'}), ('ask', 'no_client'))
+
+
+class DealIndex(unittest.TestCase):
+    def test_keys_by_appid_slug_hash(self):
+        a = {'hash': 'a' * 40, 'appid': '10', 'slug': 'one', 'state': 'ready'}
+        b = {'hash': 'b' * 40, 'appid': None, 'slug': 'two', 'state': 'downloading'}
+        c = {'hash': 'c' * 40, 'appid': 10, 'slug': 'one', 'state': 'installing'}
+        idx = P.deal_index([a, b])
+        self.assertIs(idx['appid:10'], a)               # torrents.json keeps "10"
+        self.assertIs(idx['slug:one'], a)
+        self.assertIs(idx['slug:two'], b)
+        self.assertIs(idx['hash:' + 'b' * 40], b)
+        self.assertNotIn('appid:None', idx)
+        # A game grabbed again: the one on its way wins over the Ready one.
+        idx = P.deal_index([c, a])
+        self.assertIs(idx['appid:10'], c)
+        self.assertIs(idx['slug:one'], c)
+        self.assertIs(idx['hash:' + 'a' * 40], a)
+        self.assertEqual(P.deal_index([]), {})
+
+    def test_installed_card_keeps_its_repack_slug(self):
+        # The install renames the card's slug to the library's: Get it
+        # remembered the repack's (torrents.json repack_slug), so a FitGirl
+        # catalogue row still finds it.
+        r = row(installed=True, installed_at=iso(NOW - 60), slug='lib-game',
+                repack_slug='test-game', done=True, percent=100.0)
+        c = P.cards([r], {}, NOW, set())[0]
+        self.assertEqual((c['slug'], c['repack_slug']), ('lib-game', 'test-game'))
+        idx = P.deal_index([c])
+        self.assertIs(idx['slug:test-game'], c)
+        self.assertIs(idx['slug:lib-game'], c)
+        self.assertIsNone(P.cards([row()], {}, NOW, set())[0]['repack_slug'])   # older rows
+
+
+def game(slug, gb, *, drive='1', last=None, installed='2026-01-01T00:00:00', saves='found',
+         blocked=None):
+    """A library game as `--make-room` hands it to room_plan."""
+    return {'slug': slug, 'title': slug.title(), 'drive': drive, 'bytes': gb * GB,
+            'last_played': last, 'installed_at': installed, 'saves': saves,
+            'blocked': blocked}
+
+
+class RoomPlan(unittest.TestCase):
+    """Make room before an install (w-192): which games to remove so a
+    drive's shortfall is covered, least recently played first."""
+
+    def plan(self, games, need_gb, drive='1'):
+        return P.room_plan(games, [{'drive': drive, 'need': need_gb * GB}])[0]
+
+    def test_least_recently_played_first_until_covered(self):
+        games = [game('new', 30, last='2026-11-01T00:00:00'),
+                 game('old', 10, last='2025-01-01T00:00:00'),
+                 game('mid', 10, last='2026-03-01T00:00:00')]
+        d = self.plan(games, 15)
+        self.assertEqual(d['picks'], ['old', 'mid'])
+        self.assertEqual((d['freed'], d['uncovered']), (20 * GB, 0))
+        # every game on the drive is listed, in the order they'd be picked
+        self.assertEqual([r['slug'] for r in d['rows']], ['old', 'mid', 'new'])
+        self.assertEqual([r['pick'] for r in d['rows']], [True, True, False])
+
+    def test_never_played_first_oldest_install(self):
+        games = [game('played', 50, last='2020-01-01T00:00:00'),
+                 game('fresh', 5, installed='2026-10-01T00:00:00', saves='none'),
+                 game('stale', 5, installed='2025-10-01T00:00:00', saves='none')]
+        d = self.plan(games, 4)
+        self.assertEqual(d['picks'], ['stale'])
+        self.assertEqual([r['slug'] for r in d['rows']], ['stale', 'fresh', 'played'])
+
+    def test_drops_a_redundant_pick(self):
+        # 'a' then 'b' covers 10 GB, but 'b' alone does too: 'a' goes back.
+        games = [game('a', 5, last='2025-01-01T00:00:00'),
+                 game('b', 20, last='2026-01-01T00:00:00')]
+        d = self.plan(games, 10)
+        self.assertEqual((d['picks'], d['freed']), (['b'], 20 * GB))
+
+    def test_running_busy_downloading_and_steam_never_picked(self):
+        games = [game('run', 50, blocked='running'), game('busy', 50, blocked='busy'),
+                 game('dl', 50, blocked='downloading'), game('steam', 50, blocked='steam'),
+                 game('ok', 5, last='2026-06-01T00:00:00')]
+        d = self.plan(games, 40)
+        self.assertEqual(d['picks'], ['ok'])
+        self.assertEqual(d['uncovered'], 35 * GB)
+        why = {r['slug']: r['why'] for r in d['rows']}
+        self.assertEqual((why['run'], why['busy'], why['dl'], why['steam'], why['ok']),
+                         ('running', 'busy', 'downloading', 'steam', None))
+
+    def test_other_drive_frees_nothing(self):
+        games = [game('there', 100, drive='2'), game('here', 5)]
+        d = self.plan(games, 20)
+        self.assertEqual((d['picks'], d['freed'], d['uncovered']), (['here'], 5 * GB, 15 * GB))
+        self.assertEqual([r['slug'] for r in d['rows']], ['here'])
+        other = P.room_plan(games, [{'drive': '1', 'need': 1 * GB},
+                                    {'drive': '2', 'need': 1 * GB}])
+        self.assertEqual([x['drive'] for x in other], ['1', '2'])
+        self.assertEqual(other[1]['picks'], ['there'])
+
+    def test_uncoverable_reports_the_rest(self):
+        d = self.plan([game('a', 3), game('b', 4)], 20)
+        self.assertEqual(sorted(d['picks']), ['a', 'b'])
+        self.assertEqual((d['freed'], d['uncovered']), (7 * GB, 13 * GB))
+        d = self.plan([], 20)
+        self.assertEqual((d['picks'], d['freed'], d['uncovered'], d['rows']),
+                         ([], 0, 20 * GB, []))
+
+    def test_no_saves_listed_unticked(self):
+        games = [game('nosave', 50, last='2020-01-01T00:00:00', saves='none'),
+                 game('unknown', 50, last='2020-02-01T00:00:00', saves='unknown'),
+                 game('kept', 10, last='2026-01-01T00:00:00')]
+        d = self.plan(games, 30)
+        self.assertEqual(d['picks'], ['kept'])
+        rows = {r['slug']: r for r in d['rows']}
+        self.assertEqual((rows['nosave']['why'], rows['nosave']['pick']), ('no saves', False))
+        self.assertEqual((rows['unknown']['why'], rows['unknown']['pick']),
+                         ('saves unknown', False))
+        # never played: nothing to lose, so it can be picked without saves
+        d = self.plan([game('new', 50, saves='unknown')], 30)
+        self.assertEqual(d['picks'], ['new'])
+
+    def test_recycle_bin_frees_nothing(self):
+        # A Windows game with no uninstaller goes to the Recycle Bin: its
+        # space comes back only when the bin is emptied, so it isn't counted.
+        games = [game('binned', 50, last='2020-01-01T00:00:00'),
+                 game('real', 10, last='2026-01-01T00:00:00')]
+        games[0]['trash'] = True
+        d = self.plan(games, 8)
+        self.assertEqual((d['picks'], d['freed']), (['real'], 10 * GB))
+        rows = {r['slug']: r for r in d['rows']}
+        self.assertEqual((rows['binned']['why'], rows['binned']['trash']), ('recycle bin', True))
+        self.assertFalse(rows['binned']['pick'])
+
+    def test_margin_is_2gb_or_ten_percent(self):
+        self.assertEqual(P.room_need(5 * GB, 10 * GB), 7 * GB)
+        self.assertEqual(P.room_need(5 * GB, 100 * GB), 15 * GB)
+        self.assertEqual(P.room_need(5 * GB, None), 7 * GB)
+        self.assertEqual(P.room_need(0, 100 * GB), 0)
 
 
 if __name__ == '__main__':

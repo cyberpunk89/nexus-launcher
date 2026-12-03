@@ -653,7 +653,8 @@ class SettingsCategories(unittest.TestCase):
         # w-168: "Go back to <version>" is on both, shown on Linux only
         # w-177: Snowfall (Appearance)
         # w-186: Base launch profile (Playing; shown on Linux only)
-        self.assertEqual(len(page.rows), 82 + features.has('steam_log'))
+        # w-191: "A new free game on your services" (Alerts)
+        self.assertEqual(len(page.rows), 83 + features.has('steam_log'))
         self.assertEqual(sorted(page.rows.values(), key=id), sorted(rows, key=id))
         for key, row in page.rows.items():
             cat, _, short = key.partition('.')
@@ -811,7 +812,7 @@ class SettingsCategories(unittest.TestCase):
                                       'accounts'})
         self.assertIn("repacks off", lines['installing'])
         self.assertIn("No SteamGridDB key", lines['accounts'])
-        self.assertIn(" of 3 on", lines['alerts'])          # the repack alerts are gone
+        self.assertIn(" of 4 on", lines['alerts'])          # the repack alerts are gone
         self.assertEqual(page.overview.lines['installing'].text(), lines['installing'])
         worth = page.overview.worth
         self.assertFalse(worth.isHidden())

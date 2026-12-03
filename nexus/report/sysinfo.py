@@ -33,6 +33,7 @@ SETTINGS_ALLOW = (
     ('repacks', 'enabled'), ('gamedb', 'enabled'), ('gamedb', 'games'),
     ('gamedb', 'upload_sessions'), ('torrent', 'client'), ('alerts', 'atl'),
     ('alerts', 'fitgirl'), ('alerts', 'repack_updates'), ('alerts', 'proton'),
+    ('alerts', 'free'),
     ('snapshots', 'keep'), ('theme', 'preset'), ('theatre', 'start'),
     ('agent', 'enabled'), ('report', 'relay'),
 )
