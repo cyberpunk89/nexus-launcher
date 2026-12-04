@@ -307,12 +307,6 @@ def _friends_path():
     return paths.GAMEDB_CACHE / 'friends.json'
 
 
-def _write_private(path, obj) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    os.chmod(path.parent, 0o700)
-    net.write_atomic(path, json.dumps(obj), mode=0o600)
-
-
 def _read_json(path):
     try:
         return json.loads(path.read_text(encoding='utf-8'))
@@ -335,7 +329,7 @@ def last_state() -> dict:
 
 
 def _save_state(**changes) -> None:
-    _write_private(_state_path(), {**last_state(), **changes})
+    net.write_private(_state_path(), {**last_state(), **changes})
 
 
 def clear_cache() -> None:
@@ -391,7 +385,7 @@ def summary(refresh: bool = False, cache_only: bool = False) -> dict:
         err = {'kind': e.kind, 'message': str(e), 'at': now}
         _save_state(error=err, retry_at=now + e.retry_after if e.retry_after else None)
         return stale(err)
-    _write_private(_summary_path(), {'fingerprint': fp, 'fetched_at': now, 'data': data})
+    net.write_private(_summary_path(), {'fingerprint': fp, 'fetched_at': now, 'data': data})
     _save_state(error=None, retry_at=None)
     return {'data': data, 'fetched_at': now, 'stale': False, 'error': None}
 
@@ -453,7 +447,7 @@ def price_watch(wishlist) -> dict:
     snap = _read_json(_prices_path())
     if not (isinstance(snap, dict) and isinstance(snap.get('prices'), dict)
             and isinstance(snap.get('at'), (int, float))):
-        _write_private(_prices_path(), {'at': now, 'prices': cur, 'carry': None})
+        net.write_private(_prices_path(), {'at': now, 'prices': cur, 'carry': None})
         return {'dropped': [], 'new_atl': [], 'since': None}
     dropped, new_atl = [], []
     for a, c in cur.items():
@@ -478,7 +472,7 @@ def price_watch(wishlist) -> dict:
         since = carry.get('since') or since
     out = {'dropped': dropped, 'new_atl': new_atl, 'since': since}
     if now - snap['at'] >= PRICE_BASE_AGE:
-        _write_private(_prices_path(), {'at': now, 'prices': cur, 'carry': live})
+        net.write_private(_prices_path(), {'at': now, 'prices': cur, 'carry': live})
     return out
 
 
@@ -522,7 +516,7 @@ def server_meta(refresh: bool = False, s: dict | None = None) -> dict | None:
             data = {'off': True, 'schema': True}
         else:
             return (c or {}).get('data')
-    _write_private(_meta_path(), {'fingerprint': fp, 'fetched_at': now, 'data': data})
+    net.write_private(_meta_path(), {'fingerprint': fp, 'fetched_at': now, 'data': data})
     return data
 
 
@@ -587,7 +581,7 @@ def _forget_scope(s: dict, need: str | None) -> None:
             or c.get('fingerprint') != _fingerprint(s['url'], s['token']):
         return
     scopes = [x for x in (token_scopes(s) or ['read']) if x != need]
-    _write_private(_meta_path(), {**c, 'data': {**c['data'], 'scopes': scopes}})
+    net.write_private(_meta_path(), {**c, 'data': {**c['data'], 'scopes': scopes}})
 
 
 def write(endpoint: str, body, method: str = 'POST', s: dict | None = None) -> dict:
@@ -685,7 +679,7 @@ def sync_games(force: bool = False) -> dict:
             server_meta(refresh=True, s=s)
         err = {'kind': e.kind, 'message': str(e), 'at': now}
         if cache:
-            _write_private(_games_path(), {**cache, 'error': err})
+            net.write_private(_games_path(), {**cache, 'error': err})
         return {**out, 'status': 'failed', 'error': err}
     games = {} if got['full'] or not cache else dict(cache['games'])
     for g in got['games']:
@@ -695,7 +689,7 @@ def sync_games(force: bool = False) -> dict:
     for a in got['removed']:
         if isinstance(a, (int, str)):
             removed += games.pop(str(a), None) is not None
-    _write_private(_games_path(), {
+    net.write_private(_games_path(), {
         'fingerprint': fp, 'synced_at': now, 'since': got['nextSince'], 'games': games,
         'error': None})
     _games_memo.clear()
@@ -864,7 +858,7 @@ def friends(refresh: bool = False, cache_only: bool = False) -> dict:
 
     def failed(e: GameDbError, **extra) -> dict:
         err = {'kind': e.kind, 'message': str(e), 'at': now}
-        _write_private(_friends_path(), {'fingerprint': fp, 'fetched_at': 0, 'friends': {},
+        net.write_private(_friends_path(), {'fingerprint': fp, 'fetched_at': 0, 'friends': {},
                                          **(cache or {}), 'error': err, **extra})
         return {**base, 'status': 'failed', 'error': err}
 
@@ -895,7 +889,7 @@ def friends(refresh: bool = False, cache_only: bool = False) -> dict:
                 return failed(e, off_until=now + META_AGE)
             return failed(e, next_try=now + min(FRIENDS_RETRY, FRIENDS_AGE))
     rows = _friend_rows(got, base_url)
-    _write_private(_friends_path(), {'fingerprint': fp, 'fetched_at': now, 'friends': rows,
+    net.write_private(_friends_path(), {'fingerprint': fp, 'fetched_at': now, 'friends': rows,
                                      'error': None})
     return {**out, 'status': 'synced', 'friends': list(rows.values()), 'updated': now}
 

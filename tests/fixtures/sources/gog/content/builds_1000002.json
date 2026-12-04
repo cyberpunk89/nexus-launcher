@@ -1,0 +1,60 @@
+{
+ "total_count": 4,
+ "count": 4,
+ "has_private_branches": true,
+ "items": [
+  {
+   "build_id": "1111",
+   "product_id": "1000002",
+   "os": "windows",
+   "branch": null,
+   "version_name": "1.0",
+   "tags": [],
+   "public": true,
+   "date_published": "2015-02-23T06:22:31+0000",
+   "generation": 1,
+   "link": "https://gog-cdn-fastly.gog.com/content-system/v1/manifests/1000002/windows/1111/repository.json",
+   "legacy_build_id": 1
+  },
+  {
+   "build_id": "2222",
+   "product_id": "1000002",
+   "os": "windows",
+   "branch": "beta",
+   "version_name": "3.0 beta",
+   "tags": [],
+   "public": false,
+   "date_published": "2026-10-01T10:00:00+0000",
+   "generation": 2,
+   "link": "https://gog-cdn-fastly.gog.com/content-system/v2/meta/90/90/90909090909090909090909090909090"
+  },
+  {
+   "build_id": "3333",
+   "product_id": "1000002",
+   "os": "windows",
+   "branch": null,
+   "version_name": "2.53",
+   "tags": [
+    "receiver_v2"
+   ],
+   "public": true,
+   "date_published": "2025-11-05T14:07:41+0000",
+   "generation": 2,
+   "link": "https://gog-cdn-fastly.gog.com/content-system/v2/meta/91/91/91919191919191919191919191919191"
+  },
+  {
+   "build_id": "4444",
+   "product_id": "1000002",
+   "os": "windows",
+   "branch": null,
+   "version_name": "2.54",
+   "tags": [
+    "receiver_v2"
+   ],
+   "public": true,
+   "date_published": "2026-09-24T13:53:52+0000",
+   "generation": 2,
+   "link": "https://gog-cdn-fastly.gog.com/content-system/v2/meta/92/92/92929292929292929292929292929292"
+  }
+ ]
+}

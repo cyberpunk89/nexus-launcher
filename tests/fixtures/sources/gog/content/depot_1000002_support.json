@@ -1,0 +1,24 @@
+{
+ "version": 2,
+ "depot": {
+  "items": [
+   {
+    "type": "DepotFile",
+    "path": "support\\vcredist.exe",
+    "flags": [
+     "support",
+     "executable"
+    ],
+    "chunks": [
+     {
+      "compressedMd5": "09090909090909090909090909090909",
+      "compressedSize": 25,
+      "md5": "49494949494949494949494949494949",
+      "size": 30
+     }
+    ],
+    "sha256": "9999999999999999999999999999999999999999999999999999999999999999"
+   }
+  ]
+ }
+}

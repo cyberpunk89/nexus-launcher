@@ -297,7 +297,8 @@ LENGTHS = (2, 5, 10, 20, 40, 80)
 _NUMBERS = {'hours': HOURS, 'days': DAYS, 'gb': GIGABYTES, 'length': LENGTHS}
 _UNITS = {'hours': "h", 'length': "h", 'days': "days", 'gb': "GB"}
 _DEFAULTS = {'hours': 5, 'days': 30, 'gb': 25, 'length': 10}
-STORES = (('nexus', "Repacks"), ('steam', "Steam"), ('heroic', "Heroic"), ('epic', "Epic"))
+STORES = (('nexus', "Repacks"), ('steam', "Steam"), ('heroic', "Heroic"), ('epic', "Epic"),
+          ('gog', "GOG"))
 MODE_NAMES = (('single', "Single-player"), ('coop', "Co-op"), ('online', "Online"),
               ('local', "Local multiplayer"))
 TIERS = (('platinum', "Platinum"), ('gold', "Gold"), ('silver', "Silver"), ('bronze', "Bronze"))

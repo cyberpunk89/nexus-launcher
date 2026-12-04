@@ -63,7 +63,8 @@ GENRE_GLYPH = {'Action': 'zap', 'Adventure': 'map', 'RPG': 'swords', 'Strategy':
                'Shooter': 'crosshair', 'Simulation': 'castle', 'Racing': 'car',
                'Sports': 'trophy', 'Puzzle': 'puzzle', 'Platformer': 'gamepad-2',
                'Horror': 'ghost', 'Indie': 'heart'}
-STORE_GLYPH = {'nexus': 'folder', 'steam': 'steam', 'heroic': 'wine', 'epic': 'library'}
+STORE_GLYPH = {'nexus': 'folder', 'steam': 'steam', 'heroic': 'wine', 'epic': 'library',
+               'gog': 'library'}
 STUDIO_GLYPH = {'developer': COLLECTION_ICONS['users'], 'publisher': COLLECTION_ICONS['rocket']}
 # Each group's glyph character (Browse's jump chips).
 GROUP_GLYPH = {'for_you': ICONS['sparkles'], 'yours': ICONS['star'], 'genres': ICONS['grid'],

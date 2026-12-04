@@ -133,6 +133,30 @@ class Grouping(unittest.TestCase):
             self.assertEqual(pm.rank(es, q), [], q)
         self.assertEqual([t for t, _ in pm.grouped(es, "   ")], ["Pages & commands"])
 
+    # ---- w-194: Ctrl+K's verbs, in an Actions section ----
+    def test_title_starting_with_verb_ranks_as_title(self):
+        from nexus.gui import palette_verbs as pv
+        es = [E('game', "Move or Die", key='game:mod', game={'slug': 'mod'}),
+              E('game', "Base", key='game:base', game={'slug': 'base'}),
+              E('game', "Dies Irae", key='game:dies', game={'slug': 'dies'})]
+
+        def offered(g):
+            return [E('action', "x", key=k) for k in ('move', 'follow-base')]
+        for q, first in (("move or die", "Move or Die"), ("base", "Base")):
+            verbs = pv.rows(pv.parse(q), es, offered, lambda *a: a)
+            got = pm.grouped(es, q, verbs=verbs)
+            self.assertEqual((got[0][0], got[0][1][0].title), ("Games", first), q)
+            self.assertIn("Actions", [t for t, _ in got], q)
+
+    def test_actions_section_first_on_tie(self):
+        es = [E('game', "Hades", key='game:h')]
+        verb = E('verb', "Uninstall Hades…", game={'slug': 'h'})
+        game_score = 100 + 1 + pm.KIND_BONUS['game'] + 1.0     # what grouped gives the game
+        got = pm.grouped(es, "hades", verbs=[(game_score, verb)])
+        self.assertEqual(titles(got), [("Actions", ["Uninstall Hades…"]), ("Games", ["Hades"])])
+        got = pm.grouped([], "uninstall hades", verbs=[(1.0, verb)])
+        self.assertEqual(titles(got), [("Actions", ["Uninstall Hades…"])])
+
     def test_no_hits(self):
         self.assertEqual(pm.grouped([E('game', "Hades", key='g')], "zzz"), [])
 

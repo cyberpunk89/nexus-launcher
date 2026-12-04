@@ -6,8 +6,10 @@ import io
 import platform
 import re
 import shlex
+import os
 import shutil
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from .common import _cached_read, atomic_write, log, run, SECRET_ENV, STEAM_ROOT, WINE_ENV_DROP
@@ -352,6 +354,88 @@ def init_prefix(game_dir: Path, base_env: dict, proton: Path | None,
     log.print("done" if rc == 0 else f"exited {rc} (may be OK)")
 
 
+@dataclass
+class Prefix:
+    """A game's Wine prefix and what runs programs in it."""
+    runner: str                 # umu | proton | wine
+    proton: Path | None
+    label: str                  # for the log: "umu-run + GE-Proton10-1"
+    env: dict
+    path: Path                  # WINEPREFIX
+
+
+def prepare_prefix(game_dir: Path, *, debug: bool = False) -> Prefix:
+    """The prefix of the game in `game_dir` (its Proton compat-data folder;
+    the prefix is game_dir/pfx), made when it isn't there yet: the runner
+    from the config and what is installed, the environment programs run
+    with. A resumed install finds drive_c and leaves the prefix alone."""
+    proton = find_proton()
+    chosen = select_runner(load_config().get('runner', 'auto'), proton)
+    path = game_dir / 'pfx'
+    env = {'WINEPREFIX': str(path), 'WINEDEBUG': 'warn,err,fixme' if debug else '-all'}
+    if chosen in ('umu', 'proton'):
+        env['STEAM_COMPAT_CLIENT_INSTALL_PATH'] = str(STEAM_ROOT)
+        if chosen == 'proton':
+            env['STEAM_COMPAT_DATA_PATH'] = str(game_dir)
+    label = {'umu': f"umu-run + {proton.parent.name}" if proton else 'umu-run',
+             'proton': proton.parent.name if proton else 'Proton'}.get(chosen, "Wine (system)")
+    if not (path / 'drive_c').is_dir():
+        init_prefix(game_dir, env, proton, chosen, path)
+    return Prefix(chosen, proton, label, env, path)
+
+
+@dataclass
+class Tool:
+    """One Windows program for run_windows_tools."""
+    name: str                   # shown
+    exe: Path
+    args: list
+    key: str = ''               # what it is told apart by (default: name)
+
+
+def run_windows_tools(tools: list, pfx: Prefix, on_done=None) -> dict:
+    """Run each tool in the prefix in order, quietly (no browser, no console
+    window), and say how each went in a line the app reads:
+    "  [n/N] name: ok" or "  [n/N] name: exit 3". A tool that fails or can't
+    start is reported, never raised. `on_done(key, rc)` hears each tool as it
+    finishes. Returns {key: exit code} (key: the tool's key, else its name)."""
+    done = {}
+    with browser_muted(pfx.path, pfx.env, pfx.runner, pfx.proton):
+        for i, t in enumerate(tools, 1):
+            try:
+                rc = run_installer(t.exe, t.args, prefix=pfx.path, env=pfx.env,
+                                   runner=pfx.runner, proton=pfx.proton,
+                                   overrides=f'{CONSOLE_HOST}=d', name=t.name)
+            except OSError:
+                rc = 127
+            done[t.key or t.name] = rc
+            if on_done:
+                on_done(t.key or t.name, rc)
+            log.print(f"  [{i}/{len(tools)}] {t.name}: " + ("ok" if rc == 0 else f"exit {rc}"))
+    return done
+
+
+def run_installer(exe: Path, args: list[str], *, prefix: Path, env: dict, runner: str,
+                  proton: Path | None, overrides: str | None = None,
+                  name: str | None = None) -> int:
+    """Run one Windows program in a prefix through umu, Proton or Wine and
+    return its exit code. WINEDLLOVERRIDES is the user's own (environment),
+    then env's, then `overrides`. Muting the browser is the caller's to
+    wrap around this (browser_muted)."""
+    joined = ';'.join(o for o in (os.environ.get('WINEDLLOVERRIDES'),
+                                  env.get('WINEDLLOVERRIDES'), overrides) if o)
+    env = {**env, 'WINEDLLOVERRIDES': joined}
+    label = name or Path(str(exe)).name
+    if runner == 'umu':
+        return run(['umu-run', str(exe), *args], extra_env=_umu_env(env, prefix, proton),
+                   capture=True, diagnose=True, label=f"{label} (via umu-run)")
+    if runner == 'proton':
+        return run([str(proton), 'run', str(exe), *args], extra_env=env, capture=True,
+                   diagnose=True, label=f"{label} (via Proton)")
+    return run(['wine', str(exe), *args], extra_env=env, capture=True, diagnose=True,
+               label=f"{label} (via Wine)")
+
+
 # The last [Run] step of a FitGirl setup opens FitGirl's site. Wine hands URLs
 # to winebrowser, which runs the first of the prefix's WineBrowser\Browsers it
 # finds on the host (xdg-open by default). Pointed at a name that is nowhere,
@@ -534,5 +618,6 @@ unset {' '.join(SECRET_ENV)}   # Nexus's own credentials
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
-from .repack import COMMON_DEPS  # noqa: E402
+from .config import load_config  # noqa: E402
+from .repack import COMMON_DEPS, CONSOLE_HOST  # noqa: E402
 from .steam import _load_vdf_text  # noqa: E402

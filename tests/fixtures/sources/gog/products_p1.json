@@ -1,0 +1,4 @@
+{"page": 1, "totalPages": 2, "totalProducts": 3, "products": [
+  {"id": 1000001, "title": "Sample Lantern", "slug": "sample_lantern", "url": "/en/game/sample_lantern", "image": "//images-1.gog-statics.com/aaa111"},
+  {"id": 1000002, "title": "Quiet Harbour", "slug": "quiet_harbour", "url": "/en/game/quiet_harbour", "image": "//images-2.gog-statics.com/bbb222"}
+]}

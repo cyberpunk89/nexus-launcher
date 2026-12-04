@@ -147,6 +147,206 @@ class Download(unittest.TestCase):
             self.assertEqual(os.listdir(d), ['f.bin'])
 
 
+class Resumable(unittest.TestCase):
+    """net.download(resume=, secret=, expect_md5=, headers=) and net.stream:
+    the shared pieces store installs build on (w-203)."""
+    URL = 'https://cdn.example/secure/aa/bb/file.bin?token=SECRET123&expires=9'
+
+    class Resp:
+        def __init__(self, body, status=200, length=None, content_range=None):
+            self.body, self.status = body, status
+            self.headers = {'Content-Length': str(len(body) if length is None else length)}
+            if content_range:
+                self.headers['Content-Range'] = content_range
+
+        def read(self, n=-1):
+            n = len(self.body) if n is None or n < 0 else n
+            out, self.body = self.body[:n], self.body[n:]
+            return out
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def opener(self, *responses):
+        self.seen = []
+        queue = list(responses)
+
+        def _open(req, timeout):
+            self.seen.append(dict(req.header_items()))
+            r = queue.pop(0)
+            if isinstance(r, BaseException):
+                raise r
+            return r
+        return mock.patch.object(net, '_open', _open)
+
+    def setUp(self):
+        self._d = tempfile.TemporaryDirectory()
+        self.dir = Path(self._d.name)
+        self.dest = self.dir / 'f.bin'
+        self.part = net.part_path(self.dest)
+
+    def tearDown(self):
+        self._d.cleanup()
+
+    def test_cut_download_keeps_part_and_resumes_with_range(self):
+        with self.opener(self.Resp(b'abcd', length=10)):
+            with self.assertRaises(net.NetError):
+                net.download(self.URL, self.dest, resume=True)
+        self.assertEqual(self.part.read_bytes(), b'abcd')
+        self.assertFalse(self.dest.exists())
+        with self.opener(self.Resp(b'efghij', status=206, content_range='bytes 4-9/10')):
+            n = net.download(self.URL, self.dest, resume=True)
+        self.assertEqual(self.seen[0].get('Range'), 'bytes=4-')
+        self.assertEqual(self.dest.read_bytes(), b'abcdefghij')
+        self.assertEqual(n, 10)
+        self.assertFalse(self.part.exists())
+
+    def test_server_ignoring_range_restarts_from_zero(self):
+        self.part.write_bytes(b'stale')
+        with self.opener(self.Resp(b'abcdefghij', status=200)):
+            net.download(self.URL, self.dest, resume=True)
+        self.assertEqual(self.dest.read_bytes(), b'abcdefghij')
+
+    def test_range_not_satisfiable_starts_over(self):
+        import urllib.error
+        self.part.write_bytes(b'0123456789-too-long')
+        err = urllib.error.HTTPError(self.URL, 416, 'Range Not Satisfiable', {}, None)
+        with self.opener(err, self.Resp(b'abcdefghij')):
+            net.download(self.URL, self.dest, resume=True)
+        self.assertNotIn('Range', self.seen[1])
+        self.assertEqual(self.dest.read_bytes(), b'abcdefghij')
+
+    def test_416_for_a_complete_part_is_done(self):
+        import urllib.error
+        self.part.write_bytes(b'abcdefghij')
+        err = urllib.error.HTTPError(self.URL, 416, 'Range Not Satisfiable',
+                                     {'Content-Range': 'bytes */10'}, None)
+        with self.opener(err):
+            self.assertEqual(net.download(self.URL, self.dest, resume=True), 10)
+        self.assertEqual(len(self.seen), 1)                 # no second request
+        self.assertEqual(self.dest.read_bytes(), b'abcdefghij')
+
+    def test_206_from_the_wrong_offset_starts_over(self):
+        self.part.write_bytes(b'abcd')
+        with self.opener(self.Resp(b'XXXXXX', status=206, content_range='bytes 2-7/8'),
+                         self.Resp(b'abcdefgh')):
+            net.download(self.URL, self.dest, resume=True)
+        self.assertNotIn('Range', self.seen[1])
+        self.assertEqual(self.dest.read_bytes(), b'abcdefgh')
+
+    def test_progress_counts_the_resumed_bytes(self):
+        self.part.write_bytes(b'abcd')
+        calls = []
+        with self.opener(self.Resp(b'efghij', status=206, content_range='bytes 4-9/10')):
+            net.download(self.URL, self.dest, lambda d, t: calls.append((d, t)), resume=True)
+        self.assertEqual(calls[-1], (10, 10))
+
+    def test_md5_checked_over_the_whole_file(self):
+        import hashlib
+        good = hashlib.md5(b'abcdefghij').hexdigest()
+        self.part.write_bytes(b'abcd')
+        with self.opener(self.Resp(b'efghij', status=206, content_range='bytes 4-9/10')):
+            net.download(self.URL, self.dest, resume=True, expect_md5=good)
+        self.assertTrue(self.dest.exists())
+        self.dest.unlink()
+        with self.opener(self.Resp(b'abcdefghiX')):
+            with self.assertRaises(net.NetError) as cm:
+                net.download(self.URL, self.dest, resume=True, expect_md5=good)
+        self.assertIn('checksum', str(cm.exception))
+        self.assertFalse(self.dest.exists())
+        self.assertFalse(self.part.exists())           # a bad file is not resumed
+
+    def test_headers_are_sent(self):
+        with self.opener(self.Resp(b'x')):
+            net.download('https://api.example/x', self.dest, headers={'Authorization': 'Bearer t'})
+        self.assertEqual(self.seen[0].get('Authorization'), 'Bearer t')
+
+    def assertSafe(self, text):
+        self.assertNotIn('SECRET123', text)
+        self.assertNotIn('?', text)
+        self.assertNotIn('/secure/', text)
+        self.assertIn('cdn.example', text)
+
+    def test_secret_errors_carry_host_and_status_only(self):
+        import urllib.error
+        err = urllib.error.HTTPError(self.URL, 403, 'Forbidden', {}, None)
+        with self.opener(err):
+            with self.assertRaises(net.NetError) as cm:
+                net.download(self.URL, self.dest, secret=True)
+        self.assertSafe(str(cm.exception))
+        self.assertEqual(cm.exception.status, 403)
+        with self.opener(self.Resp(b'abc', length=10)):
+            with self.assertRaises(net.NetError) as cm:
+                net.download(self.URL, self.dest, secret=True)
+        self.assertSafe(str(cm.exception))
+        with self.opener(OSError('connection reset')):
+            with self.assertRaises(net.NetError) as cm:
+                net.stream(self.URL, 0, 9, secret=True)
+        self.assertSafe(str(cm.exception))
+        with self.assertRaises(net.NetError) as cm:
+            net.download(self.URL.replace('https', 'http'), self.dest, secret=True)
+        self.assertNotIn('SECRET123', str(cm.exception))
+
+    def test_without_secret_errors_still_name_the_url(self):
+        with self.opener(self.Resp(b'abc', length=10)):
+            with self.assertRaises(net.NetError) as cm:
+                net.download('https://x.example/f', self.dest)
+        self.assertIn('https://x.example/f', str(cm.exception))
+
+    def test_stream_reads_a_byte_range(self):
+        with self.opener(self.Resp(b'cdef', status=206, content_range='bytes 2-5/10')):
+            self.assertEqual(net.stream(self.URL, 2, 5), b'cdef')
+        self.assertEqual(self.seen[0].get('Range'), 'bytes=2-5')
+        # A server that ignores Range sends the whole body: slice it.
+        with self.opener(self.Resp(b'abcdefghij', status=200)):
+            self.assertEqual(net.stream(self.URL, 2, 5), b'cdef')
+
+
+class Secret(unittest.TestCase):
+    URL = 'https://cdn.example/secure/SECRET123/f?token=SECRET123'
+
+    def failing(self, exc):
+        return mock.patch.object(net, '_open', side_effect=exc)
+
+    def test_get_secret_hides_path(self):
+        import urllib.error
+        err = urllib.error.HTTPError(self.URL, 403, 'Forbidden', {}, None)
+        for exc in (err, OSError(f'cannot reach {self.URL}')):
+            with self.subTest(exc=type(exc).__name__), self.failing(exc):
+                with self.assertRaises(net.NetError) as cm:
+                    net.get(self.URL, secret=True)
+            text = str(cm.exception)
+            self.assertNotIn('SECRET123', text)
+            self.assertIn('cdn.example', text)
+        self.assertEqual(cm.exception.status, None)
+        with self.assertRaises(net.NetError) as cm:
+            net.get(self.URL.replace('https', 'http'), secret=True)
+        self.assertNotIn('SECRET123', str(cm.exception))
+
+    def test_get_secret_oversize_hides_path(self):
+        resp = mock.MagicMock()
+        resp.__enter__.return_value.read.return_value = b'x' * 11
+        with mock.patch.object(net, '_open', return_value=resp):
+            with self.assertRaises(net.NetError) as cm:
+                net.get(self.URL, secret=True, limit=10)
+        self.assertNotIn('SECRET123', str(cm.exception))
+
+    def test_get_malformed_url_hides_the_url(self):
+        with self.failing(ValueError(f'bad {self.URL}')):
+            with self.assertRaises(net.NetError) as cm:
+                net.get(self.URL, secret=True)
+        self.assertNotIn('SECRET123', str(cm.exception))
+
+    def test_get_without_secret_still_names_the_url(self):
+        with self.failing(OSError('boom')):
+            with self.assertRaises(net.NetError) as cm:
+                net.get('https://x.example/f')
+        self.assertIn('https://x.example/f', str(cm.exception))
+
+
 class Helpers(unittest.TestCase):
     def test_write_atomic(self):
         with tempfile.TemporaryDirectory() as d:

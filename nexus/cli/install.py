@@ -1,6 +1,5 @@
 """Installing a repack: the step-by-step flow behind `nexus-cli <repack dir>`."""
 
-import os
 import re
 import shutil
 import sys
@@ -8,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .common import (ARTWORK_DIR, dir_size_bytes, emit_event, existing_ancestor,
-    log, LOG_DIR, Logger, make_slug, run, STEAM_ROOT, use_logger, win_path, WINE_ABORTS)
+    log, LOG_DIR, Logger, make_slug, STEAM_ROOT, use_logger, win_path, WINE_ABORTS)
 
 
 def _best_effort(what: str, fn, *a, **kw):
@@ -314,9 +313,6 @@ def _install(args, install_base: Path, report: 'InstallReport') -> None:
     # environment) is kept.
     skipped = setup_redists(setup_exe) if target else set()
     overrides = silent_setup_overrides(setup_exe, skipped) if target else None
-    setup_env = {**base_env, 'WINEDLLOVERRIDES': ';'.join(
-        o for o in (os.environ.get('WINEDLLOVERRIDES'),
-                    base_env.get('WINEDLLOVERRIDES'), overrides) if o)}
 
     # 4. Installer (bounded retry: a signal-killed attempt can retry in-place;
     #    a normal exit — success or the installer's own nonzero code — does not)
@@ -341,17 +337,9 @@ def _install(args, install_base: Path, report: 'InstallReport') -> None:
 
             report.stage('install', "Installing" if target else "Installing in the setup window")
             with report.measure(target, report.expected, update=already_installed):
-                if runner == 'umu':
-                    rc = run(['umu-run', str(setup_exe), *setup_extra],
-                              extra_env=_umu_env(setup_env, wine_prefix, proton),
-                              capture=True, diagnose=True, label="setup.exe (via umu-run)")
-                elif runner == 'proton':
-                    rc = run([str(proton), 'run', str(setup_exe), *setup_extra],
-                              extra_env=setup_env,
-                              capture=True, diagnose=True, label="setup.exe (via Proton)")
-                else:
-                    rc = run(['wine', str(setup_exe), *setup_extra], extra_env=setup_env,
-                              capture=True, diagnose=True, label="setup.exe (via Wine)")
+                rc = run_installer(setup_exe, setup_extra, prefix=wine_prefix, env=base_env,
+                                   runner=runner, proton=proton, overrides=overrides,
+                                   name='setup.exe')
 
             if rc >= 0:
                 if rc == 0:
@@ -603,9 +591,9 @@ from .repack import (_install_session, clear_incomplete_marker, DISK_SPACE_WARN_
     refuse_low_disk,
     read_meminfo, repack_fingerprint, repack_info, setup_redists, silent_setup_overrides,
     silent_target, verify_bins, write_incomplete_marker)  # noqa: E402
-from .runner import (_umu_env, browser_muted, damaged_protons, find_proton, init_prefix,
+from .runner import (browser_muted, damaged_protons, find_proton, init_prefix,
     install_deps, proton_by_name, proton_repair_tag, resolve_game_proton, resolve_umu_gameid,
-    select_runner, write_launch_script)  # noqa: E402
+    run_installer, select_runner, write_launch_script)  # noqa: E402
 from .sgdb import fetch_artwork  # noqa: E402
 from .snapshots import auto_snapshot, make_game_dir  # noqa: E402
 from .steam import add_steam_shortcut_native, steam_is_running  # noqa: E402

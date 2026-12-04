@@ -24,7 +24,7 @@ from .repack import (
     _SKIPPABLE_REDIST, _swap_is_compressed, AUDIO_DRIVERS, clean_repack_name,
     clear_incomplete_marker, COMMON_DEPS, compute_md5, CONSOLE_HOST, detect_compatdata,
     detect_game_name, DISK_SPACE_WARN_MULTIPLIER, DISK_SWAP_CREDIT, exe_candidates,
-    existing_install_root, find_exe_in_dir, find_game_exe, find_setup_exe, FITGIRL_PATTERNS, HARD_MIN_AVAILABLE_MB,
+    existing_install_root, proton_ships, find_exe_in_dir, find_game_exe, find_setup_exe, FITGIRL_PATTERNS, HARD_MIN_AVAILABLE_MB,
     HARD_MIN_EFFECTIVE_MB, incomplete_installs, INCOMPLETE_MARKER, inno_args, INNO_SILENT,
     InstallProgress, InstallReport, MAX_SETUP_RETRIES, parse_md5_file, preflight_hard_disk_check,
     preflight_hard_memory_check, read_incomplete_marker, read_meminfo, REDIST_EXES,
@@ -35,7 +35,7 @@ from .runner import (
     _comment_safe, _elf_machine, _HOST_ELF_MACHINE, _proton_dirs_sig, _proton_rank_key,
     _PROTON_SCAN, _proton_version_tuple, _proton_wine_bins, _proton_wine_is_native,
     _scan_protons, _title_key, _umu_env, _UMU_ID_RE, _WARNED_ARCH, _WARNED_DAMAGE, BENCH_HOOK,
-    browser_muted, NO_BROWSER,
+    browser_muted, NO_BROWSER, prepare_prefix, Prefix, run_installer, run_windows_tools, Tool,
     damaged_protons, find_proton, find_umu, init_prefix, install_deps, list_protons,
     proton_by_name, proton_repair_tag, PROTON_SEARCH_DIRS, proton_tool_name,
     resolve_game_proton, resolve_umu_gameid, select_runner, STEAM_SEARCH_URL, UMU_DB_URL,
@@ -161,12 +161,16 @@ from .snapshots import (
     auto_snapshot, btrfs_ready, cmd_snapshots, convert, fs_type, is_subvolume,
     list_snapshots, make_game_dir, remove_game_dir, rollback, snap_root, snapshot_dirs,
     snapshot_doctor, SnapshotError, status as snapshot_status, take)  # noqa: F401
-from .importgame import cmd_add_exe, cmd_import, guess_name, run_windows_exe, wine_prefix_of  # noqa: F401
+from .importgame import cmd_add_exe, cmd_import, guess_name, wine_prefix_of  # noqa: F401
 from .backup import (
     BackupError, cmd_export_settings, cmd_import_settings, export_settings, import_settings,
     keep_secrets, strip_secrets)  # noqa: F401
 from .friends import (
     cmd_friends, FriendsError)  # noqa: F401
+from .stores import (
+    cmd_gog_sign_in, cmd_gog_sign_in_url, cmd_gog_sign_out, cmd_gog_status,
+    cmd_gog_sync)  # noqa: F401
+from .storeinstall import cmd_store_install  # noqa: F401
 from .report import (
     cmd_report_collect, cmd_report_dismiss, cmd_report_pending, cmd_report_preview,
     cmd_report_refresh, cmd_report_send, cmd_report_sent, cmd_report_sent_remove,

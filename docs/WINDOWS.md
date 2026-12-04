@@ -108,9 +108,15 @@ terminal settings are put back as soon as the installer exits.
 
 ## Which stores are read
 
-Steam and Epic only. Steam games come from your Steam library folders. Epic games come from
-the Epic Games Launcher's install list, so only games that are **installed** show up. Other
-stores aren't read yet. Games installed by Nexus appear with their own Start Menu shortcut.
+Steam, Epic and GOG. Steam games come from your Steam library folders. Epic games come from
+the Epic Games Launcher's install list, so only games that are **installed** show up. GOG
+games installed by GOG Galaxy or a GOG offline installer come from the registry and start
+through their own exe. Sign in to GOG under **Settings → Accounts and keys → GOG** (open the
+sign-in page, then paste the address it ends on) and the GOG games you own but haven't
+installed show too; **Install** opens GOG Galaxy at the game, or its gog.com page without
+Galaxy. The sign-in is kept in `%APPDATA%\nexus-launcher\gog\token.json`, readable only by
+you. Other stores aren't read yet. Games installed by Nexus appear with their own Start Menu
+shortcut.
 
 ## Saves backup
 

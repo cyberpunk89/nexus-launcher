@@ -240,6 +240,22 @@ class Gui(unittest.TestCase):
         self.assertNotIn('dup_of', games[4])
         self.assertEqual(nx.SOURCE_LABEL['epic'], 'Epic')
 
+    def test_gog_and_steam_copy_kept_once(self):
+        games = [{'slug': 'gog-1000001', 'display_name': 'Sample Lantern', 'source': 'gog',
+                  'installed': True},
+                 {'slug': 'steam-10', 'display_name': 'Sample Lantern', 'source': 'steam',
+                  'appid': 10, 'installed': True},
+                 {'slug': 'heroic-gog-1000002', 'display_name': 'Quiet Harbour',
+                  'source': 'heroic', 'runner': 'gog', 'app_name': '1000002',
+                  'installed': False},
+                 {'slug': 'gog-1000002', 'display_name': 'Quiet Harbour', 'source': 'gog',
+                  'installed': False}]
+        nx.mark_duplicates(games)
+        self.assertEqual(games[0]['dup_of'], 'steam-10')            # Steam before GOG
+        self.assertEqual(games[1]['dup_also'], ['gog'])
+        self.assertEqual(games[3]['dup_of'], 'heroic-gog-1000002')  # Heroic before GOG
+        self.assertEqual(nx.SOURCE_LABEL['gog'], 'GOG')
+
     def test_about_html_escapes_and_links_only_known_sites(self):
         out = nx.about_html({'blurb': '<script>x</script>', 'genres': ['A'],
                              'url': 'https://store.steampowered.com/app/1/'},

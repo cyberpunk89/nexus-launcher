@@ -2,10 +2,13 @@
 through the install to Ready (Download, Verify, Install, Finish), the disk
 forecast and the Grab sheet's space check. Pure: fake rows and times only."""
 
+import json
 import sys
+import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
@@ -749,3 +752,42 @@ class RoomPlan(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class StoreKeys(unittest.TestCase):
+    """Progress files are keyed by a torrent hash or, for a store install,
+    store-<store>-<id>; the file's `hash` field holds the key either way."""
+
+    def setUp(self):
+        from nexus import torrent
+        self.T = torrent
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.pipe = Path(tmp.name, 'pipeline')
+        p = mock.patch.object(torrent, 'PIPELINE_DIR', self.pipe)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_store_key_round_trip(self):
+        T = self.T
+        key = 'store-gog-1000002'
+        T.write_progress(key, {'hash': key, 'stage': 'download', 'updated_at': 1})
+        self.assertEqual(T.load_progress()[key]['stage'], 'download')
+        T.clear_progress(key)
+        T.clear_progress(key)
+        self.assertEqual(T.load_progress(), {})
+        for bad in ('store-gog-', 'store-GOG-1', '../x', 'store-gog-a/b', 'abc', ''):
+            with self.assertRaises(T.TorrentError):
+                T.write_progress(bad, {})
+        (self.pipe / 'store-gog-x y.json').write_text('{}')      # not a key: not listed
+        self.assertEqual(T.load_progress(), {})
+
+    def test_hash_files_unchanged(self):
+        T = self.T
+        h = 'a' * 40
+        T.write_progress(h, {'hash': h, 'stage': 'install'})
+        self.assertTrue((self.pipe / f'{h}.json').exists())
+        self.assertEqual(list(T.load_progress()), [h])
+        with self.assertRaises(T.TorrentError):
+            T.check_hash('store-gog-1')                     # check_hash stays hash-only
+        self.assertEqual(json.loads((self.pipe / f'{h}.json').read_text())['hash'], h)

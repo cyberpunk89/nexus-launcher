@@ -1,0 +1,4 @@
+﻿{"gameId": "1000001", "name": "Sample Lantern", "playTasks": [
+  {"category": "document", "type": "FileTask", "path": "manual.pdf", "name": "Manual"},
+  {"category": "game", "isPrimary": true, "type": "FileTask", "path": "bin\\Lantern.exe", "arguments": "-windowed \"two words\"", "workingDir": "bin", "name": "Sample Lantern"}
+]}

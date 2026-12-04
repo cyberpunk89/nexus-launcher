@@ -624,6 +624,32 @@ FRIENDS_DESC = ("What your friends play and own, on Home, game pages and the Lib
                 "only reads what Steam already shows; nothing about you is sent anywhere.")
 FRIENDS_KEY_NOTE = ("Free from Steam; any domain name works, such as localhost. Kept in "
                     "config.toml, readable only by you.")
+GOG_DESC = ("Your GOG games, without Heroic: Nexus signs in to GOG itself and lists the games "
+            "you own with Show owned.")
+GOG_OPEN_NOTE = "Sign in on GOG's page in your browser. It ends on a blank page."
+GOG_CODE_NOTE = ("Paste that blank page's whole address (or the code after code=), then "
+                 "Connect. The sign-in is kept in its own file, readable only by you.")
+
+
+def gog_status_text(st: dict | None, err: str = '') -> str:
+    """The GOG account row's line, from --gog-status."""
+    if st is None:
+        return f"Couldn't read the GOG sign-in: {err}" if err else "Looking\u2026"
+    if not st.get('signed_in'):
+        return "Not signed in."
+    n = st.get('count') or 0
+    line = f"Signed in: {n} game{'s' if n != 1 else ''}"
+    if st.get('synced_at'):
+        from datetime import datetime
+        try:
+            line += f", read {datetime.fromtimestamp(float(st['synced_at'])):%d %b %H:%M}"
+        except (TypeError, ValueError, OverflowError, OSError):
+            pass
+    else:
+        line += ", not read yet"
+    return line + "."
+
+
 FRIENDS_PRIVACY_NOTE = ("Friends show what they own only when their game details are public "
                         "on Steam (\u201cfriends only\u201d counts as private). If Steam won't "
                         "list your friends, make your own friends list public too.")
@@ -874,6 +900,7 @@ class SettingsPage(QWidget):
     update_wanted = pyqtSignal()                 # About: Update / Restart to update
     go_back_wanted = pyqtSignal()                # About: Go back to <version> (Linux git clone)
     sound_test_wanted = pyqtSignal()             # Controls: "Test sound"
+    library_stale = pyqtSignal()                 # GOG signed out: its owned rows go
 
     NAV_W, RAIL_W = 228, 60
     COL_W, BASE_COL_W = 780, 1040  # the column; wider for the base profile's two (w-186)
@@ -1089,10 +1116,12 @@ class SettingsPage(QWidget):
         sec = self._group(cat, 'shows', "What it shows", 'library', config_backed=False)
         self.show_owned = Switch()
         self._row(sec, "Show games you own but haven't installed",
-                  "Steam games through Game-db, Epic and GOG through Heroic.", self.show_owned,
+                  "Steam games through Game-db, GOG through your GOG sign-in, and Epic, GOG "
+                  "and Amazon through Heroic.", self.show_owned,
                   keywords="owned uninstalled epic gog", key='owned')
         from .dashboard import DUP_ORDER           # the order a duplicate is kept in
-        names = {'nexus': "repack", 'steam': "Steam", 'heroic': "Heroic", 'epic': "Epic"}
+        names = {'nexus': "repack", 'steam': "Steam", 'heroic': "Heroic", 'gog': "GOG",
+                 'epic': "Epic"}
         order = ", then ".join(names[k] for k in DUP_ORDER if k != 'heroic' or has('heroic'))
         self.ctl_dedupe = _combo(((f"Show it once ({order})", True),
                                   ("Show every copy", False)))
@@ -1470,7 +1499,114 @@ class SettingsPage(QWidget):
         self._field_row(sec, "Steam account", "Whose Steam gets the shortcuts. Leave empty for "
                         "the last one signed in.", self.account, keywords="profile user",
                         key='steam_account')
+        self._build_gog(cat)
         self._build_friends(cat)
+
+    def _build_gog(self, cat):
+        """GOG without Heroic (w-201). Signed out: the code field; signed in:
+        what the CLI last read, Sync now and Sign out. The page never asks
+        GOG; the code reaches `--gog-sign-in` on stdin."""
+        sec = self._group(cat, 'gog', "GOG", 'library', GOG_DESC, config_backed=False)
+        words = "gog galaxy account sign in login owned games store"
+        self.gog_sync = QPushButton("Sync now")
+        self.gog_sync.setToolTip("Reads the games your GOG account owns now")
+        self.gog_sync.clicked.connect(self._gog_sync)
+        self.gog_status_row = self._row(sec, "GOG account", "Not signed in.", self.gog_sync,
+                                        keywords=words + " sync refresh status",
+                                        key='gog_account')
+        sign_in = QPushButton("Open GOG sign-in")
+        sign_in.setToolTip("Opens GOG's sign-in page in the browser")
+        sign_in.clicked.connect(self._open_gog_sign_in)
+        self.gog_open_row = self._row(sec, "Sign in to GOG", GOG_OPEN_NOTE, sign_in,
+                                      keywords=words + " browser page", key='gog_open')
+        self.gog_code = self._secret(QLineEdit())
+        self.gog_code.setPlaceholderText("https://embed.gog.com/on_login_success?\u2026")
+        self.gog_code.returnPressed.connect(self._gog_connect)
+        self.gog_connect = QPushButton("Connect")
+        self.gog_connect.clicked.connect(self._gog_connect)
+        self.gog_code_row = self._field_row(sec, "Code from GOG", GOG_CODE_NOTE, self.gog_code,
+                                            extra=(self.gog_connect,),
+                                            keywords=words + " code paste connect",
+                                            key='gog_code')
+        self.gog_out = QPushButton("Sign out")
+        self.gog_out.clicked.connect(self._gog_sign_out)
+        self.gog_out_row = self._row(sec, "Sign out of GOG", "Forgets the sign-in and the "
+                                     "game list on this PC.", self.gog_out,
+                                     keywords=words + " sign out log out forget",
+                                     key='gog_sign_out')
+        self._gog_show(False)
+
+    def _gog_show(self, signed_in: bool, paste: bool | None = None):
+        """Signed out (or refused): the code row; signed in: status and
+        Sign out. `paste` shows the code row as well (sign in again)."""
+        self.gog_status_row.set_available(signed_in)
+        self.gog_out_row.set_available(signed_in)
+        paste = not signed_in if paste is None else paste
+        self.gog_open_row.set_available(paste)
+        self.gog_code_row.set_available(paste)
+
+    def _open_gog_sign_in(self):
+        from nexus.sources import gog
+        QDesktopServices.openUrl(QUrl(gog.auth_url()))
+
+    def _gog_status(self):
+        cli_json(['--gog-status', '--json'], self._gog_status_done)
+
+    def gog_refresh(self):
+        """The window: a --gog-sync job finished (the row reads it again)."""
+        self._gog_status()
+
+    def _gog_status_done(self, data, err):
+        try:
+            self.gog_status_row.set_description(gog_status_text(data, err))
+        except RuntimeError:                    # the page is gone
+            return
+        signed_in = bool(data and data.get('signed_in'))
+        problem = (data or {}).get('error') or {}
+        again = problem.get('kind') == 'auth'
+        self.gog_status_row.set_error(problem.get('message') if problem else None)
+        self.gog_sync.setEnabled(signed_in)
+        self._gog_show(signed_in, paste=True if again else None)
+
+    def _gog_connect(self):
+        code = self.gog_code.text().strip()
+        if not code:
+            return
+        self.gog_code.clear()                   # never kept in the page
+        self.gog_connect.setEnabled(False)
+        self.gog_code_row.set_error(None)
+        self.gog_code_row.set_note("Signing in\u2026")
+        cli_json(['--gog-sign-in', '--json'], self._gog_signed_in, stdin=code.encode())
+
+    def _gog_signed_in(self, data, err):
+        try:
+            self.gog_connect.setEnabled(True)
+        except RuntimeError:                    # the page is gone
+            return
+        self.gog_code_row.set_note(None)
+        if not data or not data.get('signed_in'):
+            self.gog_code_row.set_error(err or "GOG didn't take that code. Open GOG sign-in "
+                                               "and try again.")
+            return
+        self._gog_show(True)
+        self.gog_status_row.set_description("Signed in. Reading your GOG games\u2026")
+        self.gog_status_row.set_error(None)
+        self._gog_sync()
+
+    def _gog_sync(self):
+        self.request.emit(['--gog-sync'], "Reading your GOG games", False, 'task')
+
+    def _gog_sign_out(self):
+        cli_json(['--gog-sign-out', '--json'], self._gog_signed_out)
+
+    def _gog_signed_out(self, data, err):
+        try:
+            self._gog_status_done({'signed_in': False} if data is not None else None, err)
+        except RuntimeError:
+            return
+        if data is not None:
+            cli_cache_clear()
+            self.library_stale.emit()           # the window reloads the Library
 
     def _build_friends(self, cat):
         """Steam friends (w-80): the key, whose friends, and what the CLI last
@@ -2426,6 +2562,7 @@ class SettingsPage(QWidget):
         self.fr_steamid.setText(c.get('friends_steamid') or "")
         self._friends_key_changed()
         self._friends_status()
+        self._gog_status()
         self.gdb_token_row.set_description(token_note(gamedb.token_scopes()))
         self.gdb_sessions.setChecked(c.get('gamedb_upload_sessions', False))
         self.gdb_other.setChecked(c.get('gamedb_upload_other', False))
@@ -2636,7 +2773,7 @@ from .config import ConfigError, load_config, save_config  # noqa: E402
 from .dashboard import ClickRow, GlyphBadge  # noqa: E402
 from .details import Disclosure, ElideLabel  # noqa: E402
 from .friends import FRIENDS  # noqa: E402
-from .jobs import cli_cache_forget, cli_json, in_thread  # noqa: E402
+from .jobs import cli_cache_clear, cli_cache_forget, cli_json, in_thread  # noqa: E402
 from .ribbon import qcolor  # noqa: E402
 from .tray import tray_available  # noqa: E402
 from .widgets import (amp, clear_layout, FlowLayout, glyph_pixmap, icon_label,  # noqa: E402

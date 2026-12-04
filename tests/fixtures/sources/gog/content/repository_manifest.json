@@ -1,0 +1,84 @@
+{
+ "depots": [
+  {
+   "dependencyId": "ISI",
+   "readableName": "Install Script Interpreter",
+   "executable": {
+    "path": "__redist/ISI/scriptinterpreter.exe",
+    "arguments": ""
+   },
+   "internal": true,
+   "languages": [
+    "*"
+   ],
+   "manifest": "31313131313131313131313131313131",
+   "size": 1253424,
+   "compressedSize": 626712,
+   "signature": "fake-signature"
+  },
+  {
+   "dependencyId": "SuspendLauncher",
+   "readableName": "Suspend Launcher",
+   "executable": {
+    "path": "",
+    "arguments": ""
+   },
+   "internal": true,
+   "languages": [
+    "*"
+   ],
+   "manifest": "32323232323232323232323232323232",
+   "size": 1000,
+   "compressedSize": 500,
+   "signature": "fake-signature"
+  },
+  {
+   "dependencyId": "DirectX",
+   "readableName": "DirectX 9.0c",
+   "executable": {
+    "path": "__redist/DirectX/DXSETUP.exe",
+    "arguments": "/silent"
+   },
+   "internal": false,
+   "languages": [
+    "*"
+   ],
+   "manifest": "33333333333333333333333333333333",
+   "size": 102930955,
+   "compressedSize": 51465477,
+   "signature": "fake-signature"
+  },
+  {
+   "dependencyId": "MSVC2022",
+   "readableName": "Visual C++ Redist 2022",
+   "executable": {
+    "path": "__redist/MSVC2022/VC_redist.x86.exe",
+    "arguments": "/install /quiet /norestart"
+   },
+   "internal": false,
+   "languages": [
+    "*"
+   ],
+   "manifest": "34343434343434343434343434343434",
+   "size": 13953392,
+   "compressedSize": 6976696,
+   "signature": "fake-signature"
+  },
+  {
+   "dependencyId": "Other",
+   "readableName": "Something else",
+   "executable": {
+    "path": "__redist/Other/o.exe",
+    "arguments": ""
+   },
+   "internal": false,
+   "languages": [
+    "*"
+   ],
+   "manifest": "35353535353535353535353535353535",
+   "size": 1000,
+   "compressedSize": 500,
+   "signature": "fake-signature"
+  }
+ ]
+}

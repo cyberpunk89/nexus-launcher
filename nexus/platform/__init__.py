@@ -10,6 +10,10 @@ paths (each takes the home directory, so tests can point it elsewhere)
                                             and %LOCALAPPDATA%\\...\\Cache on
                                             Windows
     steam_root(home)                        Steam's data folder
+    reg_subkeys(path) -> {sub: {name: val}} every subkey of an HKLM key with
+                                            its values as text (GOG's
+                                            installs); {} on Linux or when
+                                            the key isn't there
     steam_running_appid()                   the Steam game being played, from
                                             Steam's registry key on Windows;
                                             None on Linux (see steamlib.running)
@@ -164,6 +168,10 @@ file replacement and privacy
     replace(src, dst)                       os.replace; on Windows retried a
                                             few times on PermissionError (an
                                             antivirus or indexer holding it)
+    long_path(path) -> str                  `path` as a string the OS accepts
+                                            however deep: unchanged on Linux;
+                                            absolute paths over 240 characters
+                                            get the \\\\?\\ prefix on Windows
     keep_private(path)                      only this user may read it:
                                             nothing on Linux (create it 0600);
                                             an owner-only ACL on Windows
@@ -237,6 +245,7 @@ app_menu_dir = _impl.app_menu_dir
 torrent_client_settings = _impl.torrent_client_settings
 transmission_config_dir = _impl.transmission_config_dir
 steam_running_appid = _impl.steam_running_appid
+reg_subkeys = _impl.reg_subkeys
 default_install_base = _impl.default_install_base
 install_base_warnings = _impl.install_base_warnings
 processes = _impl.processes
@@ -261,6 +270,7 @@ filesystem = _impl.filesystem
 appx_registered = _impl.appx_registered
 copy_tree = _impl.copy_tree
 replace = _impl.replace
+long_path = _impl.long_path
 keep_private = _impl.keep_private
 trash = _impl.trash
 trash_size = _impl.trash_size

@@ -37,6 +37,9 @@ from .paths import CONFIG_PATH, DATA_DIR
 TRACKED = DATA_DIR / 'torrents.json'
 _LOOPBACK = {'127.0.0.1', '::1', 'localhost'}
 HASH_RE = re.compile(r'^[0-9a-f]{40}$')
+# What an install's progress file is named after: a torrent's hash, or
+# store-<store>-<id> for an install from a store's own servers.
+KEY_RE = re.compile(r'^([0-9a-f]{40}|store-[a-z]+-[0-9A-Za-z_-]{1,64})$')
 MAGNET_RE = re.compile(r'^magnet:\?(?:[^#\s]*&)?xt=urn:btih:([0-9a-fA-F]{40}|[A-Za-z2-7]{32})',
                        re.I)
 
@@ -484,18 +487,19 @@ _PRUNE_S = 86400            # a progress file older than a day is a crashed inst
 
 def write_progress(h: str, data: dict) -> None:
     """The install of download `h` as it runs (nexus/pipeline.py reads it):
-    DATA_DIR/pipeline/<hash>.json, replaced atomically. Raises OSError."""
-    net.write_atomic(PIPELINE_DIR / f'{check_hash(h)}.json', json.dumps(data))
+    DATA_DIR/pipeline/<key>.json (a torrent hash or store-<store>-<id>),
+    replaced atomically. Raises OSError."""
+    net.write_atomic(PIPELINE_DIR / f'{check_key(h)}.json', json.dumps(data))
 
 
 def clear_progress(h: str) -> None:
     """Remove the progress file of `h` (none: fine). Raises OSError."""
-    (PIPELINE_DIR / f'{check_hash(h)}.json').unlink(missing_ok=True)
+    (PIPELINE_DIR / f'{check_key(h)}.json').unlink(missing_ok=True)
 
 
 def _progress_files():
     try:
-        return [f for f in PIPELINE_DIR.glob('*.json') if HASH_RE.match(f.stem)]
+        return [f for f in PIPELINE_DIR.glob('*.json') if KEY_RE.match(f.stem)]
     except OSError:
         return []
 
@@ -593,6 +597,16 @@ def claim_install(h: str) -> bool:
             return False
         meta['install_started'] = time.strftime('%Y-%m-%dT%H:%M:%S')
         return True
+
+
+def check_key(k: str) -> str:
+    """`k` as a progress-file key (a hash or a store key), or TorrentError."""
+    k = (k or '').strip()
+    if HASH_RE.match(k.lower()):
+        return k.lower()
+    if not KEY_RE.match(k):
+        raise TorrentError(f"not an install key: {k!r}")
+    return k
 
 
 def check_hash(h: str) -> str:

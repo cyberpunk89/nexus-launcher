@@ -73,6 +73,48 @@ class Paths(unittest.TestCase):
         self.assertTrue(platform.steam_root(home).name.lower() == 'steam')
 
 
+class LongPath(unittest.TestCase):
+    DEEP = 'C:\\a' + '\\x' * 130
+
+    @linux_only
+    def test_linux_is_unchanged(self):
+        deep = '/' + '/'.join(['d' * 30] * 12)
+        self.assertEqual(platform.long_path(deep), deep)
+        self.assertEqual(platform.long_path(Path('/a/b')), '/a/b')
+
+    def check(self, lp):
+        deep, pre = self.DEEP, '\\\\?\\'
+        self.assertEqual(lp('C:\\Games\\x'), 'C:\\Games\\x')                  # short: as is
+        self.assertEqual(lp(deep), pre + deep)
+        self.assertEqual(lp(deep.replace('\\', '/')), pre + deep)           # slashes first
+        self.assertEqual(lp(pre + deep), pre + deep)                         # already prefixed
+        self.assertEqual(lp('//?/' + deep.replace('\\', '/')), pre + deep)
+        self.assertEqual(lp('\\\\.\\' + deep), '\\\\.\\' + deep)
+        self.assertEqual(lp(deep + '\\..\\y'), pre + 'C:\\a' + '\\x' * 129 + '\\y')   # normalised
+        self.assertEqual(lp(deep + '\\\\y'), pre + deep + '\\y')
+        unc = '\\\\srv\\sh' + '\\x' * 130
+        self.assertEqual(lp(unc), pre + 'UNC\\' + unc[2:])
+        rooted = '\\foo' + '\\x' * 130                                      # no drive
+        self.assertEqual(lp(rooted), rooted)
+        self.assertEqual(lp('rel\\' + 'd' * 300), 'rel\\' + 'd' * 300)
+
+    def test_windows_rules_by_simulation(self):
+        """windows.py can't be imported here: run its function with ntpath."""
+        import ast
+        import ntpath
+        src = (Path(__file__).resolve().parent.parent / 'nexus' / 'platform' / 'windows.py'
+               ).read_text(encoding='utf-8')
+        node = next(n for n in ast.parse(src).body
+                    if isinstance(n, ast.FunctionDef) and n.name == 'long_path')
+        ns = {'os': mock.Mock(path=ntpath)}
+        exec(ast.get_source_segment(src, node), ns)
+        self.check(ns['long_path'])
+
+    @windows_only
+    def test_windows_prefixes_only_long_absolute_paths(self):
+        self.check(platform.long_path)
+
+
 class Filesystem(unittest.TestCase):
     @linux_only
     def test_reads_mounts_with_escaped_spaces(self):

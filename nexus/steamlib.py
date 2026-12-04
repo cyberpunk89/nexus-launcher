@@ -788,7 +788,7 @@ def match_running(games: list[dict], r: dict) -> set:
         elif src == 'steam':
             if g.get('appid') in appids:
                 out.add(g['slug'])
-        elif src in ('heroic', 'epic'):
+        elif src in ('heroic', 'epic', 'gog'):
             d = g.get('install_dir')
             if d and in_dir_cmdline(d, r['paths']):
                 out.add(g['slug'])

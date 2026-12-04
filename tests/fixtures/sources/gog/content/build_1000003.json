@@ -1,0 +1,160 @@
+{
+ "version": 2,
+ "baseProductId": "1000003",
+ "platform": "windows",
+ "buildId": "5555",
+ "installDirectory": "Sample Sands",
+ "scriptInterpreter": true,
+ "dependencies": [
+  "DirectX"
+ ],
+ "products": [
+  {
+   "name": "Sample Sands",
+   "productId": "1000003",
+   "temp_executable": "",
+   "temp_arguments": ""
+  },
+  {
+   "name": "Sample Sands DLC",
+   "productId": "1000004",
+   "temp_executable": "",
+   "temp_arguments": ""
+  }
+ ],
+ "depots": [
+  {
+   "size": 449920079,
+   "compressedSize": 409467015,
+   "productId": "1000003",
+   "languages": [
+    "*"
+   ],
+   "manifest": "20202020202020202020202020202020"
+  },
+  {
+   "size": 327929896,
+   "compressedSize": 322875994,
+   "productId": "1000003",
+   "languages": [
+    "de-DE",
+    "en-US",
+    "fr-FR"
+   ],
+   "manifest": "21212121212121212121212121212121"
+  },
+  {
+   "size": 1024019543,
+   "compressedSize": 843458878,
+   "productId": "1000003",
+   "languages": [
+    "ru-RU"
+   ],
+   "manifest": "22222222222222222222222222222222"
+  },
+  {
+   "size": 540178307,
+   "compressedSize": 424849002,
+   "productId": "1000003",
+   "languages": [
+    "de-DE"
+   ],
+   "manifest": "23232323232323232323232323232323"
+  },
+  {
+   "size": 545940114,
+   "compressedSize": 424173005,
+   "productId": "1000003",
+   "languages": [
+    "en-US"
+   ],
+   "manifest": "24242424242424242424242424242424"
+  },
+  {
+   "size": 540839494,
+   "compressedSize": 425237051,
+   "productId": "1000003",
+   "languages": [
+    "fr-FR"
+   ],
+   "manifest": "25252525252525252525252525252525"
+  },
+  {
+   "size": 499,
+   "compressedSize": 460,
+   "productId": "1000003",
+   "languages": [
+    "fr-FR"
+   ],
+   "manifest": "26262626262626262626262626262626",
+   "isGogDepot": true
+  },
+  {
+   "size": 498,
+   "compressedSize": 461,
+   "productId": "1000003",
+   "languages": [
+    "en-US"
+   ],
+   "manifest": "27272727272727272727272727272727",
+   "isGogDepot": true
+  },
+  {
+   "size": 1873,
+   "compressedSize": 416,
+   "productId": "1000003",
+   "languages": [
+    "en-US"
+   ],
+   "manifest": "28282828282828282828282828282828",
+   "isGogDepot": true
+  },
+  {
+   "size": 2652,
+   "compressedSize": 392,
+   "productId": "1000003",
+   "languages": [
+    "en-US"
+   ],
+   "manifest": "29292929292929292929292929292929",
+   "isGogDepot": true
+  },
+  {
+   "size": 2630,
+   "compressedSize": 390,
+   "productId": "1000003",
+   "languages": [
+    "fr-FR"
+   ],
+   "manifest": "2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a",
+   "isGogDepot": true
+  },
+  {
+   "size": 357868,
+   "compressedSize": 157896,
+   "productId": "1000003",
+   "languages": [
+    "*"
+   ],
+   "manifest": "2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b"
+  },
+  {
+   "size": 777,
+   "compressedSize": 700,
+   "productId": "1000004",
+   "languages": [
+    "en-US"
+   ],
+   "manifest": "2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c"
+  }
+ ],
+ "offlineDepot": {
+  "size": 5607,
+  "compressedSize": 992,
+  "productId": "1000003",
+  "languages": [
+   "*"
+  ],
+  "manifest": "2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f"
+ }
+}

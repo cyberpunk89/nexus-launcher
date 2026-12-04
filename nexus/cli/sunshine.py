@@ -307,6 +307,26 @@ def _launch_through_steam(slug: str, entry: dict, wait: bool) -> None:
             time.sleep(5)
 
 
+def _launch_store_game(slug: str, as_json: bool) -> None:
+    """A game a store source installed (GOG without Heroic): its own exe,
+    started detached. No tracker: the store has its own play time."""
+    from nexus import sources
+    hit = sources.find(slug)
+    if hit is None:
+        print(f"No installed game '{slug}' here", file=sys.stderr)
+        sys.exit(1)
+    src, game = hit
+    try:
+        src.launch(game)
+    except OSError as e:
+        print(f"Couldn't start {game.get('display_name') or slug}: {e}", file=sys.stderr)
+        sys.exit(1)
+    if as_json:
+        print(json.dumps({'slug': slug, 'launched': True}))
+    else:
+        print(f"Launched '{slug}'.")
+
+
 # One-run launchers (`--launch --try-env` and friends): written here, never
 # into the game's folder, and overwritten by the next try run of that game.
 TRY_LAUNCH_DIR = NX.CACHE_DIR / 'try-launch'
@@ -340,6 +360,9 @@ def cmd_launch(install_base: Path, slug: str, force: bool = False, wait: bool = 
     say = (lambda m: print(m, file=sys.stderr)) if as_json else print
     trying = bool(try_env or try_unset or try_wrapper or try_place)
     entry = registry_get(slug) or {}
+    if not entry and slug.startswith('gog-'):
+        _launch_store_game(slug, as_json)
+        return
     if not force:
         from nexus import steamlib
         if slug in steamlib.running()['slugs'] or game_processes(entry):

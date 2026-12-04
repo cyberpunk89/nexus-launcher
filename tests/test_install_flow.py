@@ -150,6 +150,14 @@ class InnoHeader(unittest.TestCase):
             self.assertIsNone(fi.inno_header(self.write(d, bytes(blob))))
             self.assertIsNone(fi.inno_header(self.write(d, b'MZ not an installer')))
 
+    def test_proton_ships_gog_redists(self):
+        for name in ('DXSETUP.exe', 'dxwebsetup.exe', 'VC_redist.x64.exe', 'vcredist_x86.exe',
+                     'vcredist_x64.exe', 'DirectX_Jun2010.exe'):
+            self.assertTrue(fi.proton_ships(name), name)
+        for name in ('PhysX-9.13-SystemSoftware.exe', 'dotNetFx40_Full_x86_x64.exe',
+                     'oalinst.exe', 'setup.exe', 'vc_redist.txt'):
+            self.assertFalse(fi.proton_ships(name), name)
+
     def test_only_vc_and_directx_are_skipped(self):
         with tempfile.TemporaryDirectory() as d:
             p = self.write(d, inno_blob(self.RUN, True))
@@ -326,6 +334,25 @@ class Report(unittest.TestCase):
         except RuntimeError:
             pass
         return rep
+
+    def test_store_key_never_touches_torrents_json(self):
+        from nexus import torrent
+        key = 'store-gog-1000002'
+        before = (self.d / 't.json').read_text()
+        rep = fi.InstallReport(key, interval=3600, heartbeat=3600)
+        with rep:
+            rep.begin()
+            rep.stage('download', 'Downloading')
+            rep.update(downloaded=10, download_total=100, files_done=1, files_total=3,
+                       source='gog', title='Some Game')
+            on_disk = json.loads((self.d / 'pipeline' / f'{key}.json').read_text())
+            self.assertEqual(on_disk['hash'], key)
+            self.assertEqual((on_disk['downloaded'], on_disk['files_total'], on_disk['title']),
+                             (10, 3, 'Some Game'))
+            rep.installed('some-game')
+        self.assertEqual((self.d / 't.json').read_text(), before)
+        self.assertEqual(torrent.load_progress(), {})        # cleared on exit
+        self.assertIsNone(rep.torrent)
 
     def test_installed_records_stats(self):
         from nexus import torrent
@@ -578,6 +605,131 @@ class Report(unittest.TestCase):
 
 
 @linux_only
+class RunInstaller(unittest.TestCase):
+    """runner.run_installer: one Windows exe in a prefix, by umu, Proton or Wine."""
+
+    def call(self, rc=0, **kw):
+        base = dict(prefix=Path('/pfx'), env={'WINEPREFIX': '/pfx'}, runner='wine',
+                    proton=Path('/ge/GE-Proton10-1/proton'))
+        base.update(kw)
+        with mock.patch.object(runner, 'run', return_value=rc) as run, \
+                mock.patch.dict(os.environ, {'WINEDLLOVERRIDES': 'user=n'}):
+            got = runner.run_installer(Path('/x/setup.exe'), ['/S'], **base)
+        return got, run.call_args
+
+    def test_argv_per_runner(self):
+        proton = Path('/ge/GE-Proton10-1/proton')
+        got, c = self.call(rc=3, runner='umu')
+        self.assertEqual(got, 3)
+        self.assertEqual(c.args[0], ['umu-run', '/x/setup.exe', '/S'])
+        self.assertEqual(c.kwargs['extra_env'],
+                         runner._umu_env({'WINEPREFIX': '/pfx'}, Path('/pfx'), proton)
+                         | {'WINEDLLOVERRIDES': 'user=n'})
+        _, c = self.call(runner='proton')
+        self.assertEqual(c.args[0], [str(proton), 'run', '/x/setup.exe', '/S'])
+        _, c = self.call(runner='wine')
+        self.assertEqual(c.args[0], ['wine', '/x/setup.exe', '/S'])
+        self.assertTrue(c.kwargs['capture'] and c.kwargs['diagnose'])
+
+    def test_overrides_join_user_first(self):
+        _, c = self.call(overrides='a=d', env={'WINEDLLOVERRIDES': 'env=n'})
+        self.assertEqual(c.kwargs['extra_env']['WINEDLLOVERRIDES'], 'user=n;env=n;a=d')
+
+    def test_empty_overrides_leave_env(self):
+        _, c = self.call(env={'WINEPREFIX': '/pfx'})
+        self.assertEqual(c.kwargs['extra_env']['WINEDLLOVERRIDES'], 'user=n')
+        with mock.patch.dict(os.environ, clear=False):
+            os.environ.pop('WINEDLLOVERRIDES', None)
+            with mock.patch.object(runner, 'run', return_value=0) as run:
+                runner.run_installer(Path('/x/s.exe'), [], prefix=Path('/pfx'),
+                                     env={'WINEPREFIX': '/pfx'}, runner='wine', proton=None)
+        self.assertEqual(run.call_args.kwargs['extra_env']['WINEDLLOVERRIDES'], '')
+
+
+class WindowsTools(unittest.TestCase):
+    """runner.prepare_prefix and run_windows_tools: the prefix of a game and
+    the Windows programs (redists, a store's setup) run in it."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name) / 'game'
+        self.proton = Path('/ge/GE-Proton10-1/proton')
+        self.out = io.StringIO()
+        for p in (mock.patch.object(runner, 'find_proton', return_value=self.proton),
+                  mock.patch.object(runner, 'load_config', return_value={'runner': 'proton'}),
+                  mock.patch.object(runner, 'init_prefix'),
+                  mock.patch('sys.stdout', self.out)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_prepare_prefix_reuses_drive_c(self):
+        pfx = runner.prepare_prefix(self.dir, debug=True)
+        runner.init_prefix.assert_called_once()
+        self.assertEqual(runner.init_prefix.call_args.args[0], self.dir)
+        self.assertEqual((pfx.runner, pfx.proton, pfx.path),
+                         ('proton', self.proton, self.dir / 'pfx'))
+        self.assertEqual(pfx.env['WINEPREFIX'], str(self.dir / 'pfx'))
+        self.assertEqual(pfx.env['STEAM_COMPAT_DATA_PATH'], str(self.dir))
+        self.assertEqual(pfx.env['WINEDEBUG'], 'warn,err,fixme')
+        self.assertIn('GE-Proton10-1', pfx.label)
+        runner.init_prefix.reset_mock()
+        (self.dir / 'pfx' / 'drive_c').mkdir(parents=True)            # a resumed install
+        again = runner.prepare_prefix(self.dir)
+        runner.init_prefix.assert_not_called()
+        self.assertEqual(again.env['WINEDEBUG'], '-all')
+
+    def tools(self, rcs):
+        pfx = runner.Prefix('wine', None, 'Wine (system)', {'WINEPREFIX': '/p'}, Path('/p'))
+        events = []
+        muted = mock.MagicMock()
+        muted.return_value.__enter__.side_effect = lambda: events.append('mute')
+        muted.return_value.__exit__.side_effect = lambda *a: events.append('unmute') or False
+
+        def fake(exe, args, **kw):
+            events.append((exe.name, args, kw['overrides']))
+            rc = rcs[exe.name]
+            if isinstance(rc, Exception):
+                raise rc
+            return rc
+        with mock.patch.object(runner, 'browser_muted', muted), \
+                mock.patch.object(runner, 'run_installer', fake):
+            got = runner.run_windows_tools(
+                [runner.Tool('redist', Path('/x/a.exe'), ['/q']),
+                 runner.Tool('setup', Path('/x/b.exe'), [])], pfx)
+        return got, events
+
+    def test_tools_muted_once_in_order(self):
+        got, events = self.tools({'a.exe': 0, 'b.exe': 0})
+        self.assertEqual(got, {'redist': 0, 'setup': 0})
+        self.assertEqual(events, ['mute', ('a.exe', ['/q'], f'{fi.CONSOLE_HOST}=d'),
+                                  ('b.exe', [], f'{fi.CONSOLE_HOST}=d'), 'unmute'])
+        lines = self.out.getvalue().splitlines()
+        self.assertEqual(lines, ['  [1/2] redist: ok', '  [2/2] setup: ok'])
+        from nexus.gui import jobs
+        self.assertTrue(all(jobs._FILE_RE.match(line) for line in lines))
+
+    def test_key_and_on_done_per_tool(self):
+        pfx = runner.Prefix('wine', None, 'Wine', {}, Path('/p'))
+        heard = []
+        tools = [runner.Tool('Same name', Path('/a.exe'), [], key='x64'),
+                 runner.Tool('Same name', Path('/b.exe'), [], key='x86')]
+        with mock.patch.object(runner, 'browser_muted', mock.MagicMock()), \
+                mock.patch.object(runner, 'run_installer', side_effect=[0, 4]):
+            got = runner.run_windows_tools(tools, pfx, on_done=lambda k, rc: heard.append((k, rc)))
+        self.assertEqual(got, {'x64': 0, 'x86': 4})
+        self.assertEqual(heard, [('x64', 0), ('x86', 4)])
+
+    def test_failure_reported_not_raised(self):
+        got, events = self.tools({'a.exe': 3, 'b.exe': OSError('gone')})
+        self.assertEqual(got['redist'], 3)
+        self.assertNotEqual(got['setup'], 0)
+        self.assertEqual(events[-1], 'unmute')
+        lines = self.out.getvalue().splitlines()
+        self.assertEqual(lines[0], '  [1/2] redist: exit 3')
+        self.assertTrue(lines[1].startswith('  [2/2] setup: exit '))
+
+
 class InstallFlow(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -609,6 +761,8 @@ class InstallFlow(unittest.TestCase):
                'PATH': f"{self.bin}:/usr/bin:/bin", 'FAKE_LOG': str(self.log),
                'FAKE_MODE': mode, 'XDG_CACHE_HOME': str(self.home / 'cache'),
                'FAKE_PIPE': str(tests.sandbox.data_dir(self.home) / 'pipeline')}
+        if '--import' in args:                  # a Wine prefix: Linux only (needs 'proton')
+            env['NEXUS_FEATURES'] = f"{env.get('NEXUS_FEATURES', '')},proton"
         env.pop('PYTHONDONTWRITEBYTECODE', None)
         r = subprocess.run([sys.executable, str(CLI), *args], env=env, text=True,
                            capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
@@ -654,6 +808,20 @@ class InstallFlow(unittest.TestCase):
         # FitGirl's last [Run] step runs host.cmd through cmd.exe; with no
         # console host, it runs without a window popping up.
         self.install()
+        dlls = Path(f'{self.log}.dll').read_text().split(';')
+        self.assertIn(f'{fi.CONSOLE_HOST}=d', [d.strip() for d in dlls])
+
+    def test_import_installer_is_quiet_and_muted(self):
+        # --import runs a GOG-style Inno installer like a repack's setup: no
+        # browser, no console window, same prefix setup.
+        src = self.home / 'Downloads' / 'setup_some_game_1.0.exe'
+        src.write_bytes(inno_blob(InnoHeader.RUN, True))
+        self.cli('--import', str(src), '--yes', '--no-steam', '--no-heroic', '--no-artwork',
+                 '--no-desktop')
+        calls = self.log.read_text().splitlines()
+        self.assertTrue(calls[0].startswith('reg add HKCU\\Software\\Wine\\WineBrowser'), calls)
+        self.assertIn('/VERYSILENT', calls[1])
+        self.assertTrue(calls[2].startswith('reg delete '), calls)
         dlls = Path(f'{self.log}.dll').read_text().split(';')
         self.assertIn(f'{fi.CONSOLE_HOST}=d', [d.strip() for d in dlls])
 

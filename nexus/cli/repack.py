@@ -225,6 +225,12 @@ _REDIST_RE = re.compile(r'\\_(?:Common)?Redist\\(?:[^\\]{1,60}\\)?([A-Za-z0-9._+
                         re.I)
 
 
+def proton_ships(exe_name: str) -> bool:
+    """Whether a redistributable (DirectX, VC++, QuickSFV) is something Proton
+    already brings, so a Proton/umu install skips it, as repacks do."""
+    return bool(_SKIPPABLE_REDIST.match(exe_name or ''))
+
+
 def setup_redists(setup_exe: Path) -> set[str]:
     """Lower-cased names of the VC++/DirectX installers (plus QuickSFV) a
     repack runs from {app}\\_Redist after the game is copied — from its
@@ -440,9 +446,11 @@ class InstallReport:
     def __init__(self, h: str | None, *, interval: float = 3.0, heartbeat: float = 3.0):
         from nexus import torrent as T
         try:
-            self.hash = T.check_hash(h) if h else None
+            self.key = T.check_key(h) if h else None
         except T.TorrentError:
-            self.hash = None
+            self.key = None
+        # Only a torrent has marks in torrents.json; a store install has a key.
+        self.torrent = self.key if self.key and T.HASH_RE.match(self.key) else None
         self.interval, self.ok, self.meta, self.reason = interval, False, {}, None
         self.walker = None
         self._begun = self._done = False
@@ -452,7 +460,7 @@ class InstallReport:
         self._verify_span = [None, None]    # the first and last verify() time
         self._finish_at = self._install_at = self._drive = None
         now = int(time.time())
-        self.data = {'v': 1, 'hash': self.hash, 'slug': None, 'stage': None, 'step': '',
+        self.data = {'v': 1, 'hash': self.key, 'slug': None, 'stage': None, 'step': '',
                      'written': None, 'expected': None, 'rate': None, 'done': None,
                      'total': None, 'update': False, 'dest': None, 'started_at': now,
                      'updated_at': now, 'pid': os.getpid()}
@@ -484,30 +492,31 @@ class InstallReport:
         if self._begun:
             return
         self._begun = True
-        if not self.hash:
+        if not self.key:
             return
         from nexus import torrent as T
         T.prune_progress()                  # the old leftovers of killed installs
-        meta = T.load_tracked().get(self.hash)
-        self.meta = meta if isinstance(meta, dict) else {}
-        self._before = self.meta.get('install_started')
-        _torrent_mark(self.hash, install_started=_now_iso())
+        if self.torrent:
+            meta = T.load_tracked().get(self.torrent)
+            self.meta = meta if isinstance(meta, dict) else {}
+            self._before = self.meta.get('install_started')
+            _torrent_mark(self.torrent, install_started=_now_iso())
         self.data['started_at'] = int(time.time())
         CANCEL_HOOKS.append(self._cancelled)
         self._heart.start()
 
     def __exit__(self, et, ev, tb):
-        if self.hash and self._cancelled in CANCEL_HOOKS:
+        if self.key and self._cancelled in CANCEL_HOOKS:
             CANCEL_HOOKS.remove(self._cancelled)
         if self._done:
             return False
         aborted = et is SystemExit and not ev.code
         self._end()
-        if self.hash and self._begun and not self.ok:
+        if self.torrent and self._begun and not self.ok:
             if aborted:                     # "Proceed? n": as if it never started
-                _torrent_mark(self.hash, install_started=self._before)
+                _torrent_mark(self.torrent, install_started=self._before)
             else:
-                _torrent_mark(self.hash, install_failed=_now_iso(),
+                _torrent_mark(self.torrent, install_failed=_now_iso(),
                               install_failed_reason=self.reason or 'error')
         return False
 
@@ -519,10 +528,10 @@ class InstallReport:
             self.walker.stop()
         with self._lock:
             self._closed = True
-        if self.hash and self._begun:
+        if self.key and self._begun:
             from nexus import torrent as T
             try:
-                T.clear_progress(self.hash)
+                T.clear_progress(self.key)
             except OSError:
                 pass
 
@@ -531,8 +540,8 @@ class InstallReport:
         if self._done:
             return
         self._end()
-        if not self.ok:
-            _torrent_mark(self.hash, install_failed=_now_iso(),
+        if not self.ok and self.torrent:
+            _torrent_mark(self.torrent, install_failed=_now_iso(),
                           install_failed_reason='cancelled')
 
     def failed(self, reason: str) -> None:
@@ -548,6 +557,15 @@ class InstallReport:
             if stage == 'finish' and self._finish_at is None:
                 self._finish_at = self._clock()
         emit_event('stage', {'stage': stage, 'step': step, **extra})
+        self._write()
+
+    def update(self, **fields) -> None:
+        """Extra fields of the progress file (a store install's bytes and
+        files: downloaded, download_total, files_done, files_total, source,
+        title); nothing else is accepted."""
+        keep = ('downloaded', 'download_total', 'files_done', 'files_total', 'source', 'title')
+        with self._lock:
+            self.data.update({k: v for k, v in fields.items() if k in keep})
         self._write()
 
     def verify(self, done: int, total: int) -> None:
@@ -574,7 +592,7 @@ class InstallReport:
             yield self
             return
         self.walker = InstallProgress(target, interval=self.interval, on_tick=self._tick,
-                                      expected=expected, backoff=bool(self.hash),
+                                      expected=expected, backoff=bool(self.key),
                                       clock=self._clock)
         self._install_at = self._clock()
         d = drive_of(existing_ancestor(target))
@@ -592,7 +610,7 @@ class InstallReport:
         """Remember how this install went (torrent.record_install) when it
         was measured: a download's, not an update, long enough to time."""
         w = self.walker
-        if (not self.hash or self.data.get('update') or w is None or not w.written
+        if (not self.torrent or self.data.get('update') or w is None or not w.written
                 or w.sampled_at is None or self._install_at is None):
             return
         install_s = w.sampled_at - self._install_at
@@ -615,8 +633,8 @@ class InstallReport:
             self._record()
         except (OSError, ValueError, TypeError):
             pass                            # statistics never fail an install
-        if self.hash:
-            _torrent_mark(self.hash, installed=True, slug=slug, installed_at=_now_iso())
+        if self.torrent:
+            _torrent_mark(self.torrent, installed=True, slug=slug, installed_at=_now_iso())
 
     def _tick(self, walker: InstallProgress) -> None:
         with self._lock:
@@ -630,7 +648,7 @@ class InstallReport:
     _closed = False
 
     def _write(self) -> None:
-        if not self.hash or not self._begun:
+        if not self.key or not self._begun:
             return
         from nexus import torrent as T
         with self._lock:                    # so nothing lands after _end's clear
@@ -638,7 +656,7 @@ class InstallReport:
                 return
             self.data['updated_at'] = int(time.time())
             try:
-                T.write_progress(self.hash, dict(self.data))
+                T.write_progress(self.key, dict(self.data))
             except (OSError, T.TorrentError):
                 pass
 

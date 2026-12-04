@@ -399,10 +399,14 @@ def _error_body(out: str) -> tuple[str, str]:
 class CliQuery(QObject):
     """Run a short read-only CLI command (e.g. --list --json) without blocking
     the GUI thread; `callback(stdout_text or None, error_text)` runs on
-    completion. Kept alive by a class-level set until it finishes."""
+    completion. Kept alive by a class-level set until it finishes. `stdin`:
+    bytes written to the CLI's stdin once it starts, then closed — how a
+    secret (GOG's sign-in code) reaches it without being on its command
+    line."""
     _live: set = set()
 
-    def __init__(self, args, callback, timeout_ms=60000, error_body=False):
+    def __init__(self, args, callback, timeout_ms=60000, error_body=False,
+                 stdin: 'bytes | None' = None):
         super().__init__()
         self._cb = callback
         self._done = False
@@ -414,6 +418,9 @@ class CliQuery(QObject):
         CliQuery._live.add(self)
         QTimer.singleShot(timeout_ms, self._timeout)
         self.proc.start(CLI[0], [*CLI[1:], *args])
+        if stdin is not None:
+            self.proc.write(stdin)          # buffered until the process is up
+            self.proc.closeWriteChannel()
 
     def _complete(self, out, err):
         if self._done:
@@ -519,12 +526,16 @@ def cli_cache_forget(args):
     _CLI_MEMO.pop(tuple(args), None)
 
 
-def cli_json(args, callback, timeout_ms=60000, ttl: float = 0):
+def cli_json(args, callback, timeout_ms=60000, ttl: float = 0,
+             stdin: 'bytes | None' = None):
     """CliQuery that parses stdout as JSON: callback(dict_or_None, error).
     With `ttl` (seconds), a recent answer is handed back at once and an
     identical query already running is shared, so moving between pages or
-    games doesn't start the same subprocess again."""
+    games doesn't start the same subprocess again. A call with `stdin` is
+    never shared or remembered (ttl is ignored)."""
     key = tuple(args)
+    if stdin is not None:
+        ttl = 0
     if ttl:
         hit = _CLI_MEMO.get(key)
         if hit and time.monotonic() - hit[0] < ttl:
@@ -555,4 +566,5 @@ def cli_json(args, callback, timeout_ms=60000, ttl: float = 0):
             deliver(None, f"bad JSON from CLI: {e}")
             return
         deliver(data, err)            # err is set when the CLI failed with a JSON error body
-    return CliQuery(args, done, timeout_ms, error_body=True)
+    return CliQuery(args, done, timeout_ms, error_body=True,
+                    **({} if stdin is None else {'stdin': stdin}))

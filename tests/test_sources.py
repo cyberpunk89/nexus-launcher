@@ -93,6 +93,36 @@ class Hook(unittest.TestCase):
             games = sources.installed_games([Bad(), good])
         self.assertEqual(len(games), 2)
 
+    def test_owned_skips_a_failing_source(self):
+        class Owner:
+            name = 'owner'
+
+            def __init__(self, rows=None, fail=False):
+                self.rows, self.fail = rows or [], fail
+
+            def available(self):
+                return True
+
+            def installed(self):
+                return []
+
+            def owned(self):
+                if self.fail:
+                    raise RuntimeError('boom')
+                return self.rows
+
+            def health(self):
+                return {}
+
+        good = Owner([{'slug': 'gog-1', 'installed': False}])
+        with self.assertLogs('nexus.sources', 'ERROR'):
+            rows = sources.owned_games([Owner(fail=True), good])
+        self.assertEqual(rows, [{'slug': 'gog-1', 'installed': False}])
+
+    def test_source_without_owned_is_ignored(self):
+        here = epic.Epic(FIXTURES / 'normal' / 'Manifests')     # Epic has no owned list
+        self.assertEqual(sources.owned_games([here]), [])
+
     def test_linux_has_no_epic(self):
         with mock.patch.dict(os.environ, {}, clear=True):
             self.assertEqual(sources.sources(), [])
@@ -108,6 +138,24 @@ class EpicLaunch(unittest.TestCase):
             self.assertTrue(_OPEN_URL_RE.match(g['launcher']), g['launcher'])
             # Sunshine can't call it (no Epic on Linux), so no "In Sunshine" item.
             self.assertFalse(SUNSHINE_URL_RE.match(g['launcher']), g['launcher'])
+
+
+
+class GogLaunch(unittest.TestCase):
+    """Install on a GOG game you own opens GOG Galaxy at it, or its gog.com page."""
+
+    def test_open_url_accepts_galaxy_and_gog_page(self):
+        from nexus.cli.running import _OPEN_URL_RE
+        for good in ('goggalaxy://openGameView/1000002',
+                     'https://www.gog.com/en/game/quiet_harbour',
+                     'https://www.gog.com/game/quiet_harbour'):
+            self.assertTrue(_OPEN_URL_RE.match(good), good)
+        for bad in ('goggalaxy://openGameView/12; x', 'goggalaxy://runGame/1',
+                    'https://www.gog.com/en/game/../account', 'https://evil.example/game/x',
+                    'https://www.gog.com.evil.example/en/game/x', 'http://www.gog.com/en/game/x',
+                    'goggalaxy://openGameView/1\n', 'https://www.gog.com/en/game/x\n',
+                    'steam://rungameid/440\n', 'goggalaxy://openGameView/\u0661\u0662'):
+            self.assertFalse(_OPEN_URL_RE.match(bad), bad)
 
 
 if __name__ == '__main__':

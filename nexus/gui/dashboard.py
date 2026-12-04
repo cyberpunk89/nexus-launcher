@@ -948,7 +948,7 @@ def _visible_games(hub):
             and not g.get('dup_of')]
 
 
-DUP_ORDER = ('nexus', 'steam', 'heroic', 'epic')
+DUP_ORDER = ('nexus', 'steam', 'heroic', 'gog', 'epic')
 
 
 _game_store_id = steam_appid             # details and friends import it from here
@@ -957,7 +957,7 @@ _game_store_id = steam_appid             # details and friends import it from he
 def mark_duplicates(games: list[dict], enabled: bool = True) -> None:
     """The same game from more than one source (a repack and a Steam copy,
     an Epic and a Steam one…) keeps one tile: installed beats owned, then
-    repack > Steam > Heroic > Epic, then more play time. The others get
+    repack > Steam > Heroic > GOG > Epic, then more play time. The others get
     `dup_of` (the kept slug); the kept one lists the others' sources in
     `dup_also`. Matched by Steam store id (a source's `store_appid` counts),
     else by name."""

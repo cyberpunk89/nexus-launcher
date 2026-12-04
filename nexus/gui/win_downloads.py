@@ -923,10 +923,23 @@ class DownloadsMixin:
         """Install pressed on a game you own: Steam's install dialog (or
         Heroic's prompt) opens; Nexus then follows the download."""
         slug, name = game['slug'], game.get('display_name', game['slug'])
+        url = game.get('install_url') or ''
+        if game.get('source') == 'gog':
+            # GOG Galaxy at the game, or its gog.com page: nothing to follow.
+            if not url:
+                self.toast(f"Install {name} from GOG.", 'info', None, 4000)
+                return
+            web = url.startswith('https://')
+            self.run(['--open-url', url], f"Opening {name} on "
+                     f"{'gog.com' if web else 'GOG Galaxy'}", slug, 'launch')
+            if web:
+                self.toast(f"{name}'s gog.com page is open: download it there.", 'info', None,
+                           5000)
+            return
         store = "Steam" if game.get('source') == 'steam' else "Heroic"
         self._install_req[slug] = time.monotonic()
         game['install_requested'] = True
-        self.run(['--open-url', game['install_url']], f"Installing {name} with {store}",
+        self.run(['--open-url', url], f"Installing {name} with {store}",
                  slug, 'launch')
         self.toast(f"{store} will ask where to install {name} — Nexus follows the download.",
                    'info', None, 5000)

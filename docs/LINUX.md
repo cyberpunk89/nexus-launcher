@@ -269,7 +269,8 @@ window (or at a big Size) the page tabs fold into **More** first, then the label
     collection. Kept in `~/.config/nexus/library.json`.
   - **Installed · Not installed · Everything** — the rest of your library too: Steam games
     you own (from [Game-db](#game-db-integration)'s cached library — Steam keeps no readable
-    ownership list) and your Epic / GOG / Amazon games (from Heroic's store caches). They show
+    ownership list), your Epic / GOG / Amazon games (from Heroic's store caches) and your GOG
+    games when you [sign in to GOG](#gog-optional-no-heroic-needed). They show
     greyed art with a download mark; **Install** opens Steam's install dialog (or Heroic's
     "install it?" prompt) and Nexus follows the download (*Installing 42%* on the tile and the
     game page) and says when it's ready. Home, featured games and Storage stay about installed
@@ -658,6 +659,35 @@ Details:
   `owned_answer` `games`/`empty`/`error-N`, the friends-list status).
 - `NEXUS_STEAM_API_BASE` points the client at another server (https, or http on this
   machine only; for tests).
+
+## GOG (optional, no Heroic needed)
+
+Nexus can sign in to GOG itself and show the games your GOG account owns, on Linux and
+Windows, with or without Heroic.
+
+1. **Settings → Accounts and keys → GOG → Open GOG sign-in**: sign in on GOG's page. It ends
+   on a blank page whose address starts with `https://embed.gog.com/on_login_success`.
+2. Copy that whole address (or just the code after `code=`) into **Code from GOG** and press
+   **Connect**. Nexus then reads your games (**Sync now** does it again).
+
+- From a terminal: `nexus-cli --gog-sign-in-url` prints the sign-in page;
+  `nexus-cli --gog-sign-in` then reads the address (or code) from stdin, with a prompt that
+  doesn't echo. The code is never a command-line argument, so it can't show up in a
+  process list or a log. `--gog-sync` reads the owned games, `--gog-status` says whether
+  you're signed in, how many games and when they were read (files only, no request), and
+  `--gog-sign-out` forgets the sign-in and the list. All take `--json`.
+- The tokens live in `~/.config/nexus/gog/token.json` (0600, folder 0700), not in
+  `config.toml`, so `--export-settings` leaves them out. They're renewed shortly before they
+  expire; when GOG refuses them, the GOG row and Health say *Sign in to GOG again*. The owned
+  list is `~/.cache/nexus/gog/owned.json` (0600).
+- Nexus signs in as GOG Galaxy does (Galaxy's public client id, the same one gogdl and
+  minigalaxy use); GOG has no keys for other apps.
+- The owned games show with **Show games you own but haven't installed**. A game Heroic also
+  lists shows once, as Heroic's (Heroic can install it). **Install** on a GOG-only game opens
+  GOG Galaxy at it when Galaxy is installed (Windows), else its gog.com page.
+- On Windows, games GOG Galaxy or a GOG offline installer put on the PC are read from the
+  registry and start through their own exe (`nexus-cli --launch gog-<id>`). On Linux, Heroic
+  keeps GOG's installed games.
 
 ## Finding a repack to install
 
@@ -1086,6 +1116,7 @@ list. Flags whose help says *Internal* are the app's own plumbing and may change
 | `--uninstall SLUG --remove-snapshots` | Also delete the game's btrfs snapshots, which hold copies of its saves (without it, you're asked; with `--yes`, they are kept). The integrity baseline is always removed with the game |
 | `--make-room PATH=BYTES… [--keep SLUG,…]` | Which games to uninstall so BYTES more fit on each PATH's drive (the app's "Make room…" before an install): least recently played first (never played first), the fewest that cover it; a played game whose saves weren't found is listed but never picked, and `--keep` games (running, busy) stay. Read-only: nothing is removed. `--json` for the app |
 | `--restore-saves SLUG` | Copy the newest save backup back into the game's prefix |
+| `--backup-saves SLUG` | Back up the game's saves now (a new save backup, what `--restore-saves` puts back) |
 | `--check-integrity SLUG` | Hash the installed files against a saved baseline (made on the first run) to catch corruption |
 | `--check-integrity SLUG --rebaseline` | Accept the current files as the new baseline |
 

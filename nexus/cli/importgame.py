@@ -17,7 +17,7 @@ from pathlib import Path
 
 from nexus import features
 
-from .common import log, LOG_DIR, Logger, make_slug, run, STEAM_ROOT, use_logger, win_path
+from .common import log, LOG_DIR, Logger, make_slug, use_logger, win_path
 
 _GOG_NAME = re.compile(r'^setup_(.+?)(?:_v?\d[\w.]*)?(?:_\(\d+bit\))?(?:_\(\d+\))*$',
                        re.IGNORECASE)
@@ -40,28 +40,6 @@ def guess_name(path: Path) -> str:
     stem = re.sub(r'[_.]+', ' ', stem).strip()
     stem = clean_repack_name(stem)[0] or stem
     return stem[:1].upper() + stem[1:] if stem.islower() else stem
-
-
-def _runner_env(game_dir: Path, wine_prefix: Path, runner: str, debug: bool) -> dict:
-    env = {'WINEPREFIX': str(wine_prefix),
-           'WINEDEBUG': 'warn,err,fixme' if debug else '-all'}
-    if runner in ('umu', 'proton'):
-        env['STEAM_COMPAT_CLIENT_INSTALL_PATH'] = str(STEAM_ROOT)
-        if runner == 'proton':
-            env['STEAM_COMPAT_DATA_PATH'] = str(game_dir)
-    return env
-
-
-def run_windows_exe(exe: Path, extra: list[str], runner: str, proton: Path | None,
-                    env: dict, wine_prefix: Path) -> int:
-    if runner == 'umu':
-        return run(['umu-run', str(exe), *extra], extra_env=_umu_env(env, wine_prefix, proton),
-                   capture=True, diagnose=True, label=f"{exe.name} (via umu-run)")
-    if runner == 'proton':
-        return run([str(proton), 'run', str(exe), *extra], extra_env=env, capture=True,
-                   diagnose=True, label=f"{exe.name} (via Proton)")
-    return run(['wine', str(exe), *extra], extra_env=env, capture=True, diagnose=True,
-               label=f"{exe.name} (via Wine)")
 
 
 _GALAXY_MARK = 'GOG Galaxy - Game Installer'.encode('utf-16-le')
@@ -126,8 +104,6 @@ def cmd_import(args, install_base: Path) -> None:
                   "--reindex / Add existing games instead.", file=sys.stderr)
             sys.exit(1)
 
-    proton = find_proton()
-    runner = select_runner(load_config().get('runner', 'auto'), proton)
     log_path = (LOG_DIR / f"{slug}-{datetime.now():%Y%m%d-%H%M%S}.log"
                 if args.log or args.debug else None)
     use_logger(Logger(log_path))
@@ -154,9 +130,9 @@ def cmd_import(args, install_base: Path) -> None:
     write_incomplete_marker(game_dir, {'name': display_name, 'slug': slug,
                                        'import': str(src),
                                        'started': datetime.now().isoformat(timespec='seconds')})
-    env = _runner_env(game_dir, wine_prefix, runner, args.debug)
     log.print("\n[1/3] Setting up the prefix...")
-    init_prefix(game_dir, env, proton, runner, wine_prefix)
+    pfx = prepare_prefix(game_dir, debug=args.debug)
+    runner, proton, env = pfx.runner, pfx.proton, pfx.env
     target = silent_target(wine_prefix, slug)
 
     if is_installer:
@@ -165,11 +141,12 @@ def cmd_import(args, install_base: Path) -> None:
         extra = inno_args(win_path(target, wine_prefix)) if silent else []
         log.print(f"\n[2/3] Running {src.name}"
                   + (" silently (Inno Setup)" if silent else " — follow its window") + "...")
-        if src.suffix.lower() == '.msi':
-            rc = run_windows_exe(Path('msiexec'), ['/i', str(src)], runner, proton, env,
-                                 wine_prefix)
-        else:
-            rc = run_windows_exe(src, extra, runner, proton, env, wine_prefix)
+        exe, exe_args = ((Path('msiexec'), ['/i', str(src)]) if src.suffix.lower() == '.msi'
+                     else (src, extra))
+        with browser_muted(wine_prefix, env, runner, proton):
+            rc = run_installer(exe, exe_args, prefix=wine_prefix, env=env, runner=runner,
+                               proton=proton, overrides=f'{CONSOLE_HOST}=d' if silent else None,
+                               name=src.name)
         log.print("  Installer closed." if rc == 0 else
                   f"  [!] The installer exited with code {rc}. Checking for the game anyway...")
     else:
@@ -242,8 +219,6 @@ def cmd_add_exe(args, install_base: Path) -> None:
         print(f"Error: {exe} isn't inside a Wine prefix (no drive_c above it); add it "
               f"without --in-prefix.", file=sys.stderr)
         sys.exit(1)
-    proton = find_proton()
-    runner = select_runner(load_config().get('runner', 'auto'), proton)
     wine_prefix = game_dir / 'pfx'
     use_logger(Logger(LOG_DIR / f"{slug}-{datetime.now():%Y%m%d-%H%M%S}.log"
                       if args.log or args.debug else None))
@@ -263,8 +238,8 @@ def cmd_add_exe(args, install_base: Path) -> None:
                                            'import': str(exe),
                                            'started': datetime.now().isoformat(timespec='seconds')})
         log.print("\n[1/1] Setting up the prefix...")
-        init_prefix(game_dir, _runner_env(game_dir, wine_prefix, runner, args.debug), proton,
-                    runner, wine_prefix)
+    pfx = prepare_prefix(game_dir, debug=args.debug)
+    runner, proton = pfx.runner, pfx.proton
     done = _finish_install(args, slug=slug, display_name=display_name, game_dir=game_dir,
                            wine_prefix=wine_prefix, game_exe=exe, install_base=install_base,
                            runner=runner, proton=proton,
@@ -280,11 +255,10 @@ def cmd_add_exe(args, install_base: Path) -> None:
 # below is inside a function, so the cycle resolves at call time.
 from nexus.inno import inno_header  # noqa: E402
 from .common import emit_event  # noqa: E402
-from .config import load_config  # noqa: E402
 from .install import _finish_install  # noqa: E402
 from .install_win import cmd_add_exe_win, cmd_import_win  # noqa: E402
 from .registry import registry_get  # noqa: E402
-from .repack import (clean_repack_name, exe_candidates, inno_args, setup_product_name,
+from .repack import (clean_repack_name, CONSOLE_HOST, exe_candidates, inno_args, setup_product_name,
     silent_target, write_incomplete_marker)  # noqa: E402
-from .runner import _umu_env, find_proton, init_prefix, select_runner  # noqa: E402
+from .runner import browser_muted, prepare_prefix, run_installer  # noqa: E402
 from .snapshots import make_game_dir  # noqa: E402

@@ -26,7 +26,7 @@ WINDOWS = features.WINDOWS
 
 LINUX_ACTIONS = ('add-heroic', 'remove-heroic', 'follow-base', 'protongen',
                  'benchmark', 'pause-toggle', 'add-sunshine', 'remove-sunshine',
-                 'check-integrity', 'snapshots')
+                 'check-integrity', 'snapshots', 'set-proton')
 
 
 def windows():
@@ -592,12 +592,12 @@ class StartupAndSettings(unittest.TestCase):
             page = nx.SettingsPage()
         self.addCleanup(page.deleteLater)
         self.assertEqual(page.ctl_dedupe.itemText(0),
-                         "Show it once (repack, then Steam, then Epic)")
+                         "Show it once (repack, then Steam, then GOG, then Epic)")
         with linux():
             page = nx.SettingsPage()
         self.addCleanup(page.deleteLater)
         self.assertEqual(page.ctl_dedupe.itemText(0),
-                         "Show it once (repack, then Steam, then Heroic, then Epic)")
+                         "Show it once (repack, then Steam, then Heroic, then GOG, then Epic)")
 
     def test_install_folder_warning_follows_the_field(self):
         warn = mock.patch.object(platform, 'install_base_warnings',
@@ -628,6 +628,8 @@ class SettingsCategories(unittest.TestCase):
              'tor_pass': 'secret', 'tor_dir': '/tmp/nexus-torrents', 'tor_ratio': '1.5',
              'custom': '#123456', 'fr_key': '0123456789ABCDEF' * 2,
              'fr_steamid': '76561190000000001'}
+    # Rows whose field is a one-off input, never saved (GOG's sign-in code).
+    ONE_OFF_ROWS = {'accounts.gog_code'}
     # Rows whose only control is a button (they run something, not save).
     ACTION_ROWS = {'library.fill_art', 'installing.torrent_test', 'alerts.test',
                    'system.backup', 'system.setup', 'system.version', 'system.update',
@@ -635,7 +637,9 @@ class SettingsCategories(unittest.TestCase):
                    'system.config_file',
                    'accounts.friends_whose', 'accounts.friends_status',
                    'accounts.friends_gamedb',
-                   'accounts.friends_privacy', 'system.stats_preview', 'system.stats_sent',
+                   'accounts.friends_privacy', 'accounts.gog_account', 'accounts.gog_open',
+                   'accounts.gog_sign_out',
+                   'system.stats_preview', 'system.stats_sent',
                    'playing.base_profile'}
 
     def page(self):
@@ -654,7 +658,8 @@ class SettingsCategories(unittest.TestCase):
         # w-177: Snowfall (Appearance)
         # w-186: Base launch profile (Playing; shown on Linux only)
         # w-191: "A new free game on your services" (Alerts)
-        self.assertEqual(len(page.rows), 83 + features.has('steam_log'))
+        # w-201: GOG account, Sign in, Code from GOG, Sign out (Accounts)
+        self.assertEqual(len(page.rows), 87 + features.has('steam_log'))
         self.assertEqual(sorted(page.rows.values(), key=id), sorted(rows, key=id))
         for key, row in page.rows.items():
             cat, _, short = key.partition('.')
@@ -685,7 +690,7 @@ class SettingsCategories(unittest.TestCase):
                      if isinstance(v, QLineEdit)}
             walked = 0
             for key, row in page.rows.items():
-                if row.switch is page.show_owned:
+                if row.switch is page.show_owned or key in self.ONE_OFF_ROWS:
                     continue                    # the window wires it (library.json)
                 before = (len(saved), len(signals))
                 sw = row.findChildren(Switch)
@@ -725,7 +730,8 @@ class SettingsCategories(unittest.TestCase):
                                 f"{key}: its control reaches neither save_config nor a signal")
                 if len(saved) > before[0] and before[0]:
                     self.assertNotEqual(saved[-1], saved[before[0] - 1], key)
-        self.assertEqual(walked, len(page.rows) - len(self.ACTION_ROWS) - 1)
+        self.assertEqual(walked, len(page.rows) - len(self.ACTION_ROWS)
+                         - len(self.ONE_OFF_ROWS) - 1)
         return page
 
     def test_slow_while_playing_saves_to_downloads(self):
@@ -852,6 +858,104 @@ class SettingsCategories(unittest.TestCase):
         self.assertEqual(page.nav_btns['installing'].toolTip(), "Installing")
         self.assertEqual(grid.getItemPosition(grid.indexOf(page.overview.cards['library']))[:2],
                          (1, 0))
+
+
+@unittest.skipIf(nx is None, "PyQt6 not available")
+class GogSettings(unittest.TestCase):
+    """w-201: Settings → Accounts → GOG. The page asks the CLI (--gog-status),
+    never GOG; the pasted code goes to --gog-sign-in on stdin."""
+    CODE = 'fakeCODE-1234_abcd'
+
+    def setUp(self):
+        from tests.patching import patch_gui
+        from nexus.gui.config import load_config
+        base = load_config()
+        self.calls = []
+        for p in (patch_gui('cli_json', self.fake_cli),
+                  patch_gui('load_config', lambda: dict(base)),
+                  patch_gui('save_config', lambda *a, **k: None)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def fake_cli(self, args, callback, *a, **k):
+        self.calls.append((list(args), callback, k))
+
+    def page(self, cleanup=True):
+        page = nx.SettingsPage()
+        if cleanup:
+            self.addCleanup(page.deleteLater)
+        page.load()
+        return page
+
+    def answer(self, flag, data, err=''):
+        hit = [c for c in self.calls if flag in c[0]]
+        self.assertTrue(hit, flag)
+        hit[-1][1](data, err)
+
+    def test_gog_rows_follow_status(self):
+        page = self.page()
+        self.assertIn('accounts.gog', page.groups)
+        self.assertFalse(page.groups['accounts.gog'].config_backed)
+        self.answer('--gog-status', {'signed_in': False, 'synced_at': None, 'count': 0,
+                                     'error': None})
+        self.assertTrue(page.gog_code_row.available)
+        self.assertTrue(page.gog_open_row.available)
+        self.assertFalse(page.gog_status_row.available)
+        self.assertFalse(page.gog_out_row.available)
+        self.assertEqual(page.gog_code.echoMode(), page.gog_code.EchoMode.Password)
+        self.answer('--gog-status', {'signed_in': True, 'synced_at': 1700000000.0, 'count': 3,
+                                     'error': None})
+        self.assertFalse(page.gog_code_row.available)
+        self.assertFalse(page.gog_open_row.available)
+        self.assertTrue(page.gog_status_row.available)
+        self.assertTrue(page.gog_out_row.available)
+        self.assertIn("3 games", page.gog_status_row.desc.text())
+        self.answer('--gog-status', {'signed_in': True, 'synced_at': 1700000000.0, 'count': 3,
+                                     'error': {'kind': 'auth', 'message': 'Sign in to GOG again',
+                                               'at': 1.0}})
+        self.assertTrue(page.gog_code_row.available)            # paste a new code
+        self.assertIn("Sign in to GOG again", page.gog_status_row.error.text())
+        # Sync now queues a job; Sign out asks the CLI
+        sent = Calls()
+        page.request.connect(sent.add)
+        page.gog_sync.click()
+        self.assertEqual(sent[-1][0], ['--gog-sync'])
+        page.gog_out.click()
+        self.assertEqual(self.calls[-1][0], ['--gog-sign-out', '--json'])
+        # signed out: the owned GOG rows leave the Library at once
+        from tests.patching import patch_gui
+        stale = Calls()
+        page.library_stale.connect(stale.add)
+        with patch_gui('cli_cache_clear') as cleared:
+            self.calls[-1][1](None, "boom")                     # failed: nothing changes
+            self.assertEqual((stale, cleared.call_count), ([], 0))
+            self.calls[-1][1]({'signed_in': False}, '')
+        self.assertEqual((stale, cleared.call_count), ([()], 1))
+        self.assertTrue(page.gog_code_row.available)
+
+    def test_connect_sends_code_on_stdin(self):
+        page = self.page(cleanup=False)                         # deleted below
+        sent = Calls()
+        page.request.connect(sent.add)
+        page.gog_code.setText('  ')
+        page.gog_connect.click()
+        self.assertFalse([c for c in self.calls if '--gog-sign-in' in c[0]])   # nothing typed
+        page.gog_code.setText(self.CODE)
+        page.gog_connect.click()
+        args, cb, kw = next(c for c in self.calls if '--gog-sign-in' in c[0])
+        self.assertEqual(args, ['--gog-sign-in', '--json'])
+        self.assertNotIn(self.CODE, ' '.join(args))
+        self.assertEqual(kw.get('stdin'), self.CODE.encode())
+        self.assertEqual(page.gog_code.text(), '')              # cleared at once
+        cb(None, "GOG sign-in failed (HTTP 400)")
+        self.assertIn("HTTP 400", page.gog_code_row.error.text())
+        self.assertEqual(sent, [])
+        cb({'signed_in': True, 'user_id': '4800000000000001'}, '')
+        self.assertEqual(sent[-1][0], ['--gog-sync'])
+        page.deleteLater()
+        from tests.test_gui_layout import flush_deletes
+        flush_deletes()
+        cb({'signed_in': True}, '')                              # the page is gone: no crash
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")

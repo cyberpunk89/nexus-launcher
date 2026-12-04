@@ -13,6 +13,7 @@ except ImportError:             # run as tests.<module>
     from tests.test_gui_layout import nx, stop_leftovers, flush_deletes, check_no_leaked_windows
     from tests.test_gui_window import fake_games
 from tests.patching import linux_features, patch_gui, set_gui  # noqa: E402
+from nexus.gui.palette_verbs import ASK, DEFAULT_PROTON  # noqa: E402
 
 if nx is not None:
     from PyQt6.QtCore import Qt, QPoint, QPointF, QProcess
@@ -503,6 +504,141 @@ class Behaviour(unittest.TestCase):
             modal.primary.click()
         self.assertFalse(self.win.modal.isVisible())
         self.assertEqual(ran[0][0], ['--restore-saves', 'alpha'])
+
+    # ---- w-194: Back up saves now, a game's Proton, Ctrl+K's uninstall ----
+    def test_backup_saves_runs_the_cli(self):
+        ran = []
+        with mock.patch.object(self.win, 'run', lambda *a, **k: ran.append(a)):
+            self.win.on_game_action('backup-saves', self.win.game('alpha'))
+        self.assertEqual(ran, [(['--backup-saves', 'alpha'], "Backing up Alpha's saves",
+                                'alpha', 'task', False)])
+        ran.clear()
+        self.win._playing = {'alpha'}
+        self.win._mark_states()
+        with mock.patch.object(self.win, 'run', lambda *a, **k: ran.append(a)):
+            self.win.on_game_action('backup-saves', self.win.game('alpha'))
+        self.assertEqual(ran, [])
+        self.assertIn("running", self.toasts[-1][0])
+
+    def test_set_proton_with_build_runs_cli(self):
+        ran = []
+        with mock.patch.object(self.win, 'run', lambda *a, **k: ran.append(a)):
+            self.win.on_game_action('set-proton', self.win.game('alpha'), 'GE-Proton10-3')
+        self.assertEqual(ran, [(['--proton', 'alpha', 'GE-Proton10-3'],
+                                "Switching Alpha to GE-Proton10-3", 'alpha', 'task', False)])
+
+    def test_set_proton_without_build_opens_picker(self):
+        ran, asked = [], []
+
+        def fake(args, cb, *a, **k):
+            asked.append(args)
+            cb({'protons': [{'name': 'GE-Proton10-3'}, {'name': 'Proton 9.0'}]}, None)
+        with patch_gui('cli_json', fake), \
+                mock.patch.object(self.win, 'run', lambda *a, **k: ran.append(a)):
+            self.win.on_game_action('set-proton', self.win.game('alpha'))
+            sheet = self.win.sheet
+            self.assertTrue(sheet.isVisible())
+            rows = {b.text(): b for b in sheet.findChildren(QPushButton)
+                    if b.objectName() == 'SheetRow' and b.isVisibleTo(sheet)}
+            self.assertEqual(list(rows), ['GE-Proton10-3', 'Proton 9.0'])
+            rows['Proton 9.0'].click()
+        self.assertEqual(asked, [['--list-protons', '--json']])
+        self.assertEqual(ran[0][0], ['--proton', 'alpha', 'Proton 9.0'])
+
+    def uninstall_modal(self, snaps=0, features=None):
+        asked = []
+
+        def fake(args, cb, *a, **k):
+            asked.append(args)
+            cb({'snapshots': [{}] * snaps}, None)
+        game = dict(self.win.game('alpha'), owned_dir=True)
+        with patch_gui('cli_json', fake), \
+                mock.patch.object(self.win, 'game', lambda slug: game if slug == 'alpha' else None):
+            self.win.on_game_action('uninstall', game, ASK)
+        return asked
+
+    @linux_features
+    def test_palette_uninstall_asks_in_a_modal(self):
+        from PyQt6.QtWidgets import QCheckBox
+        ran = []
+        with mock.patch.object(self.win, 'run', lambda *a, **k: ran.append(a)):
+            asked = self.uninstall_modal(snaps=2)
+            m = self.win.modal
+            self.assertTrue(m.isVisible())
+            self.assertEqual(asked, [['--snapshots', 'alpha', '--json']])
+            self.assertEqual(m.primary.text(), "Uninstall")
+            self.assertTrue(m.btn_cancel.hasFocus() or m.focusWidget() is m.btn_cancel)
+            boxes = {b.text(): b for b in m.findChildren(QCheckBox) if b.isVisibleTo(m)}
+            self.assertEqual(list(boxes), ["Back up save-game files first, if any are found",
+                                           "Also delete its 2 snapshots (they hold copies "
+                                           "of its saves)"])
+            self.assertTrue(boxes["Back up save-game files first, if any are found"].isChecked())
+            boxes["Also delete its 2 snapshots (they hold copies of its saves)"].setChecked(True)
+            m.primary.click()
+        self.assertFalse(m.isVisible())
+        from nexus.gui.win_actions import uninstall_argv
+        self.assertEqual(ran, [(uninstall_argv('alpha', True, True), "Uninstalling Alpha",
+                                'alpha', 'task', False)])
+
+    def test_palette_uninstall_skips_running_game(self):
+        self.win._playing = {'alpha'}
+        self.win._mark_states()
+        ran = []
+        with mock.patch.object(self.win, 'run', lambda *a, **k: ran.append(a)):
+            self.win.on_game_action('uninstall', self.win.game('alpha'), ASK)
+        self.assertFalse(self.win.modal.isVisible())
+        self.assertEqual(ran, [])
+        self.assertIn("running", self.toasts[-1][0])
+
+    @linux_features
+    def test_palette_uninstall_rechecks_gates_at_confirm(self):
+        ran = []
+        with mock.patch.object(self.win, 'run', lambda *a, **k: ran.append(a)):
+            self.uninstall_modal()
+            self.assertTrue(self.win.modal.isVisible())
+            self.win._playing = {'alpha'}                  # it started meanwhile
+            self.win._mark_states()
+            self.win.modal.primary.click()
+        self.assertEqual(ran, [])
+        self.assertEqual(self.toasts[-1][0], "Alpha is running — close it first.")
+
+    def test_palette_steam_uninstall_asks_first(self):
+        ran = []
+        beta = self.win.game('steam-1')
+        with mock.patch.object(self.win, 'run', lambda *a, **k: ran.append(a)):
+            self.win.on_game_action('steam-uninstall', beta, ASK)
+            m = self.win.modal
+            self.assertTrue(m.isVisible())
+            self.assertEqual(ran, [])
+            self.assertEqual(m.title.text(), "Uninstall Beta through Steam?")
+            self.assertEqual(m.primary.text(), "Uninstall in Steam")
+            m.primary.click()
+        self.assertEqual(ran[0][0], ['--open-url', 'steam://uninstall/1'])
+        ran.clear()
+        with mock.patch.object(self.win, 'run', lambda *a, **k: ran.append(a)):
+            self.win.on_game_action('steam-uninstall', beta, ASK)
+            self.win._playing = {'steam-1'}
+            self.win._mark_states()
+            self.win.modal.primary.click()
+        self.assertEqual(ran, [])
+        self.assertEqual(self.toasts[-1][0], "Beta is running — close it first.")
+
+    def test_palette_discard_incomplete_asks_first(self):
+        ran = []
+        with mock.patch.object(self.win, 'run', lambda *a, **k: ran.append(a)):
+            self.win.on_game_action('discard-incomplete', self.win.game('alpha'), ASK)
+            m = self.win.modal
+            self.assertEqual(ran, [])
+            self.assertEqual(m.primary.text(), "Discard unfinished install")
+            m.primary.click()
+        self.assertEqual(ran[0][0], ['--discard-incomplete', 'alpha'])
+
+    def test_set_proton_default_sentinel_runs_default(self):
+        ran = []
+        with mock.patch.object(self.win, 'run', lambda *a, **k: ran.append(a)):
+            self.win.on_game_action('set-proton', self.win.game('alpha'), DEFAULT_PROTON)
+        self.assertEqual(ran[0][:2], (['--proton', 'alpha', 'default'],
+                                      "Switching Alpha to the default Proton"))
 
     def test_changed_files_offer_a_new_integrity_baseline(self):
         job = nx.Job(['nexus-cli', '--check-integrity', 'alpha'], "Checking", 'alpha')
@@ -1278,6 +1414,34 @@ class Storage(unittest.TestCase):
         page.ask_uninstall()
         page.set_library([dict(g) for g in self.GAMES if g['slug'] != 'a'], [])
         self.assertFalse(page.un_bar.isVisible())              # it's gone
+
+
+@unittest.skipIf(nx is None, "PyQt6 not available")
+class CliQuery(unittest.TestCase):
+    """w-201: a secret (GOG's sign-in code) goes to the CLI on stdin, never
+    on its command line, and an answer to such a call is never remembered."""
+
+    def test_stdin_reaches_cli_not_argv(self):
+        import sys
+        from nexus.gui import jobs
+
+        def wait(cond):
+            end = time.monotonic() + 10
+            while not cond() and time.monotonic() < end:
+                QApplication.processEvents()
+                time.sleep(0.01)
+        script = ("import json, sys; print(json.dumps({'argv': sys.argv[1:], "
+                  "'stdin': sys.stdin.read()}))")
+        got = []
+        self.addCleanup(jobs.cli_cache_clear)
+        with mock.patch.object(jobs, 'CLI', [sys.executable, '-c', script]):
+            for i in range(2):
+                jobs.cli_json(['--gog-sign-in', '--json'], lambda d, e: got.append((d, e)),
+                              ttl=60, stdin=b'fakeCODE-1234\n')
+                wait(lambda: len(got) == i + 1)
+        self.assertEqual(got, [({'argv': ['--gog-sign-in', '--json'],
+                                 'stdin': 'fakeCODE-1234\n'}, '')] * 2)   # ran twice
+        self.assertNotIn(('--gog-sign-in', '--json'), jobs._CLI_MEMO)
 
 
 if __name__ == '__main__':

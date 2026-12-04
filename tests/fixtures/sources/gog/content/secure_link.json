@@ -1,0 +1,41 @@
+{
+ "product_id": "1000002",
+ "type": "secure",
+ "urls": [
+  {
+   "endpoint_name": "gcore",
+   "url_format": "{base_url}/{path}?wsSecret={token}&wsTime={time}&prefix={prefix}",
+   "parameters": {
+    "base_url": "https://gog-cdn.gcdn.co",
+    "path": "content-system/v2/store/1000002",
+    "token": "fake-token-gcore",
+    "time": "6b145efa",
+    "prefix": "/content-system/v2/store/1000002/"
+   },
+   "priority": 1,
+   "max_fails": 100,
+   "supports_generation": [
+    2
+   ],
+   "fallback_only": true
+  },
+  {
+   "endpoint_name": "fastly",
+   "url_format": "{base_url}/token=nva={expires_at}~dirs={dirs}~token={token}{path}",
+   "parameters": {
+    "base_url": "https://gog-cdn-fastly.gog.com",
+    "path": "/content-system/v2/store/1000002",
+    "token": "fake-token-fastly",
+    "expires_at": 1796497146,
+    "dirs": 4
+   },
+   "priority": 10,
+   "max_fails": 100,
+   "supports_generation": [
+    1,
+    2
+   ],
+   "fallback_only": false
+  }
+ ]
+}

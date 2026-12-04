@@ -26,7 +26,7 @@ from .theme import FONTS, FS, GRAD, is_light, P, R, scaled, SP
 CARD_W = 300                    # logical px at scale 1
 COVER_W, COVER_H = 24, 32
 AVG_NEAR = 5                    # minutes: closer to the average than this is "about average"
-SOURCE_WORDS = {'nexus': "Nexus", 'steam': "Steam", 'heroic': "Heroic", 'epic': "Epic",
+SOURCE_WORDS = {'nexus': "Nexus", 'steam': "Steam", 'heroic': "Heroic", 'epic': "Epic", 'gog': "GOG",
                 'estimated': "Estimated"}
 COVER_LOOKS = ('ember', 'dusk', 'tide', 'aurora', 'dawn')
 FADE_MS = 120

@@ -498,6 +498,37 @@ def _reg_value(path: str, name: str):
         return None
 
 
+def reg_subkeys(path: str) -> 'dict[str, dict[str, str]]':
+    """Every subkey of an HKLM key with its string values, as
+    {subkey: {value name: value}}; {} when the key isn't there. A subkey
+    that can't be read is left out."""
+    out = {}
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, path) as key:
+            names = []
+            for i in range(4096):
+                try:
+                    names.append(winreg.EnumKey(key, i))
+                except OSError:            # no more subkeys
+                    break
+            for name in names:
+                try:
+                    with winreg.OpenKey(key, name) as sub:
+                        values = {}
+                        for j in range(1024):
+                            try:
+                                n, v, _t = winreg.EnumValue(sub, j)
+                            except OSError:
+                                break
+                            values[n] = v if isinstance(v, str) else str(v)
+                        out[name] = values
+                except OSError:
+                    continue
+    except OSError:
+        return {}
+    return out
+
+
 def os_release() -> dict[str, str]:
     """{id, version, name, kernel, arch, build}: '10' or '11' (Windows 11
     still calls itself "Windows 10" in ProductName; build 22000 and up is
@@ -805,6 +836,23 @@ def replace(src, dst) -> None:
         except PermissionError:
             time.sleep(wait)
     os.replace(src, dst)
+
+
+def long_path(path) -> str:
+    r"""Absolute paths past 240 characters in the \\?\ form, which lifts the
+    260 limit but turns slash conversion and '..' off: so slashes become
+    backslashes and the path is normalised first. \\?\ and \\.\ paths and
+    paths without a drive stay as they are."""
+    text = str(path)
+    flat = text.replace('/', '\\')
+    if flat.startswith(('\\\\?\\', '\\\\.\\')):
+        return flat
+    if len(text) <= 240 or not os.path.splitdrive(flat)[0] or not os.path.isabs(flat):
+        return text
+    flat = os.path.normpath(flat)
+    if flat.startswith('\\\\'):                     # \\server\share
+        return '\\\\?\\UNC\\' + flat[2:]
+    return '\\\\?\\' + flat
 
 
 _TOKEN_QUERY = 0x8

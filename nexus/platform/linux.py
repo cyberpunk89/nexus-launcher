@@ -98,6 +98,11 @@ def defender_status() -> dict | None:
     return None
 
 
+def reg_subkeys(path: str) -> 'dict[str, dict[str, str]]':
+    """No registry here: {} (see windows.reg_subkeys)."""
+    return {}
+
+
 def steam_running_appid() -> int | None:
     """Linux finds Steam games by the reaper's AppId= (steamlib.running)."""
     return None
@@ -407,6 +412,10 @@ def copy_tree(src: Path, dest: Path) -> None:
 
 def replace(src, dst) -> None:
     os.replace(src, dst)
+
+
+def long_path(path) -> str:
+    return str(path)
 
 
 def keep_private(path) -> None:

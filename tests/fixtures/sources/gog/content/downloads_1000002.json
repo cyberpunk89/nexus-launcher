@@ -1,0 +1,64 @@
+{
+ "id": 1000002,
+ "title": "Sample Bento",
+ "downloads": {
+  "installers": [
+   {
+    "id": "installer_windows_en",
+    "name": "Sample Bento",
+    "os": "windows",
+    "language": "en",
+    "language_full": "English",
+    "version": "2.54",
+    "total_size": 72351744,
+    "files": [
+     {
+      "id": "en1installer0",
+      "size": 72351744,
+      "downlink": "https://api.gog.com/products/1000002/downlink/installer/en1installer0"
+     }
+    ]
+   },
+   {
+    "id": "installer_linux_en",
+    "name": "Sample Bento",
+    "os": "linux",
+    "language": "en",
+    "language_full": "English",
+    "version": "2.54",
+    "total_size": 80000,
+    "files": [
+     {
+      "id": "en3installer0",
+      "size": 50000,
+      "downlink": "https://api.gog.com/products/1000002/downlink/installer/en3installer0"
+     },
+     {
+      "id": "en3installer1",
+      "size": 30000,
+      "downlink": "https://api.gog.com/products/1000002/downlink/installer/en3installer1"
+     }
+    ]
+   },
+   {
+    "id": "installer_linux_de",
+    "name": "Sample Bento",
+    "os": "linux",
+    "language": "de",
+    "language_full": "Deutsch",
+    "version": "2.54",
+    "total_size": 81000,
+    "files": [
+     {
+      "id": "de3installer0",
+      "size": 81000,
+      "downlink": "https://api.gog.com/products/1000002/downlink/installer/de3installer0"
+     }
+    ]
+   }
+  ],
+  "patches": [],
+  "language_packs": [],
+  "bonus_content": []
+ }
+}

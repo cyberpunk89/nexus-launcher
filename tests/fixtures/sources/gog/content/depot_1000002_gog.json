@@ -1,0 +1,33 @@
+{
+ "version": 2,
+ "depot": {
+  "items": [
+   {
+    "type": "DepotFile",
+    "path": "goggame-1000002.info",
+    "sfcRef": {
+     "offset": 0,
+     "size": 22
+    },
+    "chunks": [
+     {
+      "compressedMd5": "07070707070707070707070707070707",
+      "compressedSize": 20,
+      "md5": "47474747474747474747474747474747",
+      "size": 22
+     }
+    ]
+   }
+  ],
+  "smallFilesContainer": {
+   "chunks": [
+    {
+     "compressedMd5": "08080808080808080808080808080808",
+     "compressedSize": 20,
+     "md5": "48484848484848484848484848484848",
+     "size": 22
+    }
+   ]
+  }
+ }
+}

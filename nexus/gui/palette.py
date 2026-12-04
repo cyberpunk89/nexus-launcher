@@ -2,25 +2,29 @@
 Settings rows, pages, commands, Library categories, wishlist deals and news
 stories, in sections; on a game, everything its menu offers. Type a few
 letters ("hdes", "move noc", "seeding"), Up/Down to choose, Enter to run;
+a verb first ("uninstall hades", "proton ge 10 hades") lists that action
+for the games named, with a line saying what Enter does (palette_verbs);
 Tab (or Right) on a game lists its actions. Desktop only: Theatre has its
 own search. An overlay over the window, never a dialog (niri floats those).
 What matches and how it's grouped lives in palette_model (no Qt)."""
 
 from PyQt6.QtCore import QEvent, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QIcon, QPainter
-from PyQt6.QtWidgets import (QFrame, QLineEdit, QListWidget, QListWidgetItem,
+from PyQt6.QtWidgets import (QFrame, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QVBoxLayout, QWidget)
 
 from nexus import smart
 
 from .palette_model import (Entry, fuzzy_score, grouped, rank, RECENT_MAX,  # noqa: F401
     RESULTS)
+from . import palette_verbs
 from .theme import FS, G, P, R, SP
 
 HEAD = Qt.ItemDataRole.UserRole + 1       # a section heading row
 COALESCE_MS = 16                          # keys typed within one frame: one refill
 WARM_MS = 300                             # typing paused: load Deals / News if not yet
-UNREMEMBERED = frozenset({'deal', 'news'})  # picks that change daily stay out of Recent
+# Picks that change daily stay out of Recent, and so do verbs (an action on a game).
+UNREMEMBERED = frozenset({'deal', 'news', 'verb'})
 STORE_NAMES = dict(smart.STORES)
 PLACEHOLDER = "Search games, settings, categories, deals, news and commands…"
 
@@ -31,15 +35,21 @@ class CommandPalette(QFrame):
     `late()` the costlier ones (Settings rows, Library categories, deals,
     news), one event-loop pass after it shows; `warm()` runs once a search
     is typed, to load sources not loaded yet; `busy()` names the sources
-    still loading ("deals"). Results come in sections under headings."""
+    still loading ("deals"). Results come in sections under headings.
+    `verb(key, game, arg)` runs a verb row's action (w-194); `protons()`
+    names the installed Proton builds ("proton ge 10 hades"); `verb_words()`
+    the verbs this machine offers (no "proton" on Windows)."""
     closed = pyqtSignal()
     picked = pyqtSignal(str)              # the entry's key, for "recent"
 
-    def __init__(self, parent: QWidget, source, actions, late=None, warm=None, busy=None):
+    def __init__(self, parent: QWidget, source, actions, late=None, warm=None, busy=None,
+                 verb=None, protons=None, verb_words=None):
         super().__init__(parent)
         self.setObjectName("PaletteScrim")
         self.source, self.actions = source, actions
         self.late, self.warm, self.busy = late, warm, busy
+        self.verb, self.protons, self.verb_words = verb, protons, verb_words
+        self._verb_words = None               # verb_words() as it opened
         self.recent: list[str] = []
         self._all: list[Entry] = []
         self._extra: list[Entry] = []         # late()'s entries
@@ -67,7 +77,15 @@ class CommandPalette(QFrame):
         self.list.setObjectName("PaletteList")
         self.list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.list.itemClicked.connect(self._run)
+        self.list.currentRowChanged.connect(self._show_preview)
         lay.addWidget(self.list)
+        # What Enter will do on a verb row ("Play Hades with GE-Proton10-3
+        # from now on"); hidden on any other row.
+        self.preview = QLabel()
+        self.preview.setObjectName("PalettePreview")
+        self.preview.setWordWrap(True)
+        self.preview.hide()
+        lay.addWidget(self.preview)
         parent.installEventFilter(self)
         self.hide()
 
@@ -91,12 +109,15 @@ class CommandPalette(QFrame):
                 border-radius: {R['control']}px; }}
             QListWidget#PaletteList::item:selected {{ background: {P['accent_16']};
                 color: {P['text']}; }}
-            QListWidget#PaletteList::item:disabled {{ color: {P['muted']}; }}""")
+            QListWidget#PaletteList::item:disabled {{ color: {P['muted']}; }}
+            QLabel#PalettePreview {{ color: {P['muted']}; font-size: {FS['xs']}px;
+                padding: {SP['1']}px {SP['2']}px 0 {SP['2']}px; }}""")
 
     # ---- open / close ----
     def open(self, game: dict | None = None):
         self._style()
         self._game = None
+        self._verb_words = self.verb_words() if self.verb_words is not None else None
         self.setGeometry(self.parentWidget().rect())
         self._place()
         if game is not None:
@@ -217,7 +238,7 @@ class CommandPalette(QFrame):
             for e in rank(self._all, q, [], len(self._all)):
                 self._add(e)
         else:
-            groups = grouped(self._all + self._extra, q, self.recent)
+            groups = grouped(self._all + self._extra, q, self.recent, verbs=self._verbs(q))
             for title, es in groups:
                 self._heading(title)
                 for e in es:
@@ -233,6 +254,25 @@ class CommandPalette(QFrame):
                     rows[0] if rows else None)
         if pick is not None:
             self.list.setCurrentRow(pick)
+
+    def _verbs(self, q: str) -> list:
+        """Ctrl+K's verb rows for `q` (none unless it starts with a verb
+        word): its games scored once, actions asked for the best few only."""
+        if self.verb is None:
+            return []
+        parsed = palette_verbs.parse(q, allowed=self._verb_words)
+        if parsed is None:
+            return []
+        if parsed.verb == 'proton' and self.protons is not None:
+            parsed = palette_verbs.parse(q, self.protons(), self._verb_words)
+        return palette_verbs.rows(parsed, self._all, self.actions, self.verb)
+
+    def _show_preview(self, row: int):
+        it = self.list.item(row) if row >= 0 else None
+        e = it.data(Qt.ItemDataRole.UserRole) if it is not None else None
+        text = e.preview if e is not None else ''
+        self.preview.setText(text)
+        self.preview.setVisible(bool(text))
 
     @staticmethod
     def _key_at(it) -> str | None:

@@ -23,7 +23,7 @@ import secrets
 import time
 from datetime import datetime, timezone
 
-from . import gamedb, history, paths
+from . import gamedb, history, net, paths
 
 SESSIONS_ENDPOINT = '/api/nexus/v2/sessions'
 LIBRARY_ENDPOINT = '/api/nexus/v2/library'
@@ -67,7 +67,7 @@ def session_id(dev: str, slug: str, start: str) -> str:
 
 def store_of(slug: str, source: str | None) -> tuple[str, str] | None:
     """(store, storeId) for a store game's slug, or None (a repack or any
-    other source): steam-<appid>, heroic-<runner>-<app>, epic-<app>."""
+    other source): steam-<appid>, heroic-<runner>-<app>, epic-<app>, gog-<id>."""
     slug = slug or ''
     if source == 'steam' and (m := re.fullmatch(r'steam-(\d+)', slug)):
         return 'steam', m[1]
@@ -77,6 +77,8 @@ def store_of(slug: str, source: str | None) -> tuple[str, str] | None:
                 return store, slug[len(runner) + 8:]
     if source == 'epic' and slug.startswith('epic-') and len(slug) > 5:
         return 'epic', slug[5:]
+    if source == 'gog' and (m := re.fullmatch(r'gog-(\d+)', slug)):
+        return 'gog', m[1]
     return None
 
 
@@ -214,7 +216,7 @@ def upload_sessions(s: dict | None = None, path=None) -> dict:
               'duplicate': st.get('duplicate', 0) if st.get('fingerprint') == fp else 0}
 
     def save():
-        gamedb._write_private(_state_path(), {
+        net.write_private(_state_path(), {
             'fingerprint': fp, 'uploaded_until': mark, 'uploaded_at': time.time(),
             'error': error, **totals})
 
@@ -267,7 +269,7 @@ def delete_sessions(s: dict | None = None) -> dict:
     got = gamedb.write(SESSIONS_ENDPOINT, None, method='DELETE', s=s)
     st = _read(_state_path())
     if st:
-        gamedb._write_private(_state_path(), {**st, 'accepted': 0, 'duplicate': 0})
+        net.write_private(_state_path(), {**st, 'accepted': 0, 'duplicate': 0})
     return {'deleted': got.get('deleted') if isinstance(got.get('deleted'), int) else 0}
 
 
@@ -350,7 +352,7 @@ def upload_library(s: dict | None = None, games=None, force: bool = False) -> di
             out[k] += got.get(k) if isinstance(got.get(k), int) else 0
     if error is None and len(chunks) > MAX_CALLS:
         error = {'kind': 'net', 'message': f"more than {MAX_CALLS * LIBRARY_BATCH} games", 'at': now}
-    gamedb._write_private(_library_state_path(), {
+    net.write_private(_library_state_path(), {
         'fingerprint': fp, 'uploaded_at': now if error is None else st.get('uploaded_at'),
         'tried_at': now, 'count': out['sent'] if error is None else st.get('count', 0),
         'error': error})

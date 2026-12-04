@@ -155,7 +155,10 @@ run natively on Windows and need a compatibility layer on Linux.
 | Install a game from its `setup.exe` | ✓ (runs under Proton) | ✓ (runs natively) |
 | Smart shelves, collections, game pages, Home widgets | ✓ | ✓ |
 | Ctrl+K search across games, settings, pages, deals and news | ✓ | ✓ |
+| Ctrl+K actions: "uninstall X", "move X", "backup saves X", "proton ge X" | ✓ | ✓ (no Proton or base profile) |
+| Back up saves now, per game | ✓ | ✓ (from the Ludusavi manifest) |
 | Steam friends: who owns a game, who plays now, Friends own filter, Play together | ✓ | ✓ |
+| GOG: sign in and show the games you own, without Heroic | ✓ | ✓ (installed GOG games too) |
 | Theatre mode and controller support | ✓ | ✓ |
 | Now playing: Resume and Quit game | ✓ | ✓ |
 | Storage cleanup, health checks, move and back up games | ✓ | ✓ |

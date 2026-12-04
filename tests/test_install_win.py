@@ -609,6 +609,18 @@ class WindowsSaves(Harness):
         self.assertEqual((before[0] / rel).read_text(), 'newer')
         self.assertIn('Restored 1 save file(s)', out)
 
+    def test_backup_now_uses_manifest(self):
+        self.install_game()
+        sav = self.put(self.appdata / 'profile.sav', 'now')
+        args = entry.build_parser().parse_args(['--backup-saves', 'test-game'])
+        code, out = self.run_cli(entry._cmd_backup_saves, args, self.base)
+        self.assertEqual(code, 0, out)
+        self.assertIn('Backed up 1 save file(s)', out)
+        backup = savedata.latest_save_backup('test-game')
+        self.assertFalse(backup.name.endswith(savedata.PRE_RESTORE))
+        mapping = json.loads((backup / savedata.SAVE_FILES_MAP).read_text())
+        self.assertEqual(list(mapping.values()), [str(sav)])
+
     def test_restore_of_an_unknown_game_changes_nothing(self):
         self.install_game()
         sav = self.put(self.appdata / 'profile.sav', 'old')

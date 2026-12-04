@@ -4,7 +4,10 @@
 its words; `rank` the flat list a game's actions use; `grouped` the search's
 sections, each capped, ordered by its best hit:
 
-    Games 5 · Settings 4 · Pages & commands 4 · Categories 4 · Deals 3 · News 3
+    Actions 3 · Games 5 · Settings 4 · Pages & commands 4 · Categories 4 · Deals 3 · News 3
+
+Actions are Ctrl+K's verbs ("uninstall hades", palette_verbs, w-194): rows
+made for the query, handed to grouped, each scored as its game.
 
 With no query: Recent (newest first) then Pages & commands. Deals and News
 are other people's titles, so they match only by word starts ("hol kni"),
@@ -18,10 +21,11 @@ RECENT_MAX = 8
 
 GAMES, SETTINGS, PAGES = "Games", "Settings", "Pages & commands"
 CATEGORIES, DEALS, NEWS, RECENT = "Categories", "Deals", "News", "Recent"
+ACTIONS = "Actions"
 # (title, cap), in the order ties keep.
-SECTIONS = ((GAMES, 5), (SETTINGS, 4), (PAGES, 4), (CATEGORIES, 4), (DEALS, 3), (NEWS, 3))
+SECTIONS = ((ACTIONS, 3), (GAMES, 5), (SETTINGS, 4), (PAGES, 4), (CATEGORIES, 4), (DEALS, 3), (NEWS, 3))
 SECTION_OF = {'game': GAMES, 'setting': SETTINGS, 'page': PAGES, 'command': PAGES,
-              'category': CATEGORIES, 'deal': DEALS, 'news': NEWS}
+              'category': CATEGORIES, 'deal': DEALS, 'news': NEWS, 'verb': ACTIONS}
 WORD_PREFIX = frozenset({'deal', 'news'})          # kinds that match by word starts only
 KIND_BONUS = {'game': 1.5, 'command': 1.0, 'page': 1.0}
 
@@ -40,7 +44,6 @@ def _score(q: str, t: str) -> float | None:
     flat = t.replace(' ', '')
     if flat.startswith(q):
         return 100.0 + len(q) / len(flat)
-    starts = {0} | {i + 1 for i, c in enumerate(t) if c == ' '}
     score, ti, prev, first = 0.0, 0, -2, None
     for ch in q:
         ti = t.find(ch, ti)
@@ -52,9 +55,9 @@ def _score(q: str, t: str) -> float | None:
             first = ti
             # A match has to start at a word, or be there as a whole: "ho"
             # finds Hollow Knight and Home, not "debug log".
-            if ti not in starts and q not in flat:
+            if ti and t[ti - 1] != ' ' and q not in flat:
                 return None
-        score += 3.0 if ti in starts else 0.0
+        score += 3.0 if ti == 0 or t[ti - 1] == ' ' else 0.0
         score += 2.0 if ti == prev + 1 else 0.0
         prev, ti = ti, ti + 1
     if q in flat:
@@ -71,7 +74,8 @@ def fuzzy_score(query: str, text: str) -> float | None:
 
 @dataclass
 class Entry:
-    # game | page | setting | command | action | category | deal | news (| heading | note)
+    # game | page | setting | command | action | verb | category | deal | news
+    # (| heading | note)
     kind: str
     title: str
     hint: str = ''
@@ -82,6 +86,7 @@ class Entry:
     enabled: bool = True
     key: str = field(default='')  # remembered for "recent"
     boost: float = 0.0            # added to its score in grouped (a deal on sale)
+    preview: str = ''             # a verb's line under the list: what Enter will do
     _ntext: str | None = field(default=None, repr=False, compare=False)
     _nwords: tuple | None = field(default=None, repr=False, compare=False)
 
@@ -116,9 +121,14 @@ def _match(e: Entry, q: _Query, recent) -> float | None:
     t = e.norm()
     s = _score(q.flat, t)
     if s is None and len(q.words) > 1:
-        # "move noc": a command word and a game word both have to match.
-        parts = [_score(w, t) for w in q.words]
-        s = None if None in parts else sum(parts) - 5
+        # "move noc": a command word and a game word both have to match
+        # (the first that doesn't ends it: most entries miss on one word).
+        s = -5.0
+        for w in q.words:
+            part = _score(w, t)
+            if part is None:
+                return None
+            s += part
     if s is None:
         return None
     s += 4.0 if e.key in recent else 0.0
@@ -151,10 +161,12 @@ def _word_prefix(e: Entry, q: _Query) -> bool:
     return all(any(t.startswith(w) for t in words) for w in q.words)
 
 
-def grouped(entries: list[Entry], query: str, recent: list[str] = ()) -> list[tuple]:
+def grouped(entries: list[Entry], query: str, recent: list[str] = (),
+            verbs: list[tuple] = ()) -> list[tuple]:
     """The search's sections: [(title, [Entry])], none empty. With a query,
     each section holds its best hits (capped) and sections go by their best
-    hit, ties in SECTIONS order; with none, Recent then Pages & commands."""
+    hit, ties in SECTIONS order; with none, Recent then Pages & commands.
+    `verbs`: [(score, Entry)] already scored (palette_verbs.rows), in Actions."""
     if not query.strip():
         by_key = {e.key: e for e in entries if e.key}
         recent_es = [by_key[k] for k in dict.fromkeys(recent) if k in by_key][:RECENT_MAX]
@@ -180,6 +192,8 @@ def grouped(entries: list[Entry], query: str, recent: list[str] = ()) -> list[tu
             s += 1.0                              # installed before owned-only
         s += e.boost
         hits.setdefault(sec, []).append((-s, i, e))
+    for i, (s, e) in enumerate(verbs):
+        hits.setdefault(ACTIONS, []).append((-s, i, e))
     order = {t: n for n, (t, _cap) in enumerate(SECTIONS)}
     caps = dict(SECTIONS)
     out = []

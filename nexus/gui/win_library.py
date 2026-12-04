@@ -20,7 +20,7 @@ from .theme import G, SP
 
 # Chips for the stores in nexus/sources: hidden until the library has a
 # game from one.
-STORE_CHIPS = ('epic',)
+STORE_CHIPS = ('epic', 'gog')
 # The status filter's "Play together…" entry (w-83): picking it opens the
 # picker and the filter stays where it was.
 PICK_FRIENDS = '__play_together__'
@@ -181,10 +181,10 @@ class LibraryMixin:
         cl = FlowLayout(chips, 0, SP['1_5'])
         self.chips = {}
         # One chip per store. Heroic is Linux-only; a store source's chip
-        # (Epic) shows once the library has a game from it (_store_chips).
+        # (Epic, GOG) shows once the library has a game from it (_store_chips).
         for key, text in (('all', "All"), ('nexus', "Repacks"), ('steam', "Steam"),
                           *((('heroic', "Heroic"),) if has('heroic') else ()),
-                          ('epic', "Epic"), ('favorite', "★ Favourites"),
+                          ('epic', "Epic"), ('gog', "GOG"), ('favorite', "★ Favourites"),
                           ('friends', "Friends own")):
             c = QPushButton(text)
             c.setObjectName("Chip")

@@ -32,7 +32,8 @@ class GameAction(NamedTuple):
 
 # The sheet's row icons (the QMenu stays text-only, like any desktop menu).
 ACTION_GLYPHS = {'launch': 'play', 'open-folder': 'folder', 'settings': 'settings',
-                 'refetch-art': 'image', 'restore-saves': 'save', 'check-integrity': 'shield',
+                 'refetch-art': 'image', 'restore-saves': 'save', 'backup-saves': 'save',
+                 'set-proton': 'proton', 'check-integrity': 'shield',
                  'tool:kill': 'stop', 'view-log': 'log', 'steam-page': 'steam',
                  'steam-props': 'settings', 'steam-verify': 'shield', 'protongen': 'tune',
                  'follow-base': 'tune', 'discard-incomplete': 'trash',
@@ -58,12 +59,13 @@ def action_glyph(a: 'GameAction') -> str:
 
 # Desktop-only things nobody wants from the couch: file managers, Wine's
 # own dialogs, another app. Not offered in Theatre at all.
-COUCH_SKIP = ('open-folder', 'protongen', 'tool:')
+COUCH_SKIP = ('open-folder', 'protongen', 'tool:', 'backup-saves', 'set-proton')
 
 # Actions that need a Linux-only feature (features.has), by key or key prefix.
 NEEDS_FEATURE = {'add-heroic': 'heroic', 'remove-heroic': 'heroic',
                  'follow-base': 'launch_profiles', 'protongen': 'protongen',
-                 'restore-saves': 'save_backup', 'benchmark': 'perf',
+                 'restore-saves': 'save_backup', 'backup-saves': 'save_backup',
+                 'set-proton': 'proton', 'benchmark': 'perf',
                  'tool:': 'proton', 'pause-toggle': 'pause',
                  'add-sunshine': 'sunshine', 'remove-sunshine': 'sunshine',
                  'check-integrity': 'proton', 'snapshots': 'btrfs'}
@@ -80,8 +82,9 @@ def _supported(key: str) -> bool:
 NOT_WHILE_BUSY = ('install-update', 'discard-incomplete', 'add-steam', 'remove-steam',
                   'add-heroic', 'remove-heroic', 'follow-base', 'restore-saves',
                   'check-integrity', 'tool:winecfg', 'tool:regedit', 'tool:winetricks',
-                  'uninstall', 'move')
-NOT_WHILE_PLAYING = ('install-update', 'restore-saves', 'uninstall', 'steam-verify',
+                  'uninstall', 'move', 'backup-saves', 'set-proton')
+NOT_WHILE_PLAYING = ('install-update', 'restore-saves', 'backup-saves', 'uninstall',
+                     'steam-verify',
                      'steam-uninstall', 'tool:winetricks', 'benchmark', 'move')
 
 
@@ -91,7 +94,8 @@ ADD_TO = "Add to"
 MAINTENANCE = "Maintenance"
 _ADD_TO = {'add-steam', 'remove-steam', 'add-heroic', 'remove-heroic', 'add-sunshine',
            'remove-sunshine'}
-_MAINTENANCE = {'follow-base', 'refetch-art', 'restore-saves', 'check-integrity', 'snapshots',
+_MAINTENANCE = {'follow-base', 'refetch-art', 'restore-saves', 'backup-saves', 'set-proton',
+                'check-integrity', 'snapshots',
                 'move', 'benchmark', 'view-log', 'steam-props', 'steam-verify', 'protongen',
                 'rename-local', 'rename-reset', 'artwork'}
 # Top-level group order: play, favourite/hidden, the submenus, uninstall last.
@@ -164,7 +168,9 @@ def _game_actions(game: dict, theatre: bool) -> list[GameAction]:
                 A('remove-heroic' if game.get('heroic') else 'add-heroic', "In Heroic",
                   'stores', checked=bool(game.get('heroic'))),
                 A('follow-base', "Use my base profile", 'tools'),
+                A('set-proton', "Proton version…", 'tools'),
                 A('refetch-art', "Re-fetch artwork", 'tools'),
+                A('backup-saves', "Back up saves now", 'tools'),
                 A('restore-saves', "Restore save backup", 'tools'),
                 A('check-integrity', "Check file integrity", 'tools'),
                 *([A('snapshots', "Snapshots (undo an update)…", 'tools', desk=True),

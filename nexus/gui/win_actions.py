@@ -7,7 +7,7 @@ from pathlib import Path, PureWindowsPath
 
 from PyQt6.QtCore import QProcess, QTimer, QUrl
 from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWidgets import QApplication, QFileDialog
+from PyQt6.QtWidgets import QApplication, QCheckBox, QFileDialog, QVBoxLayout, QWidget
 
 from nexus import platform
 from nexus.features import has
@@ -216,16 +216,47 @@ class ActionsMixin:
         else:
             go()
 
-    def on_game_action(self, action, game):
+    def _refused(self, action, game) -> bool:
+        """The busy / playing gates: True (and a toast) when `action` can't
+        run on the game now. Asked again when a confirm is answered."""
         slug, name = game['slug'], game.get('display_name', game['slug'])
-        src = game.get('source', 'nexus')
-        live = self.game(slug) or game              # the panel's copy can be stale
+        live = self.game(slug) or game
         if action in NOT_WHILE_PLAYING and (live.get('playing') or live.get('launching')):
             self.toast(f"{name} is running — close it first.", 'warn', None, 4000)
-            return
+            return True
         if action in NOT_WHILE_BUSY and self.jobs.busy(slug):
             self.toast(f"{name} is busy — wait for its current job to finish.", 'warn',
                        None, 4000)
+            return True
+        return False
+
+    def _ask_then(self, action, game):
+        """Ctrl+K's steam-uninstall and discard-incomplete (w-194): asked
+        in the modal first; the answer runs the action through the gates
+        again (the game may have started meanwhile)."""
+        name = game.get('display_name', game['slug'])
+        if action == 'steam-uninstall':
+            title, text, yes = (f"Uninstall {name} through Steam?",
+                                "Steam opens its own uninstall question next and removes "
+                                "the game's files.", "Uninstall in Steam")
+        else:
+            title, text, yes = (f"Discard the unfinished install of {name}?",
+                                "Its folder goes to the Trash.", "Discard unfinished install")
+        self.confirm(title, text, yes, lambda: self.on_game_action(
+            action, self.game(game['slug']) or game))
+
+    def on_game_action(self, action, game, arg=None):
+        """Run a game action (actions.game_actions' keys). `arg` comes from
+        Ctrl+K's verbs (w-194): set-proton's build (or DEFAULT_PROTON), or
+        ASK: uninstall, steam-uninstall and discard-incomplete confirm in the
+        modal (the game menu's uninstall reveals the details panel's question)."""
+        slug, name = game['slug'], game.get('display_name', game['slug'])
+        src = game.get('source', 'nexus')
+        live = self.game(slug) or game              # the panel's copy can be stale
+        if self._refused(action, game):
+            return
+        if arg is ASK and action in ('steam-uninstall', 'discard-incomplete'):
+            self._ask_then(action, live)
             return
         if action.startswith('rollback:') and (live.get('playing') or live.get('launching')):
             self.toast(f"{name} is running — close it first.", 'warn', None, 4000)
@@ -281,6 +312,9 @@ class ActionsMixin:
             return                                  # already starting / running
         elif action == 'launch' and not is_installed(game):
             self._request_install(game)
+        elif action == 'launch' and src == 'gog':
+            self._begin_launch(game)                # its own exe (sources/gog), by slug
+            self.run(['--launch', slug], f"Launching {name}", slug, 'launch')
         elif action == 'launch' and src != 'nexus':
             self._begin_launch(game)
             self.run(['--open-url', game['launcher']], f"Launching {name}", slug, 'launch')
@@ -313,6 +347,8 @@ class ActionsMixin:
                      f"{'to' if add else 'from'} Sunshine", slug, 'task')
         elif action == 'protongen':
             self._open_protongen(game)
+        elif action == 'set-proton':
+            self._choose_proton(game, build=arg)
         elif action == 'artwork':
             self.open_artwork(game)
         elif action == 'open-folder' and src != 'nexus':
@@ -350,6 +386,8 @@ class ActionsMixin:
             tool = action.split(':', 1)[1]
             self.run(['--prefix-tool', slug, tool],
                      "Stopping" if tool == 'kill' else tool, slug, 'tool')
+        elif action == 'uninstall' and arg is ASK:
+            self.ask_uninstall(live)
         elif action == 'uninstall':
             self._reveal_game(slug)
             self.details.ask_uninstall()
@@ -383,6 +421,7 @@ class ActionsMixin:
                 'remove-heroic': (['--remove-heroic', slug], f"Removing {name} from Heroic", False),
                 'refetch-art': (['--refetch-art', slug], f"Fetching artwork for {name}", False),
                 'restore-saves': (['--restore-saves', slug], f"Restoring saves for {name}", False),
+                'backup-saves': (['--backup-saves', slug], f"Backing up {name}'s saves", False),
                 'check-integrity': (['--check-integrity', slug], f"Checking {name}'s files", False),
                 'follow-base': (['--follow-base', slug, 'on'],
                                 f"Putting {name} on your base profile", bool(game.get('steam'))),
@@ -459,16 +498,7 @@ class ActionsMixin:
         elif key == 'snapshot':
             each(lambda g: ['--snapshot', g['slug']], lambda g: f"Taking a snapshot of {nm(g)}")
         elif key == 'proton':
-            def got(data, _err):
-                names = [p['name'] for p in (data or {}).get('protons') or []]
-                if not names or not alive(self):
-                    return
-                self.sheet.choose(f"Play {len(ok)} games with…", [
-                    (p, G['proton'], lambda p=p: each(
-                        lambda g: ['--proton', g['slug'], p],
-                        lambda g: f"Switching {nm(g)} to {p}", lambda g: bool(g.get('steam'))))
-                    for p in names])
-            cli_json(['--list-protons', '--json'], got, 20000)
+            self._choose_proton(ok[0], also=ok[1:], done=lambda: summary("Queued"))
         elif key == 'collection':
             def add_to(cname):
                 for g in ok:
@@ -583,6 +613,72 @@ class ActionsMixin:
                          + " The old copy is kept until you remove it in Storage.")
             self._update_hints()
         cli_json(['--move-targets', '--json'], got, 20000)
+
+    def _choose_proton(self, game, also: list | None = None, build: str | None = None,
+                       done=None):
+        """Play a game (or several) with an installed Proton build: `build`
+        named (Ctrl+K's "proton ge 10 hades") runs it at once, else a sheet of
+        the installed builds. `done()` runs after the jobs are queued."""
+        games = [game, *(also or [])]
+
+        def go(p):
+            cli, what = ('default', "the default Proton") if p is DEFAULT_PROTON else (p, p)
+            for g in games:
+                self.run(['--proton', g['slug'], cli],
+                         f"Switching {g.get('display_name', g['slug'])} to {what}", g['slug'],
+                         'task', bool(g.get('steam')))
+            if done is not None:
+                done()
+        if build:
+            go(build)
+            return
+
+        def got(data, _err):
+            names = [p['name'] for p in (data or {}).get('protons') or []]
+            if not names or not alive(self):
+                return
+            title = (f"Play {len(games)} games with…" if also else
+                     f"Play {game.get('display_name', game['slug'])} with…")
+            sheet = self.theatre_sheet if self._theatre else self.sheet
+            sheet.choose(title, [(p, G['proton'], lambda p=p: go(p)) for p in names])
+            self._update_hints()
+        cli_json(['--list-protons', '--json'], got, 20000)
+
+    def ask_uninstall(self, game):
+        """Uninstall from Ctrl+K (w-194): the details panel's question in the
+        modal, with its options: back up the saves first, and delete the
+        game's snapshots too when it has some (asked of the CLI)."""
+        slug, name = game['slug'], game.get('display_name', game['slug'])
+        body = QWidget()
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(0, 0, 0, 0)
+        backup = QCheckBox("Back up save-game files first, if any are found")
+        backup.setChecked(True)
+        backup.setVisible(has('save_backup'))
+        snaps = QCheckBox("")
+        snaps.hide()
+        lay.addWidget(backup)
+        lay.addWidget(snaps)
+
+        def yes():
+            if self._refused('uninstall', game):         # started or got busy meanwhile
+                return
+            args = uninstall_argv(slug, has('save_backup') and backup.isChecked(),
+                                  not snaps.isHidden() and snaps.isChecked())
+            self.run(args, f"Uninstalling {name}", slug, 'task', bool(game.get('steam')))
+        m = self.open_modal(f"Uninstall {name}?", body, "Uninstall", yes, glyph=G['trash'],
+                            danger=True,
+                            text="This deletes its install folder and removes it from Steam, "
+                                 "Heroic and the app menu. Logs are kept.")
+        if snapshots_shown(game):
+            def got(data, _err):
+                n = len((data or {}).get('snapshots') or [])
+                if n and alive(snaps):
+                    snaps.setText(f"Also delete its {n} snapshot{'s' if n > 1 else ''} "
+                                  f"(they hold copies of its saves)")
+                    snaps.show()
+                    m.relayout()
+            cli_json(['--snapshots', slug, '--json'], got, 30000)
 
     def _confirmed_action(self, action, game):
         self._confirmed = True
@@ -762,6 +858,8 @@ class ActionsMixin:
                 notify_desktop(f"{job.title} failed", job.detail or "Open Nexus for "
                                "the log.")
         first = cli_args(job.argv)[:1]
+        if first == ['--gog-sync'] and self.SETTINGS not in self._lazy:
+            self.settings.gog_refresh()             # what the sync found, on its row
         if job.kind == 'install-proton' or (first and first[0].startswith('--proton')):
             self.protonpage.refresh()
             if job.state == 'done' and job.kind == 'install-proton':
@@ -811,6 +909,8 @@ def integrity_changed(job) -> bool:
 # Siblings, imported last: they import this module too, and every use
 # below is inside a method, so the cycle resolves at call time.
 from .actions import NOT_WHILE_BUSY, NOT_WHILE_PLAYING  # noqa: E402
+from .details import snapshots_shown  # noqa: E402
 from .gameinfo import is_installed, play_enabled  # noqa: E402
 from .jobs import cli_cache_clear, cli_json, Job  # noqa: E402
+from .palette_verbs import ASK, DEFAULT_PROTON  # noqa: E402
 from .widgets import notify_desktop  # noqa: E402

@@ -474,6 +474,28 @@ class Actions(unittest.TestCase):
         self.assertIn('remove-steam', desk)                    # checked toggle flips
         self.assertFalse([k for k in couch if k.startswith(('open-folder', 'tool:'))])
         self.assertIn('uninstall', couch)
+        self.assertLessEqual({'backup-saves', 'set-proton'}, set(desk))        # w-194
+        self.assertFalse({'backup-saves', 'set-proton'} & set(couch))
+
+    @linux_features
+    def test_backup_and_proton_in_maintenance(self):
+        g = {'slug': 'a', 'source': 'nexus', 'launcher': '/a'}
+        acts = {a.key: a for a in nx.game_actions(g)}
+        for key, label in (('backup-saves', "Back up saves now"),
+                           ('set-proton', "Proton version…")):
+            self.assertEqual(acts[key].label, label)
+            self.assertEqual(acts[key].sub, "Maintenance")
+            self.assertTrue(acts[key].enabled)
+        self.assertEqual(nx.action_glyph(acts['backup-saves']), nx.G['save'])
+        playing = {a.key: a.enabled for a in nx.game_actions({**g, 'playing': True})}
+        self.assertFalse(playing['backup-saves'])
+        self.assertTrue(playing['set-proton'])
+        busy = {a.key: a.enabled for a in nx.game_actions({**g, 'busy': True})}
+        self.assertFalse(busy['backup-saves'])
+        self.assertFalse(busy['set-proton'])
+        steam = [a.key for a in nx.game_actions({'slug': 's', 'source': 'steam', 'appid': 1,
+                                                 'launcher': 'steam://x'})]
+        self.assertFalse({'backup-saves', 'set-proton'} & set(steam))
 
     def test_menu_renders_every_action(self):
         g = {'slug': 's', 'source': 'steam', 'appid': 1, 'launcher': 'steam://x',
@@ -640,6 +662,24 @@ class Window(unittest.TestCase):
         self.assertFalse(w.chips['epic'].isHidden())           # still the chip in use
         w._set_chip('all')
         self.assertTrue(w.chips['epic'].isHidden())
+
+    def test_gog_sign_out_reloads_the_library(self):
+        w = self.win
+        with mock.patch.object(w, 'reload_library') as reload:
+            w.settings.library_stale.emit()
+        reload.assert_called_once_with()
+
+    def test_gog_chip_hidden_until_a_gog_game(self):
+        w = self.win
+        self.assertTrue(w.chips['gog'].isHidden())
+        gog = {'slug': 'gog-1000001', 'display_name': 'Sample Lantern', 'source': 'gog',
+               'installed': True, 'exe': '/games/lantern/Lantern.exe'}
+        w._on_library({'games': fake_games() + [gog], 'disks': []}, '')
+        self.assertFalse(w.chips['gog'].isHidden())
+        w.go(w.LIBRARY)
+        w._set_chip('gog')
+        self.assertEqual([g['slug'] for g in w._shown_games], ['gog-1000001'])
+        w._set_chip('all')
 
     def test_no_heroic_chip_without_the_feature(self):
         from nexus import features
@@ -2193,6 +2233,85 @@ class Window(unittest.TestCase):
             with mock.patch.object(nx.FRIENDS, 'public_ids', return_value={'765'}):
                 w._palette_groups()
             self.assertEqual(hub.call_count, 3)
+
+    # ---- Ctrl+K verbs (w-194) ----
+    def _verb_rows(self, p):
+        return [e for e in self._entries(p) if e.kind == 'verb']
+
+    def test_palette_verb_uninstall_opens_modal(self):
+        w = self.win
+        p = self._palette("uninstall alph")
+        self.assertIn("ACTIONS", p.headings())
+        self.assertEqual(p.current().kind, 'verb')
+        self.assertEqual(p.current().title, "Uninstall Alpha…")
+        QTest.keyClick(p.edit, Qt.Key.Key_Return)
+        self.assertFalse(p.isVisible())
+        self.assertTrue(w.modal.isVisible())
+        self.assertEqual(w.modal.primary.text(), "Uninstall")
+        w.modal.cancel()
+
+    def test_palette_verb_move_opens_target_chooser(self):
+        w = self.win
+        w._games[0]['owned_dir'] = True                          # alpha: a folder Nexus owns
+        with mock.patch.object(w, '_choose_move_target') as choose:
+            p = self._palette("move alpha")
+            self.assertEqual(p.current().title, "Move Alpha to another drive…")
+            QTest.keyClick(p.edit, Qt.Key.Key_Return)
+        choose.assert_called_once()
+        self.assertEqual(choose.call_args[0][0]['slug'], 'alpha')
+        p = self._palette("move beta")                            # Steam moves its own
+        self.assertEqual(self._verb_rows(p), [])
+
+    def test_palette_verb_shows_preview_line(self):
+        p = self._palette("backup alpha")
+        self.assertEqual(p.current().kind, 'verb')
+        self.assertFalse(p.preview.isHidden())
+        self.assertEqual(p.preview.text(), "Copy Alpha's saves into a new save backup now")
+        p.edit.clear()
+        QTest.keyClicks(p.edit, "alpha")
+        p.flush()
+        self.assertTrue(p.preview.isHidden())                     # a plain row says nothing
+
+    def test_palette_verb_not_in_recent(self):
+        w = self.win
+        before = list(w.prefs.palette_recent)
+        with mock.patch.object(w, 'run') as run:
+            p = self._palette("backup alpha")
+            QTest.keyClick(p.edit, Qt.Key.Key_Return)
+        self.assertEqual(run.call_args[0][0], ['--backup-saves', 'alpha'])
+        self.assertEqual(w.prefs.palette_recent, before)
+        self.assertEqual(p.recent, before)
+
+    @linux_features
+    def test_palette_verb_proton_runs_named_build(self):
+        w = self.win
+        asked = []
+
+        def fake(args, cb, *a, **k):
+            asked.append(args)
+            cb({'protons': [{'name': 'GE-Proton9-20'}, {'name': 'GE-Proton10-3'}]}, None)
+        with patch_gui('cli_json', fake), mock.patch.object(w, 'run') as run:
+            p = self._palette("proton ge alpha")
+            self.assertEqual(p.current().title, "Play Alpha with GE-Proton10-3")
+            self.assertEqual(p.preview.text(), "Play Alpha with GE-Proton10-3 from now on")
+            QTest.keyClick(p.edit, Qt.Key.Key_Return)
+        self.assertIn(['--list-protons', '--json'], asked)
+        self.assertEqual(run.call_args[0][0], ['--proton', 'alpha', 'GE-Proton10-3'])
+
+    def test_palette_windows_lists_only_its_verbs(self):
+        from nexus import features
+        w = self.win
+        with mock.patch.object(features, 'FEATURES', features.WINDOWS):
+            for q in ("proton", "proton alpha", "base", "base alpha"):
+                p = self._palette(q)
+                self.assertEqual([e for e in self._entries(p) if e.kind in ('verb', 'note')],
+                                 [], q)
+                p.edit.clear()
+            p = self._palette("uninstall")
+            self.assertEqual([e.title for e in self._entries(p, 'note')],
+                             ["Uninstall: type a game's name"])
+        with mock.patch.object(features, 'FEATURES', features.ALL):
+            self.assertIn('proton', w._palette_verb_words())
 
     def test_palette_hides_sources_that_are_off(self):
         w = self.win

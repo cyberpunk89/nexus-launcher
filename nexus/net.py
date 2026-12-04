@@ -89,6 +89,16 @@ def write_atomic(path: Path, data: str | bytes, *, fsync: bool = False,
         tmp.unlink(missing_ok=True)
 
 
+def write_private(path: Path, obj) -> None:
+    """`obj` as JSON only this user can read: the folder 0700, the file 0600
+    (an owner-only ACL on Windows). For tokens and personal caches. Raises
+    OSError."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    os.chmod(path.parent, 0o700)
+    write_atomic(path, json.dumps(obj), mode=0o600)
+
+
 def save_json(path: Path, obj, **dumps) -> bool:
     """Best-effort JSON cache write (write_atomic): False if it couldn't be
     written — a cache that can't be saved is never a reason to fail."""
@@ -147,17 +157,18 @@ def _open(req, timeout: float):
 
 
 def get(url: str, timeout: float = 20, headers: dict | None = None,
-        limit: int = 32 << 20) -> bytes:
+        limit: int = 32 << 20, secret: bool = False) -> bytes:
+    """The body of `url`. `secret`: the URL carries a token, so errors name
+    the host and the status only."""
     if not url.startswith('https://'):
-        raise NetError(f"refusing non-https URL: {url}")
+        raise NetError(f"refusing non-https URL: {_where(url, secret)}")
     try:
         with _open(_request(url, headers), timeout) as r:
             data = r.read(limit + 1)
-    except errors() as e:
-        raise NetError(f"{url}: {getattr(e, 'reason', e)}", getattr(e, 'code', None),
-                       retry_after(getattr(e, 'headers', None))) from None
+    except (*errors(), ValueError) as e:
+        raise _fail(url, secret, e) from None
     if len(data) > limit:
-        raise NetError(f"{url}: response larger than {limit} bytes")
+        raise NetError(f"{_where(url, secret)}: response larger than {limit} bytes")
     return data
 
 
@@ -314,36 +325,146 @@ def cached(url: str, name: str, max_age: float, refresh: bool = False,
     return data, time.time(), False
 
 
+def part_path(dest: Path) -> Path:
+    """Where a resumable download of `dest` keeps its partial bytes."""
+    return dest.with_name(f".{dest.name}.part")
+
+
+def _where(url: str, secret: bool) -> str:
+    """The URL for an error message; with `secret`, its host only (signed
+    links carry their token in the path or query)."""
+    return f"https://{_host(url) or '?host'}" if secret else url
+
+
+def _fail(url: str, secret: bool, e) -> 'NetError':
+    status = getattr(e, 'code', None)
+    if secret:          # an exception's text can quote the URL: keep only its kind
+        reason = f"HTTP {status}" if status else type(e).__name__
+    else:
+        reason = getattr(e, 'reason', e)
+    return NetError(f"{_where(url, secret)}: {reason}", status,
+                    retry_after(getattr(e, 'headers', None)))
+
+
+def _range_start(headers) -> int | None:
+    """The first byte from 'Content-Range: bytes a-b/total' (None if absent)."""
+    try:
+        first = str(headers.get('Content-Range') or '').split()[-1].partition('-')[0]
+        return int(first) if first.isdigit() else None
+    except (AttributeError, IndexError):
+        return None
+
+
+def _range_unsatisfied(headers) -> int | None:
+    """N from a 416's 'Content-Range: bytes */N' (None if absent)."""
+    try:
+        tail = str(headers.get('Content-Range') or '').rpartition('*/')[2]
+        return int(tail) if tail.isdigit() else None
+    except AttributeError:
+        return None
+
+
+def _range_total(headers) -> int:
+    """The full size from 'Content-Range: bytes a-b/total' (0 if unknown)."""
+    try:
+        tail = str(headers.get('Content-Range') or '').rpartition('/')[2]
+        return int(tail) if tail.isdigit() else 0
+    except AttributeError:
+        return 0
+
+
 def download(url: str, dest: Path, progress=None, timeout: float = 60,
-             limit: int | None = None) -> int:
+             limit: int | None = None, *, resume: bool = False, secret: bool = False,
+             expect_md5: str | None = None, headers: dict | None = None) -> int:
     """Stream `url` to `dest` (via a temp file). `progress(done, total)` is
     called as data arrives (total may be 0 if unknown). Returns bytes. With
-    `limit`, a larger response is refused."""
+    `limit`, a larger response is refused.
+
+    `resume`: partial bytes stay in part_path(dest) when the transfer fails,
+    and the next call asks for the rest with Range (a 200 reply starts over).
+    `secret`: errors name the host and status only, never the path or query.
+    `expect_md5`: the whole file's md5; a mismatch deletes it and raises.
+    `headers` go to this request only."""
     if not url.startswith('https://'):
-        raise NetError(f"refusing non-https URL: {url}")
+        raise NetError(f"refusing non-https URL: {_where(url, secret)}")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    part = _tmp_name(dest)
-    done = total = 0
+    part = part_path(dest) if resume else _tmp_name(dest)
     try:
-        with _open(_request(url), timeout) as r, open(part, 'wb') as f:
-            total = int(r.headers.get('Content-Length') or 0)
-            if limit is not None and total > limit:
-                raise NetError(f"{url}: {total} bytes is over the {limit}-byte limit")
-            while chunk := r.read(1 << 20):
-                f.write(chunk)
-                done += len(chunk)
-                if limit is not None and done > limit:
-                    raise NetError(f"{url}: response larger than {limit} bytes")
-                if progress:
-                    progress(done, total)
+        done = _fetch(url, part, progress, timeout, limit, resume, secret, headers)
     except NetError:
-        part.unlink(missing_ok=True)
+        if not resume:
+            part.unlink(missing_ok=True)
         raise
-    except (*errors(), ValueError) as e:
-        part.unlink(missing_ok=True)
-        raise NetError(f"{url}: {getattr(e, 'reason', e)}") from None
-    if total and done != total:            # cut short without an error
-        part.unlink(missing_ok=True)
-        raise NetError(f"{url}: got {done} of {total} bytes")
+    if expect_md5 is not None:
+        import hashlib
+        h = hashlib.md5()
+        with open(part, 'rb') as f:
+            while block := f.read(1 << 20):
+                h.update(block)
+        if h.hexdigest().lower() != expect_md5.lower():
+            part.unlink(missing_ok=True)
+            raise NetError(f"{_where(url, secret)}: checksum mismatch")
     platform.replace(part, dest)
     return done
+
+
+def _fetch(url, part, progress, timeout, limit, resume, secret, headers) -> int:
+    have = part.stat().st_size if resume and part.exists() else 0
+    h = dict(headers or {})
+    if have:
+        h['Range'] = f"bytes={have}-"
+    restart = False
+    try:
+        with _open(_request(url, h), timeout) as r:
+            status = getattr(r, 'status', 200)
+            if have and status == 206 and _range_start(r.headers) not in (None, have):
+                restart = True                  # not the bytes we asked for
+                done, mode, total = 0, 'wb', 0
+            elif have and status == 206:
+                total = _range_total(r.headers) or have + int(r.headers.get('Content-Length') or 0)
+                done, mode = have, 'ab'
+            else:
+                total = int(r.headers.get('Content-Length') or 0)
+                done, mode = 0, 'wb'
+            if not restart and limit is not None and total > limit:
+                raise NetError(f"{_where(url, secret)}: {total} bytes is over the {limit}-byte limit")
+            with open(part, mode) as f:
+                while not restart and (chunk := r.read(1 << 20)):
+                    f.write(chunk)
+                    done += len(chunk)
+                    if limit is not None and done > limit:
+                        raise NetError(f"{_where(url, secret)}: response larger than {limit} bytes")
+                    if progress:
+                        progress(done, total)
+    except NetError:
+        raise
+    except (*errors(), ValueError) as e:
+        if have and getattr(e, 'code', None) == 416:
+            if _range_unsatisfied(getattr(e, 'headers', None)) == have:
+                return have                             # the part already is the whole file
+            part.unlink(missing_ok=True)               # no prefix of this file
+            return _fetch(url, part, progress, timeout, limit, resume, secret, headers)
+        raise _fail(url, secret, e) from None
+    if restart:
+        part.unlink(missing_ok=True)
+        return _fetch(url, part, progress, timeout, limit, resume, secret, headers)
+    if total and done != total:            # cut short without an error
+        raise NetError(f"{_where(url, secret)}: got {done} of {total} bytes")
+    return done
+
+
+def stream(url: str, start: int, end: int, *, headers: dict | None = None,
+           timeout: float = 30, secret: bool = False) -> bytes:
+    """Bytes start..end (inclusive) of `url`, by a Range request. A server
+    that ignores Range sends the whole body; it is sliced (up to end + 1)."""
+    if not url.startswith('https://'):
+        raise NetError(f"refusing non-https URL: {_where(url, secret)}")
+    want = end - start + 1
+    try:
+        with _open(_request(url, {**(headers or {}), 'Range': f"bytes={start}-{end}"}),
+                   timeout) as r:
+            if getattr(r, 'status', 200) == 206:
+                return r.read(want)
+            return r.read(end + 1)[start:]
+    except (*errors(), ValueError) as e:
+        raise _fail(url, secret, e) from None

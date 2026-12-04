@@ -275,9 +275,12 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self.theatre_sheet.closed.connect(self._show_session)
         # Y on the desktop without Steam's on-screen keyboard: Theatre's
         # D-pad keyboard, over the desk.
+        self._proton_names, self._proton_asked = [], False        # Ctrl+K's "proton …"
         self.palette = CommandPalette(
             self.desk, self._palette_source, lambda g: action_entries(self, g),
-            late=self._palette_late, warm=self._palette_warm, busy=self._palette_busy)
+            late=self._palette_late, warm=self._palette_warm, busy=self._palette_busy,
+            verb=self._palette_verb, protons=self._palette_protons,
+            verb_words=self._palette_verb_words)
         self.palette.recent = list(self.prefs.palette_recent)
         self.palette.picked.connect(self._palette_picked)
         self.desk_search = TheatreSearch(self.desk)
@@ -596,6 +599,7 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         st.go_back_wanted.connect(self.updater.go_back)
         st.show_update(self.updater.view())
         st.sound_test_wanted.connect(self.sounds.test)
+        st.library_stale.connect(self.reload_library)
         # Sounds on: look now (QtMultimedia, outputs), so the note is there before a test.
         st.set_sound_problem(self.sounds.problem() if self.sounds.on else self.sounds.reason)
         st.set_torrent_problem(torrent_problem(self.downloads.data))   # Worth a look

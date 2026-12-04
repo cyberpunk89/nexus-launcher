@@ -1,8 +1,11 @@
 """Extra stores the library reads besides Steam and Heroic (steamlib keeps
 those). Each source is a module with a `Source`: it says whether its store is
 on this machine, lists the installed games as the same dicts steamlib.scan
-emits, and reports its own health for the Health page. A source that fails
-is logged and reported, never allowed to break the library."""
+emits, and reports its own health for the Health page. A source with an
+account (GOG) also lists the games owned but not installed (`owned()`, from
+its own cache, never the network) and launches its games (`launch(game)`).
+A source that fails is logged and reported, never allowed to break the
+library."""
 
 import logging
 from typing import Protocol
@@ -21,8 +24,8 @@ class Source(Protocol):
 
 
 def _all() -> list[Source]:
-    from . import epic
-    return [epic.Epic()]
+    from . import epic, gog
+    return [epic.Epic(), gog.Gog()]
 
 
 def sources(candidates: list[Source] | None = None) -> list[Source]:
@@ -46,3 +49,29 @@ def installed_games(candidates: list[Source] | None = None) -> list[dict]:
         except Exception:
             log.exception("source %s: reading installed games failed", s.name)
     return games
+
+
+def owned_games(candidates: list[Source] | None = None) -> list[dict]:
+    """Every available source's owned-not-installed games (sources with an
+    `owned()` only); a source that throws is logged and skipped."""
+    games = []
+    for s in sources(candidates):
+        if not hasattr(s, 'owned'):
+            continue
+        try:
+            games += s.owned()
+        except Exception:
+            log.exception("source %s: reading owned games failed", s.name)
+    return games
+
+
+def find(slug: str, candidates: list[Source] | None = None) -> 'tuple[Source, dict] | None':
+    """(source, installed game) for a source game's slug, or None."""
+    for s in sources(candidates):
+        try:
+            for g in s.installed():
+                if g.get('slug') == slug:
+                    return s, g
+        except Exception:
+            log.exception("source %s: reading installed games failed", s.name)
+    return None

@@ -1,0 +1,19 @@
+{
+ "total_count": 1,
+ "count": 1,
+ "has_private_branches": false,
+ "items": [
+  {
+   "build_id": "1111",
+   "product_id": "1000009",
+   "os": "windows",
+   "branch": null,
+   "version_name": "",
+   "tags": [],
+   "public": true,
+   "date_published": "2015-02-23T06:22:31+0000",
+   "generation": 1,
+   "link": "https://gog-cdn-fastly.gog.com/content-system/v1/manifests/1000009/windows/1111/repository.json"
+  }
+ ]
+}

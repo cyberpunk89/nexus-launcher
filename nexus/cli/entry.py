@@ -51,7 +51,8 @@ def _keep_crash(e: Exception) -> None:
 # `--uninstall ..` must not reach the folder above the install base.
 _SLUG_OPTS = {
     'uninstall': '--uninstall', 'discard_incomplete': '--discard-incomplete',
-    'restore_saves': '--restore-saves', 'check_integrity': '--check-integrity',
+    'restore_saves': '--restore-saves', 'backup_saves': '--backup-saves',
+    'check_integrity': '--check-integrity',
     'launch': '--launch', 'stop': '--stop', 'steam': '--steam', 'remove_steam': '--remove-steam',
     'heroic': '--heroic', 'remove_heroic': '--remove-heroic',
     'refetch_art': '--refetch-art', 'repair_launchers': '--repair-launchers',
@@ -190,6 +191,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--restore-saves', metavar='SLUG', dest='restore_saves',
                         help="Re-copy a managed game's most recent save backup into its "
                              "current prefix and exit")
+    parser.add_argument('--backup-saves', metavar='SLUG', dest='backup_saves',
+                        help="Copy a managed game's save files into a new save backup "
+                             "now (what --restore-saves puts back) and exit")
     parser.add_argument('--check-integrity', metavar='SLUG', dest='check_integrity',
                         help="Hash a managed game's installed files against a saved "
                              "baseline (creating one on first run) to catch corruption, "
@@ -644,6 +648,22 @@ def build_parser() -> argparse.ArgumentParser:
                     help="With --friends: refresh only who is playing what (names and "
                          "presence, at most once a minute); the friends list and owned "
                          "games stay as cached")
+    g10 = parser.add_argument_group('Stores')
+    g10.add_argument('--gog-sign-in', action='store_true', dest='gog_sign_in',
+                     help="Sign in to GOG: open the address --gog-sign-in-url prints, sign in, "
+                          "then paste the address GOG's page ends on (or its code) on stdin; "
+                          "never as an argument")
+    g10.add_argument('--gog-sign-in-url', action='store_true', dest='gog_sign_in_url',
+                     help="Print GOG's sign-in page address")
+    g10.add_argument('--gog-sign-out', action='store_true', dest='gog_sign_out',
+                     help='Forget the GOG sign-in and its game list')
+    g10.add_argument('--gog-sync', action='store_true', dest='gog_sync',
+                     help='Read the games your GOG account owns (shown with Show owned)')
+    g10.add_argument('--gog-status', action='store_true', dest='gog_status',
+                     help='Whether GOG is signed in, how many games and when they were read; '
+                          'never asks GOG')
+    g10.add_argument('--store-install', metavar='STORE:ID', dest='store_install',
+                     help="Internal (used by the app): install a store game (gog:<id>)")
     g8 = parser.add_argument_group('bug reports')
     g8.add_argument('--report-pending', action='store_true', dest='report_pending',
                     help='List the crash reports waiting to be reported (a native crash '
@@ -776,6 +796,35 @@ def _cmd_restore_saves(args, install_base):
         print(f"Kept the current saves ({before[1]} file(s)) in {before[0]}")
     n, failed = restore_prefix_saves(args.restore_saves, Path(entry['wine_prefix']))
     print(f"Restored {n} save file(s) from {latest.name} into {entry['wine_prefix']}")
+    if failed:
+        _report_failed_copies(failed, "save file(s)")
+        sys.exit(1)
+    sys.exit(0)
+
+
+def _cmd_backup_saves(args, install_base):
+    """--backup-saves SLUG: a save backup now (w-194), as --uninstall
+    --save-backup takes one: from the Wine prefix, or on a native Windows
+    install where the Ludusavi manifest says."""
+    slug = args.backup_saves
+    entry = registry_get(slug)
+    if entry and entry.get('platform') == 'windows':
+        save_entry, why = manifest_save_entry(entry)
+        if save_entry is None:
+            print(f"{why}. Nothing was backed up.", file=sys.stderr)
+            sys.exit(1)
+        game_dir = Path(entry.get('install_dir') or Path(entry['exe']).parent)
+        result = backup_manifest_saves(slug, game_dir, save_entry)
+    elif entry and entry.get('wine_prefix'):
+        result = backup_prefix_saves(slug, Path(entry['wine_prefix']))
+    else:
+        print(f"'{slug}' is not a managed game with a prefix", file=sys.stderr)
+        sys.exit(1)
+    if not result:
+        print(f"No save files found for '{slug}'. Nothing was backed up.")
+        sys.exit(1)
+    backup_dir, count, failed = result
+    print(f"Backed up {count} save file(s) to {backup_dir}")
     if failed:
         _report_failed_copies(failed, "save file(s)")
         sys.exit(1)
@@ -1003,6 +1052,7 @@ COMMANDS = (
      lambda a, base: cmd_uninstall(base, a.uninstall, yes=a.yes, save_backup=a.save_backup,
                                     remove_snapshots=a.remove_snapshots)),
     ('restore_saves', _cmd_restore_saves),
+    ('backup_saves', _cmd_backup_saves),
     ('check_integrity',
      lambda a, base: cmd_check_integrity(a.check_integrity, rebaseline=a.rebaseline)),
     ('clean_orphan', lambda a, base: cmd_clean_orphan_compatdata(base, a.clean_orphan, yes=a.yes)),
@@ -1055,6 +1105,12 @@ COMMANDS = (
     ('freebies', lambda a, base: cmd_freebies(a.refresh, a.json)),
     ('gamedb_lookup', _cmd_gamedb_lookup),
     ('friends', lambda a, base: cmd_friends(a.refresh, a.json, a.presence)),
+    ('gog_sign_in', lambda a, base: cmd_gog_sign_in(a.json)),
+    ('gog_sign_in_url', lambda a, base: cmd_gog_sign_in_url(a.json)),
+    ('gog_sign_out', lambda a, base: cmd_gog_sign_out(a.json)),
+    ('gog_sync', lambda a, base: cmd_gog_sync(a.json)),
+    ('gog_status', lambda a, base: cmd_gog_status(a.json)),
+    ('store_install', lambda a, base: cmd_store_install(a, base)),
     ('gamedb_sync', _cmd_gamedb_sync),
     ('gamedb_delete_sessions', _cmd_gamedb_delete_sessions),
     ('protondb', lambda a, base: cmd_protondb(a.protondb, a.refresh, a.json)),
@@ -1213,6 +1269,9 @@ from .running import (cmd_bench_results, cmd_benchmark, cmd_open_url, cmd_pause,
 from .sgdb import (cmd_art_variants, cmd_fill_art, cmd_folder_cover, cmd_set_art, cmd_set_sgdb,
     cmd_sgdb_search, SGDB_KINDS)  # noqa: E402
 from .steam import set_steam_account_pin  # noqa: E402
+from .stores import (cmd_gog_sign_in, cmd_gog_sign_in_url, cmd_gog_sign_out,
+    cmd_gog_status, cmd_gog_sync)  # noqa: E402
+from .storeinstall import cmd_store_install  # noqa: E402
 from .integrity import cmd_check_integrity  # noqa: E402
 from .savedata import (_report_failed_copies, backup_manifest_saves, backup_prefix_saves,
     is_manifest_backup, latest_save_backup, manifest_save_entry, PRE_RESTORE,

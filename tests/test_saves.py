@@ -15,7 +15,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
 from nexus import net, saves  # noqa: E402
-from nexus.cli import savedata  # noqa: E402
+from nexus.cli import entry, savedata  # noqa: E402
 
 MANIFEST = '''---
 "! Bastard Gold !":
@@ -192,6 +192,51 @@ class BackupRestore(unittest.TestCase):
     def test_restore_ignores_a_prefix_backup(self):
         self.put(self.t / 'saves' / 'hk' / '20260101-000000' / 'drive_c' / 'x.sav')
         self.assertIsNone(savedata.restore_manifest_saves('hk'))
+
+
+class BackupNow(unittest.TestCase):
+    """--backup-saves SLUG: a save backup now, without uninstalling (w-194)."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.t = Path(tmp.name)
+        self.game = self.t / 'Games' / 'demo'
+        for p in (mock.patch.object(savedata, 'SAVES_DIR', self.t / 'saves'),
+                  mock.patch.object(entry, 'registry_get', lambda slug: {
+                      'slug': slug, 'wine_prefix': str(self.game)})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def run_cli(self):
+        import contextlib
+        import io
+        args = entry.build_parser().parse_args(['--backup-saves', 'demo'])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out), \
+                self.assertRaises(SystemExit) as cm:
+            entry._cmd_backup_saves(args, self.t / 'Games')
+        return cm.exception.code or 0, out.getvalue()
+
+    def test_prefix_saves_copied_to_new_backup(self):
+        sav = self.game / 'pfx' / 'drive_c' / 'users' / 'steamuser' / 'Documents' / 'My Games' \
+            / 'Demo' / 'slot1.sav'
+        sav.parent.mkdir(parents=True)
+        sav.write_text('level 7')
+        code, out = self.run_cli()
+        self.assertEqual(code, 0, out)
+        self.assertIn('Backed up 1 save file(s)', out)
+        backup = savedata.latest_save_backup('demo')
+        self.assertIsNotNone(backup)
+        self.assertFalse(backup.name.endswith(savedata.PRE_RESTORE))
+        self.assertEqual([f.read_text() for f in backup.rglob('*.sav')], ['level 7'])
+
+    def test_nothing_found_exits_1(self):
+        (self.game / 'pfx' / 'drive_c').mkdir(parents=True)
+        code, out = self.run_cli()
+        self.assertEqual(code, 1)
+        self.assertIn('No save files found', out)
+        self.assertIsNone(savedata.latest_save_backup('demo'))
 
 
 if __name__ == '__main__':

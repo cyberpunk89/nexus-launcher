@@ -6,6 +6,8 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import QAbstractScrollArea, QApplication, QScrollBar, QWidget
 
+from nexus.features import has
+
 
 class NavigationMixin:
     """Part of MainWindow (nexus/gui/window.py), which mixes it in; `self` is
@@ -52,6 +54,7 @@ class NavigationMixin:
         sheet = self._open_sheet()
         if sheet is not None:
             sheet.close_sheet()
+        self._proton_asked = False                   # builds may have come or gone since
         self.palette.open(game)
 
     def _palette_picked(self, key: str):
@@ -105,6 +108,37 @@ class NavigationMixin:
         """Deals or News loaded: an open palette lists them now."""
         if self.palette.isVisible():
             self.palette.reload()
+
+    def _palette_verb(self, key: str, game: dict, arg=None):
+        """A Ctrl+K verb row (w-194): the game menu's own action, with its
+        busy / playing gates and toasts."""
+        self.on_game_action(key, self.game(game['slug']) or game, arg)
+
+    def _palette_verb_words(self) -> frozenset:
+        """The Ctrl+K verbs this machine offers: those with an action the
+        game menu can show here (no proton or base on Windows)."""
+        return frozenset(w for w, keys in palette_verbs.VERBS.items()
+                         if any(_supported(k) for k in keys))
+
+    def _palette_protons(self) -> list:
+        """Installed Proton builds, for "proton ge 10 hades": asked once per
+        opening (the answer is kept 5 minutes); an open palette fills again
+        when the names arrive."""
+        if not has('proton'):
+            return []
+        if not self._proton_asked:
+            self._proton_asked = True
+            cli_json(['--list-protons', '--json'], self._palette_protons_got, 20000, ttl=300)
+        return self._proton_names
+
+    def _palette_protons_got(self, data, _err):
+        if not alive(self):
+            return
+        names = [p['name'] for p in (data or {}).get('protons') or [] if p.get('name')]
+        if names != self._proton_names:
+            self._proton_names = names
+            if self.palette.isVisible():
+                self.palette.reload()
 
     def _palette_wish(self, item: dict):
         self.go(self.DEALS)
@@ -508,7 +542,11 @@ def _hidden_between(w, top) -> bool:
 # Siblings, imported last: they import this module too, and every use
 # below is inside a method, so the cycle resolves at call time.
 from .. import categories  # noqa: E402
+from . import palette_verbs  # noqa: E402
+from .actions import _supported  # noqa: E402
+from .common import alive  # noqa: E402
 from .gameinfo import is_installed  # noqa: E402
+from .jobs import cli_json  # noqa: E402
 from .palette import (category_entries, deal_entries, game_entries, news_entries,  # noqa: E402
     page_entries, setting_entries)
 from .input import focus_and_reveal  # noqa: E402

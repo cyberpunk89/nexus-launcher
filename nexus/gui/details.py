@@ -1562,8 +1562,7 @@ class DetailsPanel(QFrame):
         self._refresh_info(force=done_job)
         if not same:
             self._load_tips()
-        self.snap_box.setVisible(has('btrfs') and self.game.get('source', 'nexus') == 'nexus'
-                                 and bool(self.game.get('owned_dir')))
+        self.snap_box.setVisible(snapshots_shown(self.game))
         if self.sec_files.is_open and not self.snap_box.isHidden():
             self._load_snapshots(force=not same)
         if not same:
@@ -2356,6 +2355,13 @@ class DetailsPanel(QFrame):
             args.append('--remove-snapshots')
         self._emit(args, "Uninstalling", bool(self.game.get('steam')))
 
+
+
+def snapshots_shown(game: dict) -> bool:
+    """Whether a game has a Snapshots section (and uninstall offers to
+    delete its snapshots): a repack in a folder Nexus owns, on btrfs."""
+    return has('btrfs') and game.get('source', 'nexus') == 'nexus' \
+        and bool(game.get('owned_dir'))
 
 
 def _hide_row(row):

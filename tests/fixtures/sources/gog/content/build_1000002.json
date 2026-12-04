@@ -1,0 +1,63 @@
+{
+ "version": 2,
+ "baseProductId": "1000002",
+ "platform": "windows",
+ "buildId": "4444",
+ "installDirectory": "Sample Bento",
+ "scriptInterpreter": true,
+ "tags": [],
+ "clientId": "1000000000000000",
+ "clientSecret": "fake-client-secret",
+ "products": [
+  {
+   "name": "Sample Bento",
+   "productId": "1000002",
+   "temp_executable": "",
+   "temp_arguments": ""
+  }
+ ],
+ "dependencies": [
+  "MSVC2022",
+  "DirectX"
+ ],
+ "depots": [
+  {
+   "size": 3000,
+   "compressedSize": 1800,
+   "productId": "1000002",
+   "languages": [
+    "en-US"
+   ],
+   "manifest": "10101010101010101010101010101010"
+  },
+  {
+   "size": 22,
+   "compressedSize": 20,
+   "productId": "1000002",
+   "languages": [
+    "en-US"
+   ],
+   "isGogDepot": true,
+   "manifest": "11111111111111111111111111111111"
+  },
+  {
+   "size": 30,
+   "compressedSize": 25,
+   "productId": "1000002",
+   "languages": [
+    "*"
+   ],
+   "manifest": "12121212121212121212121212121212"
+  }
+ ],
+ "offlineDepot": {
+  "size": 1371,
+  "compressedSize": 446,
+  "productId": "1000002",
+  "languages": [
+   "*"
+  ],
+  "isGogDepot": true,
+  "manifest": "13131313131313131313131313131313"
+ }
+}
