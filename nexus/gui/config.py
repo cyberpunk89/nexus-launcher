@@ -4,6 +4,7 @@ import json
 import re
 
 from nexus import gamedb, net, platform
+from nexus.cfgvalue import as_bool
 
 from .common import CONFIG_PATH
 
@@ -31,9 +32,10 @@ def load_config() -> dict:
            'desktop': True, 'heroic': True, 'proton': None, 'news': True,
            'heroic_proton': None, 'install_base': None,
            'scan_dir': None, 'scan_dirs': [], 'unattended': True, 'trash_repack': False,
+           'install_unpack': 'run',
            'runner': 'auto', 'repacks': True, 'report_relay': True, 'stats_count': None,
            'queue_reorder': True, 'slow_while_playing': False, 'import_steam_log': True,
-           'ledger': True,
+           'ledger': True, 'prefer_native': True,
            'error': None}
     try:
         data = _read_config_toml()
@@ -53,6 +55,8 @@ def load_config() -> dict:
     cfg['scan_dirs'] = [str(d) for d in dirs] if isinstance(dirs, list) else [str(dirs)]
     cfg['unattended'] = data.get('install', {}).get('unattended', True) is not False
     cfg['trash_repack'] = data.get('install', {}).get('trash_repack', False) is True
+    cfg['install_unpack'] = ('extract' if data.get('install', {}).get('unpack') == 'extract'
+                             else 'run')
     cfg['runner'] = (data.get('runner', {}).get('backend') or 'auto').lower()
     cfg['proton'] = data.get('runner', {}).get('proton') or None
     cfg['news'] = data.get('news', {}).get('enabled', True) is not False
@@ -93,6 +97,8 @@ def load_config() -> dict:
     hi = data.get('history') if isinstance(data.get('history'), dict) else {}
     cfg['import_steam_log'] = hi.get('import_steam_log', True) is not False
     cfg['ledger'] = hi.get('ledger', True) is not False
+    gg = data.get('gog') if isinstance(data.get('gog'), dict) else {}
+    cfg['prefer_native'] = as_bool(gg.get('prefer_native', True))     # w-209
     al = data.get('alerts', {}) if isinstance(data.get('alerts'), dict) else {}
     for k in ('atl', 'fitgirl', 'repack_updates', 'proton'):
         cfg[f'alerts_{k}'] = al.get(k, True) is not False

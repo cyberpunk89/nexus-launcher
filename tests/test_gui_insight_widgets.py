@@ -450,7 +450,7 @@ class Heatmap(WidgetCase):
 
     def test_hover_shows_the_card_beside_the_cell_inside_the_window(self):
         day, data = self._detail()
-        with mock.patch('nexus.gui.art.MOTION', False):
+        with mock.patch('nexus.gui.motion.MOTION', False):
             host, g = self._host(data)
             before = set(QApplication.topLevelWidgets())
             self._hover(g, day)
@@ -467,7 +467,7 @@ class Heatmap(WidgetCase):
 
     def test_card_flips_left_at_the_right_edge_and_moves_up_at_the_bottom(self):
         day, data = self._detail()
-        with mock.patch('nexus.gui.art.MOTION', False):
+        with mock.patch('nexus.gui.motion.MOTION', False):
             host, g = self._host(data, width=520)
             g.resize(500, g.height())
             QApplication.processEvents()
@@ -486,7 +486,7 @@ class Heatmap(WidgetCase):
 
     def test_empty_day_shows_one_line(self):
         day, data = self._detail()
-        with mock.patch('nexus.gui.art.MOTION', False):
+        with mock.patch('nexus.gui.motion.MOTION', False):
             host, g = self._host(data)
             self._hover(g, TODAY - timedelta(days=8))
             self.assertTrue(g.card.isVisible())
@@ -500,7 +500,7 @@ class Heatmap(WidgetCase):
 
     def test_leaving_the_grid_hides_the_card(self):
         day, data = self._detail()
-        with mock.patch('nexus.gui.art.MOTION', False):
+        with mock.patch('nexus.gui.motion.MOTION', False):
             host, g = self._host(data)
             self._hover(g, day)
             self.assertTrue(g.card.isVisible())
@@ -510,11 +510,11 @@ class Heatmap(WidgetCase):
     def test_motion_off_has_no_delay_motion_on_waits(self):
         day, data = self._detail()
         host, g = self._host(data)
-        with mock.patch('nexus.gui.art.MOTION', False):
+        with mock.patch('nexus.gui.motion.MOTION', False):
             self._hover(g, day)
             self.assertTrue(g.card.isVisible())
             g.leaveEvent(None)
-        with mock.patch('nexus.gui.art.MOTION', True):
+        with mock.patch('nexus.gui.motion.MOTION', True):
             self._hover(g, day)
             self.assertFalse(g.card.isVisible())            # after the short delay
             self.assertTrue(g.show_timer.isActive())
@@ -527,7 +527,7 @@ class Heatmap(WidgetCase):
 
     def test_moving_between_cells_moves_the_card_at_once(self):
         day, data = self._detail()
-        with mock.patch('nexus.gui.art.MOTION', True):
+        with mock.patch('nexus.gui.motion.MOTION', True):
             host, g = self._host(data)
             g._show_card(day)
             other = TODAY - timedelta(days=9)
@@ -537,7 +537,7 @@ class Heatmap(WidgetCase):
 
     def test_accessible_text_is_the_card_text(self):
         day, data = self._detail()
-        with mock.patch('nexus.gui.art.MOTION', False):
+        with mock.patch('nexus.gui.motion.MOTION', False):
             host, g = self._host(data)
             self._hover(g, day)
             self.assertEqual(g.card.accessibleDescription(), g.card_text(day).text())
@@ -561,7 +561,7 @@ class Heatmap(WidgetCase):
         self.assertEqual(DC.DayCard.initial("  ?!x"), "X")
         self.addCleanup(nx.apply_appearance, nx.APPEARANCE_DEFAULT)
         for theme in ('forest', 'dawn'):
-            with self.subTest(theme=theme), mock.patch('nexus.gui.art.MOTION', False):
+            with self.subTest(theme=theme), mock.patch('nexus.gui.motion.MOTION', False):
                 nx.apply_appearance({'theme': theme})
                 host, g = self._host(data)
                 self._hover(g, day)
@@ -584,7 +584,7 @@ class Heatmap(WidgetCase):
 
     def test_tab_lands_on_today_and_shows_its_card(self):
         day, data = self._detail()
-        with mock.patch('nexus.gui.art.MOTION', True):       # the keyboard shows it at once
+        with mock.patch('nexus.gui.motion.MOTION', True):       # the keyboard shows it at once
             host, g = self._host(data)
             self._focus(g)
             self.assertEqual(g.hovered, TODAY)
@@ -593,7 +593,7 @@ class Heatmap(WidgetCase):
 
     def test_mouse_focus_keeps_the_hovered_day(self):
         day, data = self._detail()
-        with mock.patch('nexus.gui.art.MOTION', False):
+        with mock.patch('nexus.gui.motion.MOTION', False):
             host, g = self._host(data)
             self._hover(g, day)
             self._focus(g, Qt.FocusReason.MouseFocusReason)
@@ -601,7 +601,7 @@ class Heatmap(WidgetCase):
 
     def test_arrows_move_a_week_or_a_day_and_the_card_follows(self):
         day, data = self._detail()
-        with mock.patch('nexus.gui.art.MOTION', False):
+        with mock.patch('nexus.gui.motion.MOTION', False):
             host, g = self._host(data)
             self._focus(g)
             self._key(g, Qt.Key.Key_Left)
@@ -619,7 +619,7 @@ class Heatmap(WidgetCase):
 
     def test_home_and_end_jump_to_the_first_and_last_week(self):
         day, data = self._detail()
-        with mock.patch('nexus.gui.art.MOTION', False):
+        with mock.patch('nexus.gui.motion.MOTION', False):
             host, g = self._host(data)
             self._focus(g)
             self._key(g, Qt.Key.Key_Left)
@@ -636,7 +636,7 @@ class Heatmap(WidgetCase):
 
     def test_focus_ring_follows_the_cell_and_goes_with_focus(self):
         day, data = self._detail()
-        with mock.patch('nexus.gui.art.MOTION', False):
+        with mock.patch('nexus.gui.motion.MOTION', False):
             host, g = self._host(data)
             self.assertFalse(g.keyboard)
             self._focus(g)
@@ -649,7 +649,7 @@ class Heatmap(WidgetCase):
 
     def test_mouse_leaving_keeps_the_keyboard_cell(self):
         day, data = self._detail()
-        with mock.patch('nexus.gui.art.MOTION', False):
+        with mock.patch('nexus.gui.motion.MOTION', False):
             host, g = self._host(data)
             self._focus(g)
             g.leaveEvent(None)
@@ -658,7 +658,7 @@ class Heatmap(WidgetCase):
 
     def test_enter_asks_for_the_day_and_escape_asks_to_leave(self):
         day, data = self._detail()
-        with mock.patch('nexus.gui.art.MOTION', False):
+        with mock.patch('nexus.gui.motion.MOTION', False):
             host, g = self._host(data)
             got, left = [], []
             g.activated.connect(got.append)
@@ -682,7 +682,7 @@ class Heatmap(WidgetCase):
 
     def test_enter_opens_the_one_game_or_play_history(self):
         day, data = self._detail()
-        with mock.patch('nexus.gui.art.MOTION', False):
+        with mock.patch('nexus.gui.motion.MOTION', False):
             host, g = self._host(data)
             w = host.layout().itemAt(0).widget()
             pages = []
@@ -706,7 +706,7 @@ class Heatmap(WidgetCase):
 
     def test_escape_returns_focus_to_open(self):
         day, data = self._detail()
-        with mock.patch('nexus.gui.art.MOTION', False):
+        with mock.patch('nexus.gui.motion.MOTION', False):
             host, g = self._host(data)
             w = host.layout().itemAt(0).widget()
             focused = []

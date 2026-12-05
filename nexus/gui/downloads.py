@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QFrame, QHBox
 
 from nexus import pipeline
 
+from . import motion
 from .fmt import fmt_bytes, fmt_eta, fmt_home, steam_install_text
 from .theme import FS, G, P, scaled, SP
 
@@ -139,9 +140,28 @@ IN_LIBRARY = {'text': "In your library", 'primary': None, 'chip': None, 'actions
               'moving': False, 'frac': None}
 
 
+def store_moving(cards) -> list:
+    """The store installs' cards still on their way (or queued)."""
+    from .pipeline_view import MOVING
+    return [c for c in cards or () if c.get('store') and c.get('state') in (*MOVING, 'waiting')]
+
+
+def torrent_cards(cards) -> list:
+    """The cards of torrents (what Deals and the Install page follow)."""
+    return [c for c in cards or () if c.get('hash')]
+
+
 READY_HOURS = pipeline.READY_HOURS   # a finished download or install stays a row
 PRIMARY_LABELS = {'install': "Install", 'play': "Play", 'pause': "Pause", 'resume': "Resume",
-                  'retry': "Retry", 'show': "Show game", 'room': "Make room…"}
+                  'retry': "Retry", 'show': "Show game", 'room': "Make room…", 'stop': "Stop"}
+
+
+def row_label(r: dict) -> str:
+    """The words for a Theatre Downloads row's A: its primary action's, with
+    a store card's Retry saying "Resume" as on the Downloads page."""
+    if r.get('kind') == 'card' and r.get('primary') == 'retry' and (r.get('ref') or {}).get('store'):
+        return "Resume"
+    return PRIMARY_LABELS.get(r.get('primary'), "Options")
 
 
 def _card_row(c: dict, games_by_slug: dict) -> tuple:
@@ -154,6 +174,8 @@ def _card_row(c: dict, games_by_slug: dict) -> tuple:
         has_game = c.get('slug') in games_by_slug
         return 'ready', 'play' if has_game else 'show', "Ready", state, False
     big = f"{float(ov):.0%}" if ov is not None else "Updating"
+    if c.get('store') and st != 'failed':           # a store install: Stop, no Pause
+        return 'queue' if st == 'waiting' else 'progress', 'stop', big, state, False
     if st == 'downloaded':
         return 'ready', 'install', big, state, False
     if st == 'failed':                  # refused for space (w-192): make room first
@@ -183,13 +205,17 @@ def theatre_rows(torrents: list, jobs: list, games: list, ready_at: dict, now: f
     Downloads page's pipeline cards, w-94) turn a torrent they cover into one
     row of kind 'card' with its stage `track` (ref is the card), and drop the
     install job that card shows and the ready game its Ready card shows;
-    without them the rows are as they always were."""
+    without them the rows are as they always were. A store install's card
+    (no torrent) is a row the same way, keyed by its card key; its job is
+    the one whose argv names its spec (STORE:ID)."""
     rows: list[dict] = []
     by_slug = {g.get('slug'): g for g in games}
-    by_hash = {c.get('hash'): c for c in cards or () if c.get('hash')
-               and not (c.get('state') == 'ready' and pipeline._after(
-                   (by_slug.get(c.get('slug')) or {}).get('last_played'), c.get('installed_at')))}
-    ready_cards = {c.get('slug') for c in by_hash.values()
+    by_key = {c['key']: c for c in cards or () if c.get('key')
+              and not (c.get('state') == 'ready' and pipeline._after(
+                  (by_slug.get(c.get('slug')) or {}).get('last_played'), c.get('installed_at')))}
+    by_hash = {c['hash']: c for c in by_key.values() if c.get('hash')}
+    covers = {c.get('hash') or c.get('spec') for c in by_key.values()} - {None}
+    ready_cards = {c.get('slug') for c in by_key.values()
                    if c.get('state') == 'ready' and c.get('slug')}
 
     def row(group, key, kind, title, state, big, frac=None, paused=False, primary=None,
@@ -208,10 +234,11 @@ def theatre_rows(torrents: list, jobs: list, games: list, ready_at: dict, now: f
         row('ready', f'game:{slug}', 'game', g.get('display_name') or slug,
             "Installed · ready to play", "Ready", 1.0, primary='play', slug=slug, ref=g)
     installing = {j.slug for j in jobs if j.kind == 'install' and j.active}
-    for c in by_hash.values():
+    for c in by_key.values():
         group, primary, big, state, paused = _card_row(c, by_slug)
-        row(group, f"torrent:{c['hash']}", 'card', c.get('title') or str(c['hash'])[:12], state,
-            big, c.get('overall'), paused=paused, primary=primary, slug=c.get('slug'), ref=c)
+        row(group, c['key'], 'card', c.get('title') or str(c.get('hash') or c['key'])[:12],
+            state, big, c.get('overall'), paused=paused, primary=primary, slug=c.get('slug'),
+            ref=c)
         rows[-1]['track'] = c.get('track') or []
     for r in torrents:
         if not r.get('tracked') or r.get('gone') or r.get('installed') \
@@ -238,7 +265,7 @@ def theatre_rows(torrents: list, jobs: list, games: list, ready_at: dict, now: f
                 primary='pause', ref=r)
     waiting = [j for j in jobs if j.kind == 'install' and j.state == 'queued']
     for j in jobs:
-        if j.kind != 'install' or any(h in j.argv for h in by_hash):
+        if j.kind != 'install' or any(h in j.argv for h in covers):
             continue
         key = f'job:{id(j)}'
         title = j.name or j.title
@@ -266,6 +293,8 @@ def theatre_rows(torrents: list, jobs: list, games: list, ready_at: dict, now: f
             text, f"{int(frac * 100)}%" if frac is not None else text,
             frac, primary='show', slug=g['slug'], ref=g)
     rows.sort(key=lambda r: ('ready', 'progress', 'queue').index(r['group']))
+    for r in rows:
+        r['label'] = row_label(r)
     return rows
 
 
@@ -472,7 +501,7 @@ class DownloadsPage(QWidget):
         elay.addWidget(self.empty2, 0, Qt.AlignmentFlag.AlignHCenter)
         self.empty2.setVisible(False)
         elay.addStretch()
-        outer.addWidget(self.empty_host, 1)
+        self.outer = outer
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -529,6 +558,9 @@ class DownloadsPage(QWidget):
         self.list.addStretch()
         self.scroll.setWidget(host)
         outer.addWidget(self.scroll, 1)
+        # Under the list: a store install's cards show above "Connect your
+        # torrent client" when both do.
+        outer.addWidget(self.empty_host, 1)
         self.set_data({})
         self.scroll.viewport().installEventFilter(self)     # last (w-98)
 
@@ -567,7 +599,7 @@ class DownloadsPage(QWidget):
             self.row_action.emit(action, r)
 
     def _card_act(self, action, c):
-        if action in ('pause', 'resume'):
+        if action in ('pause', 'resume') and c.get('hash'):
             self.control.emit(action, [c['hash']], False)
         else:
             self.card_action.emit(action, c)
@@ -639,11 +671,12 @@ class DownloadsPage(QWidget):
         info = d.get('client') or {}
         rows = d.get('torrents') or []
         ok = bool(d) and not err
-        self.addbox.setVisible(ok)
+        no_client = bool(d.get('no_client'))            # repack features off: store installs
+        self.addbox.setVisible(ok and not no_client)
         self.btn_pause_all.setVisible(ok and any(r.get('state') not in ('paused', None)
                                                  for r in rows if not r.get('gone')))
         self.btn_resume_all.setVisible(ok and any(r.get('state') == 'paused' for r in rows))
-        if ok:
+        if ok and not no_client:
             self.status.setText(f"{info.get('client', '')} {info.get('version', '')}".strip()
                                 + f" · ↓ {fmt_bytes(info.get('down') or 0)}/s"
                                 + f" · ↑ {fmt_bytes(info.get('up') or 0)}/s")
@@ -655,6 +688,10 @@ class DownloadsPage(QWidget):
         self.empty2.setVisible(False)
         if not d:
             self.empty.set("Loading…", "", G['download'])
+            self.empty.button.setVisible(False)
+        elif no_client:
+            self.empty.set("Nothing downloading", "Games you install from GOG show here, from "
+                           "the download to Play.", G['download'], 'muted')
             self.empty.button.setVisible(False)
         elif not self.configured():
             if self._detected:
@@ -707,6 +744,7 @@ class DownloadsPage(QWidget):
         now = time.time()
         by_hash = {r.get('hash'): r for r in rows}
         games = {c['key']: self.game_of(c) for c in cards}
+        hashes = {c['key']: c.get('hash') for c in cards}
         played = {c.get('slug'): (games[c['key']] or {}).get('last_played') for c in cards}
         secs = pipeline.sections(cards, rows, played)
         # Clear pressed: hidden until the poll shows the mark (or the row left).
@@ -726,9 +764,10 @@ class DownloadsPage(QWidget):
                 self.list.insertWidget(0, w)
                 w.set_narrow(narrow)
             w.reorder = self.reorder
-            w.set(c, by_hash.get(c['hash']), stalled=c['hash'] in stuck,
+            h = hashes[c['key']]                        # None: a store install's card
+            w.set(c, by_hash.get(h) if h else None, stalled=bool(h) and h in stuck,
                   has_log=c['state'] == 'failed' and self.job_of(c) is not None,
-                  game=games[c['key']], client=client)
+                  game=games[c['key']], client=client if h else '')
             w.sample(c, now)
         n_prog, n_ready = len(secs['progress']), len(secs['ready'])
         self.kick_progress.setText(f"IN PROGRESS · {n_prog}")
@@ -779,7 +818,11 @@ class DownloadsPage(QWidget):
         self._filter_other()
         has = bool(shown or done or other)
         self.scroll.setVisible(has)
-        self.empty_host.setVisible(not has)
+        # No client, or it can't be reached: said under a store install's cards too.
+        problem = bool(d) and not d.get('no_client') and (
+            not self.configured() or bool(d.get('error')))
+        self.empty_host.setVisible(not has or problem)
+        self.outer.setStretchFactor(self.empty_host, 0 if has else 1)
         self._sync_shimmer()
 
     # ---- motion ----
@@ -789,7 +832,7 @@ class DownloadsPage(QWidget):
     def _sync_shimmer(self):
         """One page timer repaints the moving tracks: only with motion on,
         the page on screen and something moving."""
-        on = art.MOTION and self._on_screen() and bool(self._moving())
+        on = motion.on() and self._on_screen() and bool(self._moving())
         if on and not self._shimmer.isActive():
             self._shimmer.start()
         elif not on and self._shimmer.isActive():
@@ -834,8 +877,14 @@ class DownloadsPage(QWidget):
         return False
 
     def active_count(self) -> int:
+        """Downloads on their way: the client's running torrents and the
+        store installs that move (or wait for their turn)."""
         return sum(1 for r in self.data.get('torrents') or []
-                   if not r.get('done') and not r.get('gone') and r.get('state') != 'paused')
+                   if not r.get('done') and not r.get('gone') and r.get('state') != 'paused') \
+            + len(store_moving(self.data.get('pipeline')))
+
+    def store_cards(self) -> list:
+        return [c for c in self.data.get('pipeline') or [] if c.get('store')]
 
 
 # Siblings, imported last: they import this module too, and every use

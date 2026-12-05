@@ -1756,3 +1756,83 @@ class MenuShape(unittest.TestCase):
 def tearDownModule():
     if nx is not None:
         check_no_leaked_windows()
+
+
+@unittest.skipIf(nx is None, "PyQt6 not available")
+class MotionOverlays(unittest.TestCase):
+    """w-219: overlays fade in and out; focus and state never wait for it."""
+    setUpClass = classmethod(Behaviour.setUpClass.__func__)
+    tearDownClass = classmethod(Behaviour.tearDownClass.__func__)
+
+    def setUp(self):
+        self.win._on_library({'games': fake_games(), 'disks': []}, '')
+        self.win.activateWindow()
+        QApplication.processEvents()
+        from nexus.gui import motion
+        p = mock.patch.object(motion, 'MOTION', True)
+        p.start()
+        self.addCleanup(p.stop)
+        self.clear()
+
+    def tearDown(self):
+        stop_leftovers(self.win.jobs)
+        self.win.modal.cancel()
+        self.win.sheet.close_sheet()
+        self.win.filter_pop.close_popover()
+        self.win.palette.close_palette()
+        self.clear()
+
+    def clear(self):
+        for g in self.ghosts():
+            g.finish()
+        self.assertEqual(self.ghosts(), [])
+
+    def ghosts(self):
+        from nexus.gui import motion
+        QApplication.sendPostedEvents(None, 52)         # DeferredDelete
+        return self.win.findChildren(motion._Ghost)
+
+    def test_enter_and_exit_fade_without_delaying_focus(self):
+        w = self.win
+        self.assertEqual(self.ghosts(), [])
+        w.modal.ask('Title', 'Body', 'Yes', lambda: None)
+        self.assertTrue(w.modal.isVisible())
+        self.assertEqual(len(self.ghosts()), 1)                       # the way in
+        self.assertTrue(w.modal.isAncestorOf(QApplication.focusWidget()))
+        w.modal.cancel()
+        self.assertTrue(w.modal.isHidden())                           # hidden at once
+        self.assertEqual(len(self.ghosts()), 1)                       # the way out
+        self.assertFalse(w.modal.isAncestorOf(QApplication.focusWidget()))
+
+    def test_popover_sheet_and_palette_fade(self):
+        w = self.win
+        w.go(w.LIBRARY)
+        QApplication.processEvents()
+        self.clear()
+        w.filter_pop.open_at(w.page_widget(w.LIBRARY))
+        self.assertTrue(w.filter_pop.isVisible())
+        self.assertEqual(len(self.ghosts()), 1)
+        w.filter_pop.close_popover()
+        self.assertTrue(w.filter_pop.isHidden())
+        self.assertEqual(len(self.ghosts()), 1)
+        self.clear()
+        w.palette.open()
+        self.assertTrue(w.palette.isVisible())
+        self.assertEqual(len(self.ghosts()), 1)
+        self.assertTrue(w.palette.edit.hasFocus() or w.palette.isAncestorOf(QApplication.focusWidget()))
+        w.palette.close_palette()
+        self.assertTrue(w.palette.isHidden())
+        self.clear()
+        w.sheet.open(w.game('alpha'), [])
+        self.assertTrue(w.sheet.isVisible())
+        self.assertEqual(len(self.ghosts()), 1)
+        w.sheet.close_sheet()
+        self.assertTrue(w.sheet.isHidden())
+
+    def test_no_ghost_without_motion(self):
+        from nexus.gui import motion
+        self.clear()
+        with mock.patch.object(motion, 'MOTION', False):
+            self.win.modal.ask('Title', 'Body', 'Yes', lambda: None)
+            self.win.modal.cancel()
+            self.assertEqual(self.ghosts(), [])

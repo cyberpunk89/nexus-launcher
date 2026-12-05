@@ -351,8 +351,57 @@ class Report(unittest.TestCase):
                              (10, 3, 'Some Game'))
             rep.installed('some-game')
         self.assertEqual((self.d / 't.json').read_text(), before)
-        self.assertEqual(torrent.load_progress(), {})        # cleared on exit
+        self.assertEqual(torrent.load_progress()[key]['end'], 'installed')   # its final record
         self.assertIsNone(rep.torrent)
+
+    def test_store_key_keeps_an_end_record(self):
+        # A store install has no torrents.json entry: its progress file is the
+        # only record, so it stays with how the install ended (Ready, Failed).
+        from nexus import torrent
+        from nexus.cli import common
+        key = 'store-gog-1000003'
+        with fi.InstallReport(key, interval=3600, heartbeat=3600) as rep:
+            rep.begin()
+            rep.slug = 'some-game'
+            rep.stage('finish', 'Adding to your launchers')
+            rep.installed('some-game')
+        rec = torrent.load_progress()[key]
+        self.assertEqual((rec['end'], rec['reason'], rec['slug']), ('installed', None, 'some-game'))
+        self.assertTrue(rec['installed_at'])
+        self.assertEqual(rec['ended_at'], rec['updated_at'])
+        with self.assertRaises(SystemExit):
+            with fi.InstallReport(key, interval=3600, heartbeat=3600) as rep:
+                rep.begin()
+                rep.stage('download', 'Downloading')
+                rep.failed('disk')
+                sys.exit(1)
+        rec = torrent.load_progress()[key]
+        self.assertEqual((rec['end'], rec['reason']), ('failed', 'disk'))
+        self.assertNotIn('installed_at', rec)
+        with fi.InstallReport(key, interval=3600, heartbeat=3600) as rep:
+            rep.begin()
+            rep.stage('download', 'Downloading')
+            common.run_cancel_hooks()
+            rec = torrent.load_progress()[key]           # written before os._exit
+            self.assertEqual((rec['end'], rec['reason']), ('failed', 'cancelled'))
+        torrent.prune_progress(now=rec['ended_at'] + 3600)
+        self.assertIn(key, torrent.load_progress())     # a Failed card for a day
+        torrent.prune_progress(now=rec['ended_at'] + 2 * 86400)
+        self.assertNotIn(key, torrent.load_progress())
+        with self.assertRaises(SystemExit):              # "Proceed? n": as if never started
+            with fi.InstallReport(key, interval=3600, heartbeat=3600) as rep:
+                rep.begin()
+                rep.stage('download', 'Getting ready')
+                sys.exit(0)
+        self.assertNotIn(key, torrent.load_progress())
+
+    def test_torrent_key_still_clears(self):
+        from nexus import torrent
+        with fi.InstallReport(self.H, interval=3600, heartbeat=3600) as rep:
+            rep.begin()
+            rep.stage('install', 'Installing')
+            rep.installed('test-game')
+        self.assertEqual(torrent.load_progress(), {})
 
     def test_installed_records_stats(self):
         from nexus import torrent

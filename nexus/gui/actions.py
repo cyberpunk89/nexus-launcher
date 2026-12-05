@@ -11,7 +11,8 @@ from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QMenu, QPushButton, QScrollAre
 from ..features import has
 from .common import COLLECTION_NAMES
 from .overlay import Overlay
-from .theme import collection_look, G, P, SP
+from .motion import crossfade
+from .theme import collection_look, G, MS, P, SP
 
 
 NOTE_KINDS = {'new': "New", 'improved': "Improved", 'fixed': "Fixed"}   # What's new groups
@@ -37,12 +38,13 @@ ACTION_GLYPHS = {'launch': 'play', 'open-folder': 'folder', 'settings': 'setting
                  'tool:kill': 'stop', 'view-log': 'log', 'steam-page': 'steam',
                  'steam-props': 'settings', 'steam-verify': 'shield', 'protongen': 'tune',
                  'follow-base': 'tune', 'discard-incomplete': 'trash',
-                 'install-update': 'download', 'repack-page': 'update',
+                 'install-update': 'download', 'repack-page': 'update', 'verify-files': 'shield',
                  'pause-toggle': 'timer', 'benchmark': 'system',
                  'rename-local': 'pencil', 'rename-reset': 'reset',
                  'artwork': 'image', 'hide': 'eye_off', 'uninstall': 'trash',
                  'steam-uninstall': 'trash', 'col-new': 'plus', 'move': 'arrow_right',
-                 'snapshots': 'history', 'stage-pin': 'pin', 'stage-unpin': 'pin_off'}
+                 'snapshots': 'history', 'stage-pin': 'pin', 'stage-unpin': 'pin_off',
+                 'gog-galaxy': 'external'}
 
 
 def action_glyph(a: 'GameAction') -> str:
@@ -81,10 +83,10 @@ def _supported(key: str) -> bool:
 # using not while it plays.
 NOT_WHILE_BUSY = ('install-update', 'discard-incomplete', 'add-steam', 'remove-steam',
                   'add-heroic', 'remove-heroic', 'follow-base', 'restore-saves',
-                  'check-integrity', 'tool:winecfg', 'tool:regedit', 'tool:winetricks',
-                  'uninstall', 'move', 'backup-saves', 'set-proton')
+                  'check-integrity', 'verify-files', 'tool:winecfg', 'tool:regedit',
+                  'tool:winetricks', 'uninstall', 'move', 'backup-saves', 'set-proton')
 NOT_WHILE_PLAYING = ('install-update', 'restore-saves', 'backup-saves', 'uninstall',
-                     'steam-verify',
+                     'steam-verify', 'verify-files',
                      'steam-uninstall', 'tool:winetricks', 'benchmark', 'move')
 
 
@@ -95,7 +97,7 @@ MAINTENANCE = "Maintenance"
 _ADD_TO = {'add-steam', 'remove-steam', 'add-heroic', 'remove-heroic', 'add-sunshine',
            'remove-sunshine'}
 _MAINTENANCE = {'follow-base', 'refetch-art', 'restore-saves', 'backup-saves', 'set-proton',
-                'check-integrity', 'snapshots',
+                'check-integrity', 'verify-files', 'snapshots',
                 'move', 'benchmark', 'view-log', 'steam-props', 'steam-verify', 'protongen',
                 'rename-local', 'rename-reset', 'artwork'}
 # Top-level group order: play, favourite/hidden, the submenus, uninstall last.
@@ -157,8 +159,13 @@ def _game_actions(game: dict, theatre: bool) -> list[GameAction]:
                                     if not (theatre and a.key.startswith(COUCH_SKIP))])
     out = [A('launch', play_label(game), 'play', enabled=play_enabled(game)),
            A('open-folder', "Open game folder", 'play')]
+    store_up = game.get('store_update')                 # the store's newer build
     if src == 'nexus' and game.get('repack_update'):
         out.insert(1, A('install-update', "Install update", 'play'))
+    elif src == 'nexus' and store_up:
+        version = store_up.get('version')
+        out.insert(1, A('install-update', f"Update to {version}" if version else "Install update",
+                        'play'))
     elif src == 'nexus' and (game.get('repack_online') or {}).get('url'):
         out.insert(1, A('repack-page', "See the update on FitGirl", 'play'))
     if src == 'nexus':
@@ -172,7 +179,8 @@ def _game_actions(game: dict, theatre: bool) -> list[GameAction]:
                 A('refetch-art', "Re-fetch artwork", 'tools'),
                 A('backup-saves', "Back up saves now", 'tools'),
                 A('restore-saves', "Restore save backup", 'tools'),
-                A('check-integrity', "Check file integrity", 'tools'),
+                (A('verify-files', "Verify and repair files", 'tools') if game.get('store_spec')
+                 else A('check-integrity', "Check file integrity", 'tools')),
                 *([A('snapshots', "Snapshots (undo an update)…", 'tools', desk=True),
                    A('move', "Move to another drive…", 'tools', desk=True)]
                   if game.get('owned_dir') else []),
@@ -189,6 +197,9 @@ def _game_actions(game: dict, theatre: bool) -> list[GameAction]:
         out.insert(at + (1 if src == 'nexus' else 0),
                    A('remove-sunshine' if game['sunshine'] else 'add-sunshine', "In Sunshine",
                      'stores', checked=bool(game['sunshine'])))
+    if src == 'gog' and not is_installed(game) \
+            and str(game.get('install_url') or '').startswith('goggalaxy://'):
+        out.insert(1, A('gog-galaxy', "Open in GOG Galaxy", 'play', desk=True))  # Install: Nexus's
     if src == 'steam':
         out += [A('steam-page', "Open in Steam", 'tools'),
                 A('steam-props', "Steam properties…", 'tools'),
@@ -212,8 +223,9 @@ def _game_actions(game: dict, theatre: bool) -> list[GameAction]:
     elif src == 'steam':
         out.append(A('steam-uninstall', "Uninstall in Steam…", 'danger', danger=True))
     if not is_installed(game):           # nothing on disk yet: install, or tidy up
-        out = [a for a in out if a.key in ('launch', 'steam-page', 'artwork', 'favorite',
-                                            'hide', 'col-new') or a.key.startswith('col:')]
+        out = [a for a in out if a.key in ('launch', 'steam-page', 'gog-galaxy', 'artwork',
+                                            'favorite', 'hide', 'col-new')
+               or a.key.startswith('col:')]
     if theatre:
         out = [a for a in out if not a.key.startswith(COUCH_SKIP)]
     return _gate_actions(game, _grouped([a for a in out if _supported(a.key)]))
@@ -516,7 +528,7 @@ class ActionSheet(Overlay):
     def close_sheet(self, restore: bool = True):
         if self.isHidden():
             return
-        self.hide()
+        self._uncover()
         self._restore_focus(restore)
         self.closed.emit()
 
@@ -614,7 +626,8 @@ class TrailerOverlay(QFrame):
             self.player.stop()
             self.player.setSource(QUrl())
         if self.isVisible():
-            self.hide()
+            with crossfade(self.parentWidget(), MS['exit']):
+                self.hide()
             self.closed.emit()
 
     def keyPressEvent(self, ev):

@@ -18,7 +18,8 @@ from nexus import smart
 from .palette_model import (Entry, fuzzy_score, grouped, rank, RECENT_MAX,  # noqa: F401
     RESULTS)
 from . import palette_verbs
-from .theme import FS, G, P, R, SP
+from .motion import crossfade
+from .theme import FS, G, MS, P, R, SP
 
 HEAD = Qt.ItemDataRole.UserRole + 1       # a section heading row
 COALESCE_MS = 16                          # keys typed within one frame: one refill
@@ -132,8 +133,9 @@ class CommandPalette(QFrame):
             self._refill()
             if self.late is not None:
                 self._late_timer.start()
-        self.raise_()
-        self.show()
+        with crossfade(None if self.isVisible() else self.parentWidget(), MS['base']):
+            self.raise_()
+            self.show()
         self.edit.setFocus(Qt.FocusReason.ShortcutFocusReason)
 
     def _open_game(self, game: dict):
@@ -171,7 +173,8 @@ class CommandPalette(QFrame):
 
     def close_palette(self):
         if self.isVisible():
-            self.hide()
+            with crossfade(self.parentWidget(), MS['exit']):
+                self.hide()
             self.closed.emit()
 
     def hideEvent(self, ev):

@@ -315,6 +315,69 @@ class Pure(unittest.TestCase):
                          sorted((r['group'] for r in rows),
                                 key=('ready', 'progress', 'queue').index))
 
+    def test_theatre_rows_store_card_hides_its_job(self):
+        import time as _t
+        from nexus import pipeline
+        now, mono = _t.time(), _t.monotonic()
+        key = 'store-gog-1000002'
+        prog = {'hash': key, 'stage': 'download', 'updated_at': now, 'pid': 7,
+                'downloaded': 1 << 30, 'download_total': 4 << 30, 'title': 'Sample Bento',
+                'slug': 'sample-bento'}
+        torrent = {'hash': 'dl', 'name': 'Dl', 'title': 'Dl', 'slug': 'dl', 'tracked': True,
+                   'percent': 40.0, 'state': 'downloading', 'size': 4 << 30}
+        cards = (pipeline.cards([torrent], {}, now, set())
+                 + pipeline.store_cards({key: prog}, now, {7})
+                 + [pipeline.waiting_card('gog:1000003', 'Quiet Harbour', 'quiet-harbour')])
+        job = nx.Job([*nx.CLI, '--store-install', 'gog:1000002', '--yes'], "Installing SB",
+                     'sample-bento', 'install', 'Sample Bento')
+        job.state = 'running'
+        queued = nx.Job([*nx.CLI, '--store-install', 'gog:1000003', '--yes'], "Installing QH",
+                        'quiet-harbour', 'install', 'Quiet Harbour')
+        other = nx.Job([*nx.CLI, '--store-install', 'gog:1000004', '--yes'], "Installing X",
+                       'x', 'install', 'X')
+        other.state = 'running'
+        rows = nx.theatre_rows([torrent], [job, queued, other], [], {}, now, mono, cards=cards)
+        by = {r['key']: r for r in rows}
+        self.assertEqual(set(by), {'torrent:dl', 'store:gog:1000002', 'store:gog:1000003',
+                                   f'job:{id(other)}'})
+        sb = by['store:gog:1000002']
+        self.assertEqual((sb['kind'], sb['group'], sb['primary'], sb['title']),
+                         ('card', 'progress', 'stop', 'Sample Bento'))
+        self.assertEqual([t['stage'] for t in sb['track']], ['download', 'prepare', 'finish'])
+        self.assertEqual(by['store:gog:1000003']['group'], 'queue')
+
+    def test_store_card_buttons(self):
+        from nexus import pipeline
+        from nexus.gui.pipeline_view import buttons
+        from nexus.gui.downloads import PRIMARY_LABELS, _card_row
+        base = pipeline.waiting_card('gog:1', 'T', 't')
+
+        def card(state, reason=None):
+            return {**base, 'state': state, 'reason': reason}
+        for st in ('downloading', 'installing', 'finishing', 'waiting'):
+            self.assertEqual(buttons(card(st)), [('stop', "Stop", False)], st)
+        self.assertEqual(buttons(card('failed', 'error'), has_log=True),
+                         [('retry', "Resume", True), ('log', "Show log", False)])
+        self.assertEqual(buttons(card('failed', 'cancelled')), [('retry', "Resume", True)])
+        self.assertEqual(buttons(card('failed', 'disk')),
+                         [('room', "Make room…", True), ('retry', "Resume", False)])
+        self.assertEqual(buttons(card('ready')), [('play', "Play", True), ('show', "Show", False)])
+        self.assertEqual(_card_row(card('downloading'), {})[:2], ('progress', 'stop'))
+        self.assertEqual(_card_row(card('failed', 'stopped'), {})[:2], ('progress', 'retry'))
+        self.assertEqual(_card_row(card('waiting'), {})[:2], ('queue', 'stop'))
+        self.assertEqual(PRIMARY_LABELS['stop'], "Stop")
+        from nexus.gui.downloads import row_label
+        self.assertEqual(row_label({'kind': 'card', 'primary': 'retry',
+                                    'ref': card('failed', 'error')}), "Resume")
+        self.assertEqual(row_label({'kind': 'card', 'primary': 'retry',
+                                    'ref': {'hash': 'h', 'state': 'failed'}}), "Retry")
+        self.assertEqual(row_label({'kind': 'job', 'primary': None, 'ref': None}), "Options")
+        rows = nx.theatre_rows([], [], [], {}, 1e9, 1.0, cards=[card('failed', 'error')])
+        self.assertEqual(rows[0]['label'], "Resume")
+        # a torrent's own buttons are as they were
+        t = {'state': 'failed', 'reason': 'error', 'hash': 'h'}
+        self.assertEqual(buttons(t)[1], ('verify', "Verify & retry", False))
+
     def test_a_played_ready_card_leaves_theatre_downloads(self):
         import time as _t
         from nexus import pipeline
@@ -2792,14 +2855,14 @@ class Window(unittest.TestCase):
     def test_stage_hover_dwell(self):
         from PyQt6.QtCore import QEvent, QPointF
         from PyQt6.QtGui import QEnterEvent
-        from nexus.gui import art as art_mod
+        from nexus.gui import art as art_mod, motion as motion_mod
         w, stage = self._stage()
         art, row = stage.art, stage.row
         tile = row.tiles[1]
 
         def enter():
             QApplication.sendEvent(tile, QEnterEvent(QPointF(5, 5), QPointF(5, 5), QPointF(5, 5)))
-        with mock.patch.object(art_mod, 'MOTION', True):
+        with mock.patch.object(motion_mod, 'MOTION', True):
             enter()
             self.assertTrue(stage._dwell.timer.isActive())
             self.assertEqual(stage._dwell.timer.interval(), 350)     # a resting mouse
@@ -3567,6 +3630,22 @@ class Window(unittest.TestCase):
         finally:
             self.win.set_appearance(dict(nx.APPEARANCE_DEFAULT))
         self.assertEqual(nx.P['accent'], nx.ACCENTS['iris'])
+
+    def test_motion_applies_live_without_restyle(self):
+        from unittest import mock
+        from nexus.gui import motion
+        from nexus.gui.theme import LOOK
+        try:
+            with mock.patch.object(self.win.restyler, 'restyle') as restyle, \
+                    mock.patch.object(motion, 'MOTION', True):
+                self.win.set_appearance({**self.win.prefs.appearance, 'motion': 'off'}, save=False)
+                self.assertEqual(restyle.call_count, 0)
+                self.assertEqual(LOOK['motion'], 'off')
+                self.assertEqual(self.win.prefs.appearance['motion'], 'off')
+                self.assertFalse(motion.on())
+        finally:
+            self.win.set_appearance(dict(nx.APPEARANCE_DEFAULT), save=False)
+        self.assertEqual(LOOK['motion'], 'full')
 
     def test_appearance_rebuilds_home_once(self):
         from unittest import mock
@@ -5666,6 +5745,377 @@ class Window(unittest.TestCase):
         th.moment_banner.dismiss()                             # what the 10 s timer does
         self.assertFalse(th.moment_banner.isVisible())
         w.set_theatre(False)
+
+    def store_job(self, spec, slug='', state='running'):
+        job = nx.Job([*nx.CLI, '--store-install', spec, '--yes', '--log'],
+                     "Installing X", slug or None, 'install', 'X')
+        job.state = state
+        return job
+
+    def test_same_store_install_is_refused_other_game_queues(self):
+        w = self.win
+        submitted, toasts = [], []
+        running = self.store_job('gog:1000001')
+        with mock.patch.object(w.jobs, 'jobs', [running]), \
+                mock.patch.object(w.jobs, 'submit', submitted.append), \
+                mock.patch.object(w, 'toast', lambda text, *a, **k: toasts.append(text)), \
+                mock.patch.object(nx.win_downloads, 'has', lambda name: True):
+            w._start_install([*nx.CLI, '--store-install', 'gog:1000001', '--yes'], 'One', '')
+            self.assertEqual(submitted, [])
+            self.assertIn("One is already being installed.", toasts)
+            w._start_install([*nx.CLI, '--store-install', 'gog:1000002', '--yes'], 'Two', '')
+            self.assertEqual([nx.cli_args(j.argv)[:2] for j in submitted],
+                             [['--store-install', 'gog:1000002']])
+
+    STORE_GAME = {'slug': 'sample-bento', 'display_name': 'Sample Bento', 'source': 'nexus',
+                  'installed': True, 'launcher': '/x', 'store': 'gog', 'store_id': '1000002',
+                  'store_spec': 'gog:1000002',
+                  'store_update': {'build': '4444', 'version': '2.54'}}
+
+    def test_store_update_action_queues_update(self):
+        w = self.win
+        started = []
+        with mock.patch.object(w, '_start_install', lambda cmd, name, slug='':
+                               started.append((nx.cli_args(cmd), name, slug))):
+            w.on_game_action('install-update', dict(self.STORE_GAME))
+        self.assertEqual(started, [(['--store-update', 'gog:1000002', '--yes', '--log',
+                                     '--defer-steam'], 'Sample Bento', 'sample-bento')])
+
+    def test_verify_files_runs_store_verify(self):
+        w = self.win
+        ran = []
+        with mock.patch.object(w, 'run', lambda argv, *a, **k: ran.append((argv, a))):
+            w.on_game_action('verify-files', dict(self.STORE_GAME))
+        self.assertEqual([r[0] for r in ran], [['--store-verify', 'gog:1000002']])
+        self.assertIn('Sample Bento', ran[0][1][0])
+
+    def test_one_store_game_one_job_whichever_flag(self):
+        from nexus.gui.win_downloads import install_source, store_spec
+        for flag in ('--store-install', '--store-update', '--store-verify'):
+            argv = [*nx.CLI, flag, 'gog:1000002', '--yes']
+            self.assertEqual(install_source(argv), ['store', 'gog:1000002'], flag)
+            self.assertEqual(store_spec(argv), 'gog:1000002', flag)
+        self.assertEqual(install_source([*nx.CLI, '/repacks/Game', '--yes']), ['/repacks/Game'])
+        w = self.win
+        toasts, submitted = [], []
+        running = self.store_job('gog:1000002')
+        with mock.patch.object(w.jobs, 'jobs', [running]), \
+                mock.patch.object(w.jobs, 'submit', submitted.append), \
+                mock.patch.object(w, 'toast', lambda text, *a, **k: toasts.append(text)), \
+                mock.patch.object(nx.win_downloads, 'has', lambda name: True):
+            w._start_install([*nx.CLI, '--store-update', 'gog:1000002', '--yes'], 'One', '')
+        self.assertEqual((submitted, toasts), ([], ["One is already being installed."]))
+
+    def test_store_update_card_retry(self):
+        w = self.win
+        started = []
+        card = {**__import__('nexus.pipeline', fromlist=['x']).waiting_card('gog:1000002', 'SB',
+                                                                          'sample-bento'),
+                'state': 'failed', 'reason': 'error'}
+        with mock.patch.object(w, '_start_install', lambda cmd, name, slug='':
+                               started.append((nx.cli_args(cmd), name, slug))), \
+                mock.patch.object(w, '_poll_torrents', lambda: None):
+            w._store_install(card)                                  # an install: as before
+            w._store_install({**card, 'update': True})              # a cut update: finished
+        self.assertEqual(started, [
+            (['--store-install', 'gog:1000002', '--yes', '--log', '--defer-steam'],
+             'SB', 'sample-bento'),
+            (['--store-update', 'gog:1000002', '--yes', '--log', '--defer-steam'],
+             'SB', 'sample-bento')])
+
+    def test_store_update_toasts(self):
+        w = self.win
+        shown = []
+        for flag in ('--store-update', '--store-verify'):
+            job = self.store_job('gog:1000001', state='failed')
+            job.argv = [*nx.CLI, flag, 'gog:1000001', '--yes']
+            with mock.patch.object(w, 'toast', lambda text, kind, actions, *a: shown.append(
+                    [label for label, _fn in actions or ()])), \
+                    mock.patch.object(w, '_poll_torrents', lambda: None):
+                w._install_followups(job)
+        self.assertEqual(shown, [["Retry", "Show log"]] * 2)
+        job = self.store_job('gog:1000001', state='done')
+        job.argv = [*nx.CLI, '--store-update', 'gog:1000001', '--yes']
+        job.events = {'installed': {'slug': 'x', 'update': True, 'version': '2.54'}}
+        texts = []
+        with mock.patch.object(w, 'toast', lambda text, *a, **k: texts.append(text)), \
+                mock.patch.object(w, '_poll_torrents', lambda: None):
+            w._install_followups(job)
+        self.assertEqual(texts, ["X updated to 2.54"])
+
+    def test_store_failure_toast_has_no_verify(self):
+        w = self.win
+        job = self.store_job('gog:1000001', state='failed')
+        shown = []
+        with mock.patch.object(w, 'toast', lambda text, kind, actions, *a: shown.append(
+                [label for label, _fn in actions or ()])):
+            w._install_followups(job)
+            job.argv = [*nx.CLI, '/repacks/Game', '--yes']
+            w._install_followups(job)
+        self.assertEqual(shown[0], ["Retry", "Show log"])
+        self.assertIn("Verify & retry", shown[1])
+
+    def test_owned_gog_install_queues_a_store_install(self):
+        w = self.win
+        game = {'slug': 'gog-1000001', 'display_name': 'Sample Lantern', 'source': 'gog',
+                'app_name': '1000001', 'installed': False,
+                'install_url': 'https://www.gog.com/en/game/sample_lantern'}
+        started, ran, asked = [], [], []
+
+        def versions(argv, cb, *a, **k):
+            asked.append(argv)
+            cb({'choice': 'linux', 'platforms': []}, '')
+        with mock.patch.object(w, '_start_install', lambda cmd, name, slug='':
+                               started.append((nx.cli_args(cmd), name, slug))), \
+                mock.patch.object(w, '_poll_torrents', lambda: None), \
+                mock.patch.object(w, 'run', lambda argv, *a, **k: ran.append(argv)), \
+                mock.patch.object(w, 'toast'), \
+                patch_gui('cli_json', versions):
+            with mock.patch.object(nx.win_downloads, 'has', lambda name: True):
+                w._request_install(dict(game))
+            self.assertEqual(asked, [['--store-install', 'gog:1000001', '--dry-run', '--json']])
+            self.assertEqual(started, [(['--store-install', 'gog:1000001', '--yes', '--log',
+                                         '--defer-steam'], 'Sample Lantern', 'gog-1000001')])
+            self.assertEqual(ran, [])
+            with mock.patch.object(nx.win_downloads, 'has',
+                                   lambda name: name not in ('proton', 'native_games')):
+                w._request_install(dict(game))          # Windows installs it too (w-210)
+            self.assertEqual(ran, [])
+            self.assertEqual(len(started), 2)
+
+    def test_gog_install_on_windows_queues_store_install(self):
+        w = self.win
+        galaxy = 'goggalaxy://openGameView/1000001'
+        game = {**self.GOG_LANTERN, 'install_url': galaxy}
+        started, ran, asked = [], [], []
+        with mock.patch.object(w, '_start_install', lambda cmd, name, slug='':
+                               started.append(nx.cli_args(cmd))), \
+                mock.patch.object(w, '_poll_torrents', lambda: None), \
+                mock.patch.object(w, 'run', lambda argv, *a, **k: ran.append(argv)), \
+                mock.patch.object(w, 'toast'), \
+                patch_gui('cli_json', lambda argv, *a, **k: asked.append(argv)), \
+                mock.patch.object(nx.win_downloads, 'has',
+                                  lambda name: name not in ('proton', 'native_games')):
+            w._request_install(dict(game))
+            self.assertEqual(started, [['--store-install', 'gog:1000001', '--yes', '--log',
+                                        '--defer-steam']])
+            self.assertEqual((ran, asked), ([], []))         # no versions to ask about
+            no_id = {k: v for k, v in game.items() if k != 'app_name'}
+            w._request_install(no_id)                       # not ours to install: Galaxy
+        self.assertEqual(ran, [['--open-url', galaxy]])
+        self.assertEqual(len(started), 1)
+
+    def test_gog_galaxy_is_a_second_action(self):
+        galaxy = 'goggalaxy://openGameView/1000001'
+        game = {**self.GOG_LANTERN, 'install_url': galaxy}
+        acts = [(a.key, a.label) for a in nx.game_actions(game)]
+        self.assertEqual(acts[0][0], 'launch')
+        self.assertIn(('gog-galaxy', "Open in GOG Galaxy"), acts)
+        self.assertEqual(nx.action_glyph(next(a for a in nx.game_actions(game)
+                                              if a.key == 'gog-galaxy')), nx.G['external'])
+        for other in (self.GOG_LANTERN, {**game, 'installed': True},
+                      {**game, 'source': 'steam'}):
+            self.assertNotIn('gog-galaxy', [a.key for a in nx.game_actions(other)])
+        ran = []
+        with mock.patch.object(self.win, 'run', lambda argv, *a, **k: ran.append(argv)):
+            self.win.on_game_action('gog-galaxy', dict(game))
+        self.assertEqual(ran, [['--open-url', galaxy]])
+
+    def test_store_update_offered_without_proton(self):
+        from nexus import features
+        with mock.patch.object(features, 'FEATURES', frozenset(features.WINDOWS)):
+            acts = {a.key: a for a in nx.game_actions(dict(self.STORE_GAME))}
+        self.assertEqual(acts['install-update'].label, "Update to 2.54")
+        self.assertIn('verify-files', acts)
+
+    def test_store_done_toast_says_redists_skipped_and_no_trash(self):
+        w = self.win
+        shown = []
+        for skipped in (['DirectX 9.0c', 'ISI'], []):
+            job = self.store_job('gog:1000002', 'sample-bento', state='done')
+            job.events = {'installed': {'slug': 'sample-bento', 'name': 'X',
+                                        'source': 'gog:1000002', 'repack_trashed': False,
+                                        'skipped': skipped}}
+            with mock.patch.object(w, 'toast', lambda text, kind, actions, *a: shown.append(
+                    (text, [label for label, _fn in actions or ()]))), \
+                    mock.patch.object(w, '_poll_torrents', lambda: None):
+                w._install_followups(job)
+        self.assertEqual(shown, [("X is installed (redistributables skipped)", ["Play"]),
+                                 ("X is installed", ["Play"])])
+
+    GOG_LANTERN = {'slug': 'gog-1000001', 'display_name': 'Sample Lantern', 'source': 'gog',
+                   'app_name': '1000001', 'installed': False,
+                   'install_url': 'https://www.gog.com/en/game/sample_lantern'}
+
+    def gog_install(self, answer, config=None):
+        """Install pressed on the owned GOG game with the CLI's dry run
+        answering `answer`; returns (queued argv, asked argv, sheet choices,
+        toasts)."""
+        w = self.win
+        started, asked, toasts = [], [], []
+        if config is not None:
+            w.config = {**w.config, **config}
+
+        def cli(argv, cb, *a, **k):
+            asked.append(argv)
+            cb(answer, '')
+        with mock.patch.object(w, '_start_install', lambda cmd, name, slug='':
+                               started.append(nx.cli_args(cmd))), \
+                mock.patch.object(w, '_poll_torrents', lambda: None), \
+                mock.patch.object(w, 'toast', lambda text, *a, **k: toasts.append(text)), \
+                mock.patch.object(nx.win_downloads, 'has', lambda name: True), \
+                patch_gui('cli_json', cli):
+            w._request_install(dict(self.GOG_LANTERN))
+        return started, asked, toasts
+
+    def sheet_buttons(self):
+        from PyQt6.QtWidgets import QPushButton
+        return [b for b in self.win.sheet.findChildren(QPushButton) if b.isVisible()]
+
+    def test_gog_older_native_asks(self):
+        w = self.win
+        w.show()
+        started, asked, toasts = self.gog_install({
+            'choice': 'ask', 'platforms': [{'platform': 'linux', 'version': '2.50'},
+                                           {'platform': 'windows', 'version': '2.54'}]})
+        self.assertEqual(started, [])                          # nothing queued until picked
+        self.assertIn("Checking GOG's versions", toasts)
+        QApplication.processEvents()
+        texts = [b.text() for b in self.sheet_buttons()]
+        self.assertTrue(any("Linux version 2.50 (older)" in t for t in texts), texts)
+        self.assertTrue(any("Windows version 2.54 (runs through Proton)" in t for t in texts),
+                        texts)
+        for t in texts:
+            self.assertNotIn('epack', t)
+        w.sheet.close_sheet()
+
+    def test_gog_native_queues_platform(self):
+        w = self.win
+        w.show()
+        for button, want in (("Linux version", 'linux'), ("Windows version", 'windows')):
+            with self.subTest(want):
+                started, _asked, _t = self.gog_install({
+                    'choice': 'ask', 'platforms': [{'platform': 'linux', 'version': '2.50'},
+                                                   {'platform': 'windows', 'version': '2.54'}]})
+                QApplication.processEvents()
+                pick = next(b for b in self.sheet_buttons() if b.text().startswith(button)
+                            or button in b.text())
+                with mock.patch.object(w, '_start_install', lambda cmd, name, slug='':
+                                       started.append(nx.cli_args(cmd))), \
+                        mock.patch.object(w, '_poll_torrents', lambda: None):
+                    pick.click()
+                self.assertEqual(started, [['--store-install', 'gog:1000001', '--yes', '--log',
+                                            '--defer-steam', '--platform', want]])
+                w.sheet.close_sheet()
+
+    def test_gog_install_without_a_question_just_queues(self):
+        for answer, config in (({'choice': 'linux'}, None), ({'choice': 'windows'}, None),
+                               (None, None)):
+            started, asked, _t = self.gog_install(answer, config)
+            self.assertEqual(started, [['--store-install', 'gog:1000001', '--yes', '--log',
+                                        '--defer-steam']])
+            self.assertEqual(len(asked), 1)
+        started, asked, _t = self.gog_install({'choice': 'ask'}, {'prefer_native': False})
+        self.assertEqual((asked, len(started)), ([], 1))       # no preference: no question
+
+    def test_store_install_polls_without_repacks_and_shows_its_card(self):
+        # Repack features off: a store install still gets its card on
+        # Downloads (asked with --no-client), a waiting one first, and the
+        # Downloads icon shows while a store card is there.
+        import time as _t
+        from nexus import pipeline
+        w = self.win
+        w.config = {**w.config, 'repacks': False}
+        w._apply_repacks()
+        self.assertTrue(w.icons[w.DOWNLOADS].isHidden())
+        asked = []
+        queued = self.store_job('gog:1000001', 'sample-lantern', state='queued')
+        w.jobs.jobs[:] = [queued]
+        w._torrent_polling = False
+        with patch_gui('cli_json', lambda argv, cb, *a, **k: asked.append((argv, cb))):
+            w._poll_torrents()
+        self.assertEqual(asked[0][0], ['--torrents', '--all', '--json', '--no-client'])
+        asked[0][1]({'torrents': [], 'client': None, 'no_client': True, 'pipeline': [],
+                     'drives': []}, '')
+        cards = w.downloads.data['pipeline']
+        self.assertEqual([(c['key'], c['state']) for c in cards],
+                         [('store:gog:1000001', 'waiting')])
+        self.assertFalse(w.icons[w.DOWNLOADS].isHidden())
+        self.assertEqual(w.downloads.active_count(), 1)
+        self.assertTrue(w._torrent_timer.isActive())          # it moves: followed
+        self.assertEqual(list(w.downloads.cards), ['store:gog:1000001'])
+        self.assertFalse(w.downloads.addbox.isVisibleTo(w.downloads))   # no magnet box
+        # it runs and writes its file: the real card takes over
+        now = _t.time()
+        real = pipeline.store_cards({'store-gog-1000001': {
+            'hash': 'store-gog-1000001', 'stage': 'download', 'updated_at': now, 'pid': 1,
+            'downloaded': 5, 'download_total': 10, 'title': 'Sample Lantern'}}, now, {1})
+        queued.state = 'running'
+        w._torrent_polling = False
+        with patch_gui('cli_json', lambda argv, cb, *a, **k: cb(
+                {'torrents': [], 'no_client': True, 'pipeline': real, 'drives': []}, '')):
+            w._poll_torrents()
+        self.assertEqual([c['state'] for c in w.downloads.data['pipeline']], ['downloading'])
+        card = w.downloads.cards['store:gog:1000001']
+        self.assertEqual([b for b, x in card.btns.items() if not x.isHidden()], ['stop'])
+        self.assertEqual(card.source.text(), "GOG")
+        # it ends: nothing moves, nothing asked any more
+        queued.state = 'done'
+        ended = [dict(real[0], state='failed', reason='error')]
+        w._torrent_polling = False
+        with patch_gui('cli_json', lambda argv, cb, *a, **k: cb(
+                {'torrents': [], 'no_client': True, 'pipeline': ended, 'drives': []}, '')):
+            w._poll_torrents()
+        self.assertFalse(w._torrent_timer.isActive())
+        self.assertFalse(w.icons[w.DOWNLOADS].isHidden())     # its Failed card is still there
+        w.jobs.jobs[:] = []
+
+    def test_cold_start_with_repacks_off_looks_once(self):
+        # A store install run elsewhere (the CLI, the agent, an earlier
+        # session) shows after a start with repack features off.
+        w = self.win
+        w.config = {**w.config, 'repacks': False}
+        w.jobs.jobs[:] = []
+        w.downloads.set_data({})
+        w._store_checked = False
+        w._torrent_polling = False
+        asked = []
+        with patch_gui('cli_json', lambda argv, cb, *a, **k: asked.append(argv) or cb(
+                {'torrents': [], 'no_client': True, 'pipeline': [], 'drives': []}, '')):
+            w._poll_torrents()
+            w._poll_torrents()
+        self.assertEqual(asked, [['--torrents', '--all', '--json', '--no-client']])
+        self.assertFalse(w._torrent_timer.isActive())          # nothing there: no more polls
+
+    def test_install_now_after_make_room_resumes_store_cards(self):
+        from nexus import pipeline
+        w = self.win
+        card = dict(pipeline.waiting_card('gog:1000001', 'Sample Lantern', 'sample-lantern'),
+                    state='failed', reason='disk', drives={'download': 'd1', 'install': 'd1'})
+        other = dict(card, key='store:gog:2', spec='gog:2', drives={'install': 'd2'})
+        w.downloads.set_data({'torrents': [], 'no_client': True, 'pipeline': [card, other],
+                              'drives': []})
+        w.jobs.jobs[:] = []
+        self.assertEqual([c['spec'] for c in w._disk_failed('d1')], ['gog:1000001'])
+        started = []
+        with mock.patch.object(w, '_start_install',
+                               lambda cmd, *a: started.append(nx.cli_args(cmd)[:2])), \
+                mock.patch.object(w, '_poll_torrents', lambda: None):
+            w._reinstall_disk('d1')
+        self.assertEqual(started, [['--store-install', 'gog:1000001']])
+
+    def test_store_cards_show_above_a_client_problem(self):
+        from nexus import pipeline
+        dp = self.win.downloads
+        card = dict(pipeline.waiting_card('gog:1', 'Sample Lantern', 'sample-lantern'),
+                    state='downloading')
+        dp.set_data({'error': {'kind': 'torrent', 'message': 'no client'}, 'torrents': [],
+                     'configured': False, 'pipeline': [card], 'drives': []})
+        self.assertTrue(dp.scroll.isVisibleTo(dp))
+        self.assertTrue(dp.empty_host.isVisibleTo(dp))          # "Connect your torrent client"
+        self.assertLess(dp.outer.indexOf(dp.scroll), dp.outer.indexOf(dp.empty_host))
+        dp.set_data({'torrents': [], 'no_client': True, 'pipeline': [card], 'drives': []})
+        self.assertFalse(dp.empty_host.isVisibleTo(dp))         # repack features off: no nag
 
     def test_finished_install_is_a_banner_in_theatre_and_a_toast_on_the_desktop(self):
         w = self.win
@@ -10332,3 +10782,96 @@ class MakeRoomSheet(unittest.TestCase):
 def tearDownModule():
     if nx is not None:
         check_no_leaked_windows()
+
+
+class MotionNav(unittest.TestCase):
+    """w-218: a page change cross-fades, and nothing waits on the fade."""
+    setUpClass = classmethod(Window.setUpClass.__func__)
+    tearDownClass = classmethod(Window.tearDownClass.__func__)
+    setUp = Window.setUp
+    tearDown = Window.tearDown
+
+    def ghosts(self):
+        from nexus.gui import motion as motion_mod
+        QApplication.sendPostedEvents(None, 52)         # DeferredDelete
+        return self.win.findChildren(motion_mod._Ghost)
+
+    def test_go_focus_lands_at_once_with_fade(self):
+        from nexus.gui import motion as motion_mod
+        w = self.win
+        w.go(w.HOME)
+        with mock.patch.object(motion_mod, 'MOTION', True):
+            w.go(w.LIBRARY)
+            self.assertIs(w.stack.currentWidget(), w.page_widget(w.LIBRARY))
+            (g,) = self.ghosts()
+            self.assertIs(g.parentWidget(), w.stack.parentWidget())
+            self.assertIsNot(QApplication.focusWidget(), g)
+            w.go(w.LIBRARY)                              # same page: no new fade
+            self.assertEqual(len(self.ghosts()), 1)
+
+    def test_go_without_motion_has_no_ghost(self):
+        w = self.win
+        w.go(w.HOME)
+        w.go(w.LIBRARY)
+        self.assertEqual(self.ghosts(), [])
+
+    def test_theatre_skips_the_fade(self):
+        from nexus.gui import motion as motion_mod
+        w = self.win
+        w._theatre = True
+        self.addCleanup(setattr, w, '_theatre', False)
+        with mock.patch.object(motion_mod, 'MOTION', True):
+            w.go(w.LIBRARY)
+        self.assertEqual(self.ghosts(), [])
+
+    def test_no_graphics_effect_on_pages(self):
+        w = self.win
+        for i in range(w.stack.count()):
+            self.assertIsNone(w.stack.widget(i).graphicsEffect())
+
+
+class MotionPlay(unittest.TestCase):
+    """w-221: "Starting…" pulses the Play buttons and stops when it is over."""
+    setUpClass = classmethod(Window.setUpClass.__func__)
+    tearDownClass = classmethod(Window.tearDownClass.__func__)
+    setUp = Window.setUp
+    tearDown = Window.tearDown
+
+    def pulses(self, *btns):
+        from nexus.gui import motion as motion_mod
+        return [b.findChild(motion_mod._Pulse) for b in btns]
+
+    def active(self, *btns):
+        return [p is not None and p.timer.isActive() for p in self.pulses(*btns)]
+
+    def wanted(self, *btns):
+        """Pulse asked for (Theatre is hidden here, so its timer rightly waits)."""
+        return [p is not None and p._on for p in self.pulses(*btns)]
+
+    def test_starting_pulses_and_stops_when_running(self):
+        from nexus.gui import motion as motion_mod
+        w = self.win
+        td = w.theatre.details
+        with mock.patch.object(motion_mod, 'MOTION', True):
+            w.go(w.LIBRARY)
+            w.selected = ['alpha']
+            w._sync_selection()
+            self.assertEqual(self.active(w.details.btn_play), [False])
+            w._begin_launch(w.game('alpha'))             # Play pressed: Starting…
+            self.assertEqual(self.active(w.details.btn_play), [True])
+            td.set_play(w.game('alpha'))
+            self.assertEqual(self.wanted(td.btn_play, td.band_play, td.rail_play), [True] * 3)
+            w._apply_running({'alpha'})                  # it came up: Playing
+            td.set_play(w.game('alpha'))
+            self.assertEqual(self.wanted(w.details.btn_play, td.btn_play, td.band_play,
+                                         td.rail_play), [False] * 4)
+            w._apply_running(set())
+            w._begin_launch(w.game('alpha'))
+            self.assertEqual(self.active(w.details.btn_play), [True])
+            w._launch_expired(['alpha'])                 # it never started
+            self.assertEqual(self.active(w.details.btn_play), [False])
+
+    def test_play_has_a_press_flash(self):
+        w = self.win
+        self.assertIsNotNone(w.details.btn_play.findChild(
+            __import__('nexus.gui.motion', fromlist=['_Pulse'])._Pulse))

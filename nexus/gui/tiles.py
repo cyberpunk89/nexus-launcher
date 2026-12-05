@@ -10,10 +10,51 @@ from PyQt6.QtGui import (QBrush, QColor, QFont, QLinearGradient, QPainter, QPain
 from PyQt6.QtWidgets import QFrame, QToolButton
 
 from .fmt import fmt_hours, fmt_relative, fmt_size
-from .theme import FONTS, FS, G, GRAD, is_light, LOOK, P, pill, R, scaled, SP, TILE_LIFT, TILE_W
+from .motion import anim_ms, press
+from .theme import FONTS, FS, G, GRAD, is_light, LOOK, MS, P, pill, R, scaled, SP, TILE_LIFT, TILE_W
 
 
-class GameTile(QFrame):
+class _PressIn:
+    """Press-in feel for a tile or card: the art settles 2 % while the left
+    button is down and springs back on release. State only; the QObject class
+    declares `pressT = pyqtProperty(float, _PressIn._get_press, _PressIn._set_press)`
+    and motion.press drives it (a no-op under Reduced and Off)."""
+    _pressT = 0.0
+    _pressing = False
+
+    def _get_press(self) -> float:
+        return self._pressT
+
+    def _set_press(self, v: float):
+        self._pressT = v
+        self.update()
+
+    def _press_down(self, ev) -> bool:
+        if ev.button() != Qt.MouseButton.LeftButton:
+            return False
+        self._pressing = True
+        press(self, True)
+        return True
+
+    def _press_up(self):
+        if self._pressing:
+            self._pressing = False
+            press(self, False)
+
+    def _press_reset(self):
+        """Back to rest at once (hidden, recycled): no tween left running."""
+        if self._pressing or self._pressT:
+            self._pressing = False
+            a = self.findChild(QPropertyAnimation, 'motion:pressT')
+            if a is not None:
+                a.stop()
+            self._pressT = 0.0
+
+    def _press_scale(self) -> float:
+        return 1.0 - 0.02 * self._pressT
+
+
+class GameTile(QFrame, _PressIn):
     """A game's art, nothing else at rest — no badges or tags (all of that
     lives on the game page). On hover/focus the title fades in; the mouse
     also gets a ⋮ menu button (Play is on the game page). A running job replaces Play with a
@@ -235,7 +276,6 @@ class GameTile(QFrame):
     def _hover_anim(self) -> QPropertyAnimation:
         if self._anim is None:
             self._anim = QPropertyAnimation(self, b'hoverT', self)
-            self._anim.setDuration(150)              # motion.fast
             self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         return self._anim
 
@@ -253,6 +293,7 @@ class GameTile(QFrame):
 
     def hideEvent(self, ev):
         super().hideEvent(ev)
+        self._press_reset()
         if self._spinner is not None:
             self._spinner.stop()
 
@@ -273,6 +314,10 @@ class GameTile(QFrame):
         self.update()
 
     hoverT = pyqtProperty(float, _get_hover, _set_hover)
+    pressT = pyqtProperty(float, _PressIn._get_press, _PressIn._set_press)
+
+    def _art_scale(self) -> float:
+        return 1.0 + 0.04 * self._hover - 0.02 * self._pressT
 
     def _place_buttons(self):
         if self._buttons is None:
@@ -306,6 +351,7 @@ class GameTile(QFrame):
             self._hover = to
             return
         anim = self._hover_anim()
+        anim.setDuration(anim_ms(MS['fast']))      # read now: the Motion level can change live
         anim.setStartValue(self._hover)
         anim.setEndValue(to)
         anim.start()
@@ -313,6 +359,7 @@ class GameTile(QFrame):
     def rest(self):
         """Back at rest at once, no glide: a tile the Library grid recycles
         for another game must not bring the lift of where it was."""
+        self._press_reset()
         if self.hasFocus() or self.underMouse():
             return
         if self._anim is not None:
@@ -330,6 +377,7 @@ class GameTile(QFrame):
         super().enterEvent(ev)
 
     def leaveEvent(self, ev):
+        self._press_up()
         if self.hasFocus():
             self._sync_buttons()           # keep the lift, drop the buttons
         else:
@@ -348,11 +396,17 @@ class GameTile(QFrame):
     # ---- input ----
     def mousePressEvent(self, ev):
         if ev.button() == Qt.MouseButton.LeftButton:
+            self._press_down(ev)
             self.selected.emit(self.game, ev.modifiers())
         elif ev.button() == Qt.MouseButton.MiddleButton and not self.pending:
             self.menu.emit(self.game, ev.globalPosition().toPoint())   # the ⋮ menu
             return
         super().mousePressEvent(ev)
+
+    def mouseReleaseEvent(self, ev):
+        if ev.button() == Qt.MouseButton.LeftButton:
+            self._press_up()
+        super().mouseReleaseEvent(ev)
 
     def mouseDoubleClickEvent(self, ev):
         if not self.pending and ev.button() == Qt.MouseButton.LeftButton:
@@ -410,7 +464,7 @@ class GameTile(QFrame):
         if art is None:                           # on its way: a plain card
             pt.fillRect(body, QColor(P['surface_2']))
         else:
-            scale = 1.0 + 0.04 * self._hover
+            scale = self._art_scale()
             aw, ah = self.tw * scale, self.th * scale
             pt.drawPixmap(QRectF(body.center().x() - aw / 2, body.center().y() - ah / 2,
                                  aw, ah), art, QRectF(art.rect()))
@@ -729,7 +783,15 @@ class _CardArt:
 
     def _paint_cover(self, pt: QPainter, g: dict, rect: QRectF, radius: float,
                      border: str | None = 'border'):
-        """One cover in `rect` (a soft shadow under it), clipped round."""
+        """One cover in `rect` (a soft shadow under it), clipped round; it
+        settles a little while the card is pressed."""
+        pressed = bool(getattr(self, '_pressT', 0.0))
+        if pressed:                          # a transform: the art keeps its cache key
+            k, c = self._press_scale(), rect.center()
+            pt.save()
+            pt.translate(c)
+            pt.scale(k, k)
+            pt.translate(-c)
         shade = QColor(P['scrim'])
         shade.setAlphaF(0.35)
         sp = QPainterPath()
@@ -745,9 +807,11 @@ class _CardArt:
             pt.setPen(QPen(QColor(P[border]), 1.0))
             pt.setBrush(Qt.BrushStyle.NoBrush)
             pt.drawPath(cp)
+        if pressed:
+            pt.restore()
 
 
-class _Card(QFrame, _CardArt):
+class _Card(QFrame, _CardArt, _PressIn):
     """What the spine and the strip cards share: focusable, painted, hover
     shows a ⋮ for the mouse (no focus: the pad and keys use X / Menu), Enter
     / Space / A / a click opens, X / Menu / a right click asks for the menu."""
@@ -778,6 +842,12 @@ class _Card(QFrame, _CardArt):
     def _menu(self, pos: QPoint):
         raise NotImplementedError
 
+    pressT = pyqtProperty(float, _PressIn._get_press, _PressIn._set_press)
+
+    def hideEvent(self, ev):
+        super().hideEvent(ev)
+        self._press_reset()
+
     def enterEvent(self, ev):
         self.btn_menu.show()
         self.btn_menu.raise_()
@@ -785,12 +855,14 @@ class _Card(QFrame, _CardArt):
         super().enterEvent(ev)
 
     def leaveEvent(self, ev):
+        self._press_up()
         self.btn_menu.hide()
         self.update()
         super().leaveEvent(ev)
 
     def mousePressEvent(self, ev):
         self._press = ev.button() == Qt.MouseButton.LeftButton
+        self._press_down(ev)
         super().mousePressEvent(ev)
 
     def mouseReleaseEvent(self, ev):
@@ -798,6 +870,8 @@ class _Card(QFrame, _CardArt):
                 and self.rect().contains(ev.position().toPoint()):
             self._open()
         self._press = False
+        if ev.button() == Qt.MouseButton.LeftButton:
+            self._press_up()
         super().mouseReleaseEvent(ev)
 
     def contextMenuEvent(self, ev):

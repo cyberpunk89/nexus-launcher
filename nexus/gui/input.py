@@ -12,7 +12,8 @@ from PyQt6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractScroll
     QScrollBar, QSizePolicy, QSlider, QTabBar, QTextEdit, QWidget)
 
 from .common import alive
-from .theme import GLYPHS, GRAD, pill, R, SP, TILE_LIFT
+from . import motion
+from .theme import GLYPHS, GRAD, MS, pill, R, SP, TILE_LIFT
 
 
 def _native_arrows(w: QWidget, key) -> bool:
@@ -649,12 +650,12 @@ class FocusRing(QWidget):
         self.raise_()
         self.show()
         self._follow.start()
-        if first or not MOTION:
+        if first or not motion.on():
             self._anim.stop()
             self._moved(rect)
         else:
             self._anim.stop()
-            self._anim.setDuration(120)
+            self._anim.setDuration(anim_ms(MS['fast']))
             self._anim.setStartValue(QRectF(self._rect))
             self._anim.setEndValue(rect)
             self._anim.start()
@@ -763,7 +764,7 @@ class FocusRing(QWidget):
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
-from .art import MOTION  # noqa: E402
+from .art import anim_ms  # noqa: E402
 from .artpicker import ArtThumb  # noqa: E402
 from .deals import DealCard  # noqa: E402
 from .newspage import NewsFeature, NewsTile  # noqa: E402

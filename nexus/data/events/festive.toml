@@ -1,0 +1,65 @@
+# Festive (w-175, w-176; an event file since w-197): every December into
+# early January. The format is described in nexus/events.py.
+#
+# IP rule (the repo is public): original art and palettes only. No game
+# logos, key art or character names. A game's title may appear only as plain
+# text (`game`, the offer text), never styled like its logotype.
+
+key = "festive"
+name = "Festive"
+start = "12-01"
+end = "01-06"
+offer = "Try the {name} look until {end}? Your own look comes back after."
+restored = "Your own look is back. The {name} look stays in Settings → Looks."
+
+# Original palettes: a deeper, greener night and a cool light one.
+[[themes]]
+key = "evergreen"
+name = "Evergreen"
+base = "#0c1612"
+surface = "#12201a"
+overlay = "#1a2d24"
+overlay_hi = "#284236"
+text = "#f1f4ec"
+subtle = "#d3dccf"
+muted = "#93a698"
+
+[[themes]]
+key = "frost"
+name = "Frost"
+kind = "light"
+status = "dawn"
+base = "#eef3f8"
+surface = "#ffffff"
+overlay = "#e1e9f2"
+overlay_hi = "#c9d5e3"
+text = "#18263a"
+subtle = "#3a4b62"
+muted = "#5c6e86"
+
+# The first Look is the one the offer's "Try it" applies.
+[[looks]]
+key = "festive"
+name = "Festive"
+theme = "evergreen"
+accent = "#e5605a"
+partner = "#f2c46d"
+glow = "vivid"
+corners = "round"
+snow = true
+
+[[looks]]
+key = "frost"
+name = "Frost"
+theme = "frost"
+accent = "#e5605a"
+partner = "#3f9b6e"
+glow = "subtle"
+corners = "round"
+snow = true
+
+# Read by later cards (w-223 backgrounds, w-224 Home widgets); snow itself
+# still comes from the Look's `snow`.
+[knobs]
+background = "snow"
+home_widget = "advent"

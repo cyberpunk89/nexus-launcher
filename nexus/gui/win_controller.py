@@ -695,7 +695,11 @@ class ControllerMixin:
                 hints = [('a', 'Options')]
             elif it.kind == 'download':
                 from .downloads import PRIMARY_LABELS
-                hints = [('a', PRIMARY_LABELS.get(it.primary[3:], 'Options')), ('x', 'Options')]
+                row = next((r for r in getattr(self, '_theatre_rows', None) or ()
+                            if f"dl:{r['key']}" == it.key), None)
+                hints = [('a', row['label'] if row else PRIMARY_LABELS.get(it.primary[3:],
+                                                                           'Options')),
+                         ('x', 'Options')]
             elif it.primary == 'sheet':
                 hints = [('a', 'Sort & filter')]
             elif it.primary == 'all_settings':
@@ -817,7 +821,8 @@ class ControllerMixin:
             if th.tabs.current() == 'downloads':
                 from .downloads import PRIMARY_LABELS
                 if isinstance(f, TheatreDownloadRow):
-                    hints = [('a', PRIMARY_LABELS.get(f.r['primary'], 'Options')),
+                    hints = [('a', f.r.get('label') or PRIMARY_LABELS.get(f.r['primary'],
+                                                                          'Options')),
                              ('x', 'Options'), ('b', 'Home')]
                 else:
                     hints = [('b', 'Home')]

@@ -18,6 +18,7 @@ from nexus.features import has
 
 from .common import alive, HOME, MAX_NOTE
 from .fmt import fmt_ago, fmt_hours, fmt_relative, fmt_size
+from .motion import flash_on_press, pulse
 from .theme import G, LOOK, P, pill, PILL_H, pill_qss, R, SP
 
 
@@ -994,6 +995,7 @@ class DetailsPanel(QFrame):
         self.btn_play.setObjectName("PlayBig")
         set_glyph_icon(self.btn_play, G['play'], 18, 'on_accent', hover_role=None)
         self.btn_play.setFixedHeight(46)
+        flash_on_press(self.btn_play)
         self.btn_play.clicked.connect(lambda: self.play.emit(self.game))
         prow.addWidget(self.btn_play, 1)
         self.btn_fav = icon_button(G['star_outline'], "Add to favourites", 46, "QuickAction",
@@ -1880,6 +1882,7 @@ class DetailsPanel(QFrame):
         self._fill_fav(g)
         self.btn_play.setText(play_label(g))
         self.btn_play.setEnabled(play_enabled(g))
+        pulse(self.btn_play, g.get('launching') and not g.get('playing'))     # "Starting…"
         self._fill_summary(g)
         self._fill_overview()
         if self._launch_full:

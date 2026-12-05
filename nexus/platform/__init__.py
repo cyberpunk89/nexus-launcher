@@ -85,7 +85,7 @@ running our own CLI
                                             nexus/cli/__main__.py, on Windows
 
 elevation (Windows: FitGirl's setup.exe needs admin)
-    run_elevated(exe, args, cwd=None, quiet=False)
+    run_elevated(exe, args, cwd=None, quiet=False, hide=False)
                                             start it through the UAC prompt;
                                             returns a Popen-like handle (pid,
                                             poll, wait, returncode, terminate
@@ -94,8 +94,9 @@ elevation (Windows: FitGirl's setup.exe needs admin)
                                             declines. quiet (a silent install):
                                             nexus-cli is what's elevated,
                                             hidden, and runs it through
-                                            quiet_setup. Linux:
-                                            NotImplementedError
+                                            quiet_setup. hide: no window for
+                                            `exe` itself (a helper of ours).
+                                            Linux: NotImplementedError
     quiet_setup(argv) -> exit code          that elevated nexus-cli
                                             (QUIET_SETUP_ARG cwd exe args...):
                                             runs exe with its music muted, its
@@ -226,6 +227,9 @@ class ElevationCancelled(OSError):
 
 # nexus-cli's first argument when it is the elevated half of a quiet install.
 QUIET_SETUP_ARG = '--quiet-setup'
+# nexus-cli's first argument when it is the elevated half of a batch of
+# programs (a store install's redistributables): one UAC prompt for them all.
+ELEVATED_TOOLS_ARG = '--elevated-tools'
 
 
 if sys.platform == 'win32':

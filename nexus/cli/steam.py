@@ -520,7 +520,8 @@ def split_game_shortcuts(shortcuts: dict, slug: str) -> tuple[list[dict], list[d
 def add_steam_shortcut_native(display_name: str, slug: str, exe: Path,
                               game_dir: Path, proton: Path,
                               artwork: dict | None,
-                              launch_options: str | None = None) -> int | None:
+                              launch_options: str | None = None,
+                              native: bool = False) -> int | None:
     """Add a non-Steam shortcut that Steam runs the *native* way: the raw game
     .exe through a forced Proton, with the prefix redirected to our installed
     game_dir. This matches how Heroic runs it. On Windows (no compatdata)
@@ -529,13 +530,17 @@ def add_steam_shortcut_native(display_name: str, slug: str, exe: Path,
     Re-adding an existing shortcut updates it in place: the user's collections,
     hidden flag, play time, custom icon and launch options are kept.
     `launch_options` (from the game's launch profile) replaces the launch
-    options when given; None leaves whatever is there."""
+    options when given; None leaves whatever is there.
+
+    `native`: the game is a Linux build and `exe` its start script: Steam runs
+    it as itself (no forced Proton, no prefix redirect) and a Proton mapping an
+    earlier shortcut for it had is cleared."""
     try:
         import vdf  # noqa: F401
     except ImportError:
         log.print("  [i] Steam: python 'vdf' library not available — skipping.")
         return None
-    compat = features.has('compatdata')    # Linux: through Proton, in our prefix
+    compat = features.has('compatdata') and not native    # Linux: through Proton, in our prefix
     if not (exe and (proton or not compat)):
         log.print("  [i] Steam: need a game exe and a Proton for native mode — skipping.")
         return None
@@ -597,6 +602,9 @@ def add_steam_shortcut_native(display_name: str, slug: str, exe: Path,
         if set_steam_compat_tool(unsigned, tool):
             log.print(f"  Steam: forced compat tool {tool}.")
         _redirect_compatdata(unsigned, game_dir)
+    elif native:
+        for au in {unsigned, *old_appids}:
+            _write_compat_mapping(au, None)
     if artwork:
         _copy_grid_art(cfg_dir / 'grid', unsigned, artwork)
 

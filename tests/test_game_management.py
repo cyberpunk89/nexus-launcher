@@ -4,6 +4,7 @@ test_nexus_cli); btrfs is a stand-in that copies folders, unless
 NEXUS_TEST_BTRFS names a writable folder on a real btrfs volume."""
 
 import errno
+from contextlib import redirect_stdout
 import io
 import json
 import os
@@ -17,6 +18,7 @@ from unittest import mock
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
+from tests.patching import linux_features  # noqa: E402
 from tests.oskind import linux_only  # noqa: E402
 from tests.patching import patch_cli  # noqa: E402
 from tests import test_nexus_cli as T  # noqa: E402
@@ -542,6 +544,47 @@ class KeepTry(unittest.TestCase):
         saved, applied, code = self._keep({'env': []})
         self.assertEqual((saved, applied, code), ([], [], 2))
 
+class StoreLibraryRows(unittest.TestCase):
+    """--library tells the window which store games have an update (offline,
+    from the daily check's cache) and the STORE:ID its commands take."""
+
+    def rows(self, entries, cached):
+        from nexus import sources, steamlib, storeupdates
+        from nexus.cli import manage
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        out = io.StringIO()
+        with mock.patch.object(storeupdates, 'cache_path', lambda: Path(tmp.name) / 'b.json'), \
+                mock.patch.object(steamlib, 'scan', return_value=[]), \
+                mock.patch.object(steamlib, 'heroic_store_games', return_value=[]), \
+                mock.patch.object(sources, 'installed_games', return_value=[]), \
+                patch_cli('managed_entries', return_value=entries), \
+                patch_cli('incomplete_installs', return_value=[]), \
+                patch_cli('load_config', return_value={'ledger': False,
+                                                       'import_steam_log': False}), \
+                mock.patch('nexus.net.get', side_effect=AssertionError('no network')), \
+                redirect_stdout(out):
+            storeupdates.check(entries, latest=lambda e: cached.get(e['store_id']), now=1e9)
+            manage.cmd_library(Path(tmp.name), as_json=True)
+        return {g['slug']: g for g in json.loads(out.getvalue())['games']}
+
+    def test_cmd_library_store_update_and_spec_on_store_rows(self):
+        new = {'build': '4444', 'version': '2.54'}
+        got = self.rows([
+            {'slug': 'a', 'display_name': 'A', 'store': 'gog', 'store_id': '1',
+             'store_build': '3333'},
+            {'slug': 'b', 'display_name': 'B', 'store': 'gog', 'store_id': '2',
+             'store_build': '4444'},
+            {'slug': 'c', 'display_name': 'C', 'store': 'gog', 'store_id': '3',
+             'store_build': '3333', 'store_updating': '4444'},
+            {'slug': 'd', 'display_name': 'D'}], {'1': new, '2': new})
+        self.assertEqual((got['a']['store_spec'], got['a']['store_update']), ('gog:1', new))
+        self.assertEqual((got['b']['store_spec'], got['b']['store_update']), ('gog:2', None))
+        self.assertEqual(got['c']['store_update']['build'], '4444')       # cut update: pending
+        self.assertNotIn('store_spec', got['d'])
+        self.assertIsNone(got['d'].get('store_update'))
+
+
 class RunningStoreGames(unittest.TestCase):
     def test_a_running_epic_game_is_playing(self):
         from contextlib import redirect_stdout
@@ -560,6 +603,92 @@ class RunningStoreGames(unittest.TestCase):
                 redirect_stdout(out):
             manage.cmd_running(Path('/nowhere'), as_json=True)
         self.assertEqual(json.loads(out.getvalue())['playing'], ['epic-Fable'])
+
+
+@linux_only
+@linux_features
+class ImportUnpack(unittest.TestCase):
+    """--import with a GOG installer: --unpack / [install] unpack pick between
+    unpacking with innoextract and running the installer; the game's exe comes
+    from goggame-<id>.info when it names one."""
+
+    GOG = '1207658747'
+
+    def setUp(self):
+        from tests import installer_bytes as B
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.d = Path(self.tmp.name)
+        self.src = B.write(self.d, 'setup_some_game_1.0.exe', B.inno_exe('5.6.2', B.GOG_HEADER, False))
+        self.base = self.d / 'games'
+        self.base.mkdir()
+        self.target = self.base / 'some-game' / 'pfx' / 'drive_c' / 'Games' / 'some-game'
+
+    def go(self, flag, config, outcome, cands=None, during=None):
+        from nexus.cli.unpack import Outcome
+        runs, seen, finished = [], [], []
+        shutil.rmtree(self.base / 'some-game', ignore_errors=True)
+        pfx = mock.Mock(runner='wine', proton=None, env={})
+        args = mock.Mock(import_path=str(self.src), interactive=False, log=False,
+                         debug=False, clamav=False, unpack=flag)
+        args.name = 'Some Game'
+
+        def fake_install(src, info, **kw):
+            if during and outcome[1]:
+                during()
+            return Outcome(*outcome)
+
+        def fake_choose(info, mode, tool):
+            seen.append(mode)
+            return ('extract', '') if outcome[0] == 'extract' else ('run', 'x')
+
+        def fake_finish(*a, **kw):
+            finished.append(kw['game_exe'])
+            return {'steam_pending': False, 'launch': 'x'}
+        with mock.patch.object(IG, 'prepare_prefix', return_value=pfx), \
+                mock.patch.object(IG, 'make_game_dir', return_value=False), \
+                mock.patch.object(IG, 'write_incomplete_marker'), \
+                mock.patch.object(IG, 'browser_muted'), \
+                mock.patch.object(IG, 'emit_event'), \
+                mock.patch.object(IG, 'load_config', return_value={'install_unpack': config}), \
+                mock.patch.object(IG, '_finish_install', side_effect=fake_finish), \
+                mock.patch.object(IG, 'exe_candidates',
+                                  return_value=cands or [(900_000, self.target / 'Game.exe')]), \
+                mock.patch('nexus.cli.importgame.unpack.install', side_effect=fake_install), \
+                mock.patch('nexus.cli.importgame.unpack.choose', side_effect=fake_choose), \
+                mock.patch.object(IG, 'run_installer',
+                                  side_effect=lambda e, a, **kw: (runs.append((e, a)), during and during(), 0)[2]):
+            IG.cmd_import(args, self.base)
+        return seen, runs, finished
+
+    def test_cli_flag_overrides_config(self):
+        self.assertEqual(self.go(None, 'extract', ('extract', True))[0], ['extract'])
+        self.assertEqual(self.go(None, 'run', ('run', False))[0], ['run'])
+        self.assertEqual(self.go('run', 'extract', ('run', False))[0], ['run'])
+        self.assertEqual(self.go('extract', 'run', ('extract', True))[0], ['extract'])
+
+    def test_extracted_game_skips_the_installer_and_failed_unpack_runs_it(self):
+        _, runs, _ = self.go('extract', 'run', ('extract', True))
+        self.assertEqual(runs, [])
+        _, runs, _ = self.go('extract', 'run', ('run', False, 'it exited with code 2'))
+        self.assertEqual(len(runs), 1)
+
+    def test_play_task_exe_preferred(self):
+        play = self.target / 'bin' / 'play.exe'
+
+        def during():
+            play.parent.mkdir(parents=True, exist_ok=True)
+            play.write_bytes(b'MZ')
+            (self.target / f'goggame-{self.GOG}.info').write_text(json.dumps({'playTasks': [
+                {'isPrimary': True, 'type': 'FileTask', 'path': 'bin\\play.exe',
+                 'category': 'game'}]}))
+        for outcome in (('extract', True), ('run', False)):
+            _, _, finished = self.go('extract', 'run', outcome, during=during)
+            self.assertEqual(Path(finished[-1]), play)
+
+    def test_no_play_task_uses_largest_candidate(self):
+        _, _, finished = self.go('extract', 'run', ('extract', True))
+        self.assertEqual(Path(finished[-1]), self.target / 'Game.exe')
 
 
 if __name__ == '__main__':

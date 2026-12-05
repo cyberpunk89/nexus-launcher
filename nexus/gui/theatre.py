@@ -302,8 +302,12 @@ class AttractOverlay(QWidget):
         cli_json(['--store-info', slug, '--json'],
                  lambda d, _e, slug=slug: self._maybe_trailer(d or {}, slug), 20000, ttl=3600)
         self._zoom.stop()
-        self._zoom.setDuration(self.SLIDE_MS)
-        self._zoom.start()
+        ms = anim_ms(self.SLIDE_MS)
+        if ms:
+            self._zoom.setDuration(ms)
+            self._zoom.start()
+        else:
+            self._zoom.setCurrentTime(0)         # still: no drift
         self._next.start(self.SLIDE_MS)
         self.update()
 
@@ -2533,7 +2537,7 @@ class CursorHider(QObject):
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
-from .art import ART, art_source, HERO_KINDS, screen_pixmap, WIDE_KINDS  # noqa: E402
+from .art import anim_ms, ART, art_source, HERO_KINDS, screen_pixmap, WIDE_KINDS  # noqa: E402
 from .fmt import fmt_hours  # noqa: E402
 from .gameinfo import (can_quick_play, is_installed, live_kicker, now_playing,  # noqa: E402
     played_minutes, session_minutes, SOURCE_LABEL)

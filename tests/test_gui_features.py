@@ -592,12 +592,12 @@ class StartupAndSettings(unittest.TestCase):
             page = nx.SettingsPage()
         self.addCleanup(page.deleteLater)
         self.assertEqual(page.ctl_dedupe.itemText(0),
-                         "Show it once (repack, then Steam, then GOG, then Epic)")
+                         "Show it once (Nexus, then Steam, then GOG, then Epic)")
         with linux():
             page = nx.SettingsPage()
         self.addCleanup(page.deleteLater)
         self.assertEqual(page.ctl_dedupe.itemText(0),
-                         "Show it once (repack, then Steam, then Heroic, then GOG, then Epic)")
+                         "Show it once (Nexus, then Steam, then GOG, then Heroic, then Epic)")
 
     def test_install_folder_warning_follows_the_field(self):
         warn = mock.patch.object(platform, 'install_base_warnings',
@@ -656,10 +656,12 @@ class SettingsCategories(unittest.TestCase):
         # w-151: "Estimate play from play-time totals" is on both editions;
         # w-168: "Go back to <version>" is on both, shown on Linux only
         # w-177: Snowfall (Appearance)
+        # w-217: Motion (Appearance)
         # w-186: Base launch profile (Playing; shown on Linux only)
         # w-191: "A new free game on your services" (Alerts)
         # w-201: GOG account, Sign in, Code from GOG, Sign out (Accounts)
-        self.assertEqual(len(page.rows), 87 + features.has('steam_log'))
+        self.assertEqual(len(page.rows), 88 + features.has('steam_log') + features.has('proton')
+                         + features.has('native_games'))
         self.assertEqual(sorted(page.rows.values(), key=id), sorted(rows, key=id))
         for key, row in page.rows.items():
             cat, _, short = key.partition('.')
@@ -1001,6 +1003,48 @@ class Setup(unittest.TestCase):
             page.stats_what.set_open(True, remember=False)
         self.assertEqual(calls, [['--stats-preview', '--json']])
         self.assertIn('"os": "fedora"', page.stats_text.text())
+
+
+@unittest.skipIf(nx is None, "PyQt6 not available")
+class SettingsUnpack(unittest.TestCase):
+    """w-215: the switch for unpacking GOG installers with innoextract."""
+
+    def page(self, config=None):
+        from nexus.gui.config import load_config
+        from tests.patching import patch_gui
+        base = {**load_config(), **(config or {})}
+        self.saved = []
+        for p in (patch_gui('save_config', self.saved.append),
+                  patch_gui('load_config', lambda: dict(base)),
+                  patch_gui('cli_json', lambda *a, **k: None)):
+            p.start()
+            self.addCleanup(p.stop)
+        page = nx.SettingsPage()
+        self.addCleanup(page.deleteLater)
+        page.load()
+        return page
+
+    def test_switch_writes_install_unpack(self):
+        with linux():
+            page = self.page()
+            self.assertFalse(page.unpack.isChecked())             # off unless asked for
+            self.assertTrue([k for k in page.rows if k.endswith('.unpack')])
+            page.unpack.setChecked(True)
+            self.assertEqual(self.saved[-1].get(('install', 'unpack')), 'extract')
+        with linux():
+            page = self.page({'install_unpack': 'extract'})
+            page.unpack.setChecked(False)
+            self.assertEqual(self.saved[-1].get(('install', 'unpack')), 'run')
+
+    def test_loads_from_config(self):
+        with linux():
+            self.assertTrue(self.page({'install_unpack': 'extract'}).unpack.isChecked())
+
+    def test_hidden_on_windows(self):
+        with windows():
+            page = self.page()
+            self.assertFalse(hasattr(page, 'unpack'))
+            self.assertFalse([k for k in page.rows if k.endswith('.unpack')])
 
 
 def tearDownModule():

@@ -265,8 +265,24 @@ def _torrent_mark(h: str, **fields) -> None:
         pass
 
 
+def _store_folders(progress: dict, base: Path) -> set:
+    """The store installs' keys whose game folder (where its unfinished
+    marker lives) is still in the install folder: one stat each."""
+    out = set()
+    for k, p in progress.items():
+        slug = str(p.get('slug') or '') if k.startswith('store-') and isinstance(p, dict) else ''
+        if slug and slug not in ('.', '..') and not set(slug) & set('/\\:'):
+            try:
+                if (Path(base).expanduser() / slug).is_dir():
+                    out.add(k)
+            except OSError:
+                pass
+    return out
+
+
 def _pipeline(rows: list, s: dict, info: dict | None, base: Path) -> tuple[list, list]:
-    """The downloads pipeline's cards and drives for `rows` (all_status):
+    """The downloads pipeline's cards and drives for `rows` (all_status),
+    then the store installs' cards (no torrent: their progress files alone):
     the install progress files folded in (a pid snapshot only when some
     file is recent), and every drive a card still writes to, with its free
     space. Runs on every poll (2 s while the page shows), so a folder is
@@ -278,7 +294,7 @@ def _pipeline(rows: list, s: dict, info: dict | None, base: Path) -> tuple[list,
     now = time.time()
     progress = T.load_progress()
     alive = set()
-    if any(PL.recent(p, now) for p in progress.values()):
+    if any(PL.recent(p, now) or PL.store_recent(p, now) for p in progress.values()):
         try:                                       # never os.kill(pid, 0): Windows kills
             alive = {p.pid for p in platform.processes()}
         except OSError:
@@ -315,6 +331,8 @@ def _pipeline(rows: list, s: dict, info: dict | None, base: Path) -> tuple[list,
     cards = PL.cards(rows, progress, now, alive,
                      drive_ids={'install': install and install['id'], 'download': by_dir},
                      stats=T.load_stats())
+    cards += PL.store_cards(progress, now, alive, install and install['id'],
+                            kept=_store_folders(progress, base))
     return cards, PL.forecast(cards, drives)
 
 
@@ -404,7 +422,14 @@ def cmd_torrent(args, base: Path | None = None) -> None:
                 else:
                     tracked[h]['installed'] = True
             return
-        if args.all:
+        if args.all and args.no_client:           # repack features off: store cards only
+            cards, drives = _pipeline([], {}, None, base) if base else ([], [])
+            if args.json:
+                print(json.dumps({'torrents': [], 'client': None, 'no_client': True,
+                                  'pipeline': cards, 'drives': drives}))
+                return
+            rows = []
+        elif args.all:
             s = T.settings()
             c = T.client(s)
             rows, info = T.all_status(s, c), c.info()     # one client: one session-id handshake
@@ -423,8 +448,11 @@ def cmd_torrent(args, base: Path | None = None) -> None:
             rows = T.status()
     except T.TorrentError as e:
         if args.json:
-            print(json.dumps({'error': {'kind': 'torrent', 'message': str(e)}, 'torrents': [],
-                              'configured': T.settings()['client'] is not None}))
+            out = {'error': {'kind': 'torrent', 'message': str(e)}, 'torrents': [],
+                   'configured': T.settings()['client'] is not None}
+            if args.all and base:                   # the store installs go on without one
+                out['pipeline'], out['drives'] = _pipeline([], {}, None, base)
+            print(json.dumps(out))
         print(f"Torrent client: {e}", file=sys.stderr)
         sys.exit(1)
     if args.json:
@@ -432,7 +460,7 @@ def cmd_torrent(args, base: Path | None = None) -> None:
         return
     if not rows:
         print("No downloads added from Nexus." if not args.all else "No torrents.")
-    by_hash = {c['hash']: c for c in cards} if args.all else {}
+    by_hash = {c['hash']: c for c in cards if c.get('hash')} if args.all else {}
     for r in rows:
         if r.get('hash') in by_hash:               # a download on its way to Play
             print(f"  {pipeline.describe(by_hash[r['hash']])}")

@@ -18,6 +18,7 @@ from pathlib import Path
 from .common import (atomic_write, CANCEL_HOOKS, drive_of, emit_event, existing_ancestor,
     log, make_slug)
 from nexus import platform
+from nexus import installers
 from nexus.inno import inno_header
 
 
@@ -187,7 +188,7 @@ def repack_complete(repack_dir: Path) -> bool:
 # Inno Setup's unattended switches. FitGirl's installer is Inno: /VERYSILENT
 # hides every page (and its progress window), /DIR fixes where the game lands
 # inside the prefix, so the exe search afterwards only has to look there.
-INNO_SILENT = ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-']
+INNO_SILENT = installers.INNO_SILENT
 
 
 def inno_args(win_dir: str) -> list[str]:
@@ -220,11 +221,6 @@ AUDIO_DRIVERS = ('winealsa.drv', 'wineoss.drv', 'winepulse.drv')
 CONSOLE_HOST = 'conhost.exe'
 
 
-# A name that can go into WINEDLLOVERRIDES as is: no ; = , or spaces.
-_REDIST_RE = re.compile(r'\\_(?:Common)?Redist\\(?:[^\\]{1,60}\\)?([A-Za-z0-9._+-]{1,80}?\.exe)',
-                        re.I)
-
-
 def proton_ships(exe_name: str) -> bool:
     """Whether a redistributable (DirectX, VC++, QuickSFV) is something Proton
     already brings, so a Proton/umu install skips it, as repacks do."""
@@ -235,11 +231,8 @@ def setup_redists(setup_exe: Path) -> set[str]:
     """Lower-cased names of the VC++/DirectX installers (plus QuickSFV) a
     repack runs from {app}\\_Redist after the game is copied — from its
     header, plus the usual names (REDIST_EXES). Never the installer itself."""
-    names = set(REDIST_EXES)
-    hdr = inno_header(setup_exe) or b''
-    for text in (hdr.decode('utf-16-le', 'ignore'), hdr[1:].decode('utf-16-le', 'ignore'),
-                 hdr.decode('latin-1')):
-        names.update(m.lower() for m in _REDIST_RE.findall(text))
+    from nexus.installers import redist_names
+    names = set(REDIST_EXES) | redist_names(inno_header(setup_exe) or b'')
     own = {setup_exe.name.lower(), 'setup.exe', 'setup.tmp', 'msiexec.exe'}
     return {n for n in names if _SKIPPABLE_REDIST.match(n) and n not in own}
 
@@ -511,7 +504,7 @@ class InstallReport:
         if self._done:
             return False
         aborted = et is SystemExit and not ev.code
-        self._end()
+        self._end(None if aborted else (self.reason or 'error'))
         if self.torrent and self._begun and not self.ok:
             if aborted:                     # "Proceed? n": as if it never started
                 _torrent_mark(self.torrent, install_started=self._before)
@@ -520,26 +513,38 @@ class InstallReport:
                               install_failed_reason=self.reason or 'error')
         return False
 
-    def _end(self) -> None:
-        """Stop the threads and remove the progress file."""
+    def _end(self, reason: str | None = None) -> None:
+        """Stop the threads and remove the progress file. A store install
+        has no torrents.json entry, so its file stays as its final record
+        instead (end: installed | failed, with `reason`), which the downloads
+        pipeline shows as Ready or Failed and prune_progress removes after a
+        day. reason None on a failure means an abort: as if it never ran."""
         self._done = True
         self._beat.set()
         if self.walker:
             self.walker.stop()
         with self._lock:
             self._closed = True
-        if self.key and self._begun:
+            if not (self.key and self._begun):
+                return
             from nexus import torrent as T
             try:
-                T.clear_progress(self.key)
-            except OSError:
+                if self.torrent or not (self.ok or reason):
+                    T.clear_progress(self.key)
+                    return
+                now = int(time.time())
+                self.data.update(end='installed' if self.ok else 'failed',
+                                 reason=None if self.ok else reason,
+                                 ended_at=now, updated_at=now)
+                T.write_progress(self.key, dict(self.data))
+            except (OSError, T.TorrentError):
                 pass
 
     def _cancelled(self) -> None:
         """Cancel hook (before os._exit): the install ended, cancelled."""
         if self._done:
             return
-        self._end()
+        self._end('cancelled')
         if not self.ok and self.torrent:
             _torrent_mark(self.torrent, install_failed=_now_iso(),
                           install_failed_reason='cancelled')
@@ -561,9 +566,10 @@ class InstallReport:
 
     def update(self, **fields) -> None:
         """Extra fields of the progress file (a store install's bytes and
-        files: downloaded, download_total, files_done, files_total, source,
-        title); nothing else is accepted."""
-        keep = ('downloaded', 'download_total', 'files_done', 'files_total', 'source', 'title')
+        files: downloaded, download_total, download_rate, files_done,
+        files_total, source, title); nothing else is accepted."""
+        keep = ('downloaded', 'download_total', 'download_rate', 'files_done', 'files_total',
+                'source', 'title')
         with self._lock:
             self.data.update({k: v for k, v in fields.items() if k in keep})
         self._write()
@@ -635,6 +641,9 @@ class InstallReport:
             pass                            # statistics never fail an install
         if self.torrent:
             _torrent_mark(self.torrent, installed=True, slug=slug, installed_at=_now_iso())
+        elif self.key:
+            with self._lock:
+                self.data.update(slug=slug, installed_at=_now_iso())
 
     def _tick(self, walker: InstallProgress) -> None:
         with self._lock:

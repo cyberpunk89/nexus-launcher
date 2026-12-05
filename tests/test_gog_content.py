@@ -109,6 +109,18 @@ class Builds(Content):
         self.assertIsNone(gc.pick_build(items))
         self.assertIsNone(gc.pick_build([]))
 
+    def test_latest_newest_public_gen2(self):
+        get = FakeGet({BUILDS: fx('builds_1000002.json')})
+        self.assertEqual(gc.latest('1000002', get=get), {'build': '4444', 'version': '2.54'})
+        self.assertEqual(len(get.calls), 1)                       # the build list, nothing more
+        old = f'{CONTENT}/products/1000009/os/windows/builds'
+        self.assertIsNone(gc.latest('1000009', get=FakeGet({old: fx('builds_gen1_only_1000009.json')})))
+        self.assertIsNone(gc.latest('1000002', 'linux', get=FakeGet(
+            {PRODUCT: {'id': 1000002, 'downloads': {'installers': []}}})))
+        with self.assertRaises(gog.GogError) as cm:
+            gc.latest('1000002', get=FakeGet({BUILDS: status(500)}))
+        self.assertClean(cm.exception)
+
     def test_linux_404_is_empty(self):
         get = FakeGet({f'{CONTENT}/products/1000002/os/linux/builds': status(404)})
         self.assertEqual(gc.builds('1000002', 'linux', get=get), [])
@@ -617,6 +629,118 @@ class Linux(Content):
         self.assertIsNone(gc.linux_installer('1000002', get=FakeGet({PRODUCT: {'id': 1}})))
 
 
+DOWNLINK = f'{gc.API}/products/1000002/downlink/installer/en3installer0'
+SIGNED = 'https://cdn.example.gog.test/linux/sample.sh?token=SIGNED-TOKEN-1&expires=9'
+SUM = 'https://cdn.example.gog.test/linux/sample.sh.xml?token=SIGNED-TOKEN-2'
+SUM_XML = (b'<?xml version="1.0"?>\n<file name="sample.sh" available="1" notavailablemsg="" '
+           b'md5="0123456789abcdef0123456789abcdef" chunks="1" timestamp="2024-01-01" '
+           b'total_size="50000"><chunk id="0" from="0" to="49999" method="md5">'
+           b'ffffffffffffffffffffffffffffffff</chunk></file>')
+
+
+class LinuxInstaller(Content):
+    """The signed address of a Linux installer file and its md5 (w-209)."""
+
+    def routes(self, **changes):
+        r = {PRODUCT: fx('downloads_1000002.json'),
+             DOWNLINK: {'downlink': SIGNED, 'checksum': SUM}, SUM: SUM_XML}
+        r.update(changes)
+        return r
+
+    def test_installer_link_md5_and_no_leak(self):
+        get = FakeGet(self.routes())
+        link = gc.installer_link('1000002', 'en3installer0', get=get)
+        self.assertEqual((link.url, link.md5), (SIGNED, '0123456789abcdef0123456789abcdef'))
+        seen = {u: (h, s) for u, h, s in get.calls}
+        self.assertEqual(seen[DOWNLINK], ({'Authorization': 'Bearer fake-access-LIVE-2222'}, True))
+        self.assertEqual(seen[SUM], ({}, True))                    # no token to the CDN, secret
+        self.assertEqual(seen[PRODUCT + '?expand=downloads'][1], False)
+        for text in (repr(link), str(link)):
+            self.assertNotIn('SIGNED', text)
+            self.assertNotIn('://', text)
+
+    def test_without_a_checksum_md5_is_none(self):
+        get = FakeGet(self.routes(**{DOWNLINK: {'downlink': SIGNED}}))
+        self.assertIsNone(gc.installer_link('1000002', 'en3installer0', get=get).md5)
+        get = FakeGet(self.routes(**{SUM: status(404)}))
+        self.assertIsNone(gc.installer_link('1000002', 'en3installer0', get=get).md5)
+        get = FakeGet(self.routes(**{SUM: b'<file md5="not hex"/>'}))
+        self.assertIsNone(gc.installer_link('1000002', 'en3installer0', get=get).md5)
+
+    def test_link_host_refused(self):
+        data = fx('downloads_1000002.json')
+        for bad in ('https://evil.example/products/1/downlink/x',
+                    'http://api.gog.com/products/1/downlink/x',
+                    'https://api.gog.com.evil.example/x', 'https://user@api.gog.com@evil.test/x'):
+            with self.subTest(bad):
+                for i in data['downloads']['installers']:
+                    for f in i['files']:
+                        f['downlink'] = bad
+                get = FakeGet({PRODUCT: data, '*': {'downlink': SIGNED}})
+                with self.assertRaises(gog.GogError) as cm:
+                    gc.installer_link('1000002', 'en3installer0', get=get)
+                self.assertClean(cm.exception)
+                self.assertEqual([h for _, h, _ in get.calls][1:], [])   # token went nowhere else
+        get = FakeGet(self.routes(**{DOWNLINK: {'downlink': 'http://cdn.example/x'}}))
+        with self.assertRaises(gog.GogError):
+            gc.installer_link('1000002', 'en3installer0', get=get)
+
+    def test_unknown_file_and_failures_are_clean(self):
+        with self.assertRaises(gog.GogError) as cm:
+            gc.installer_link('1000002', 'nope', get=FakeGet(self.routes()))
+        self.assertEqual(cm.exception.kind, 'missing')
+        get = FakeGet(self.routes(**{DOWNLINK: status(403)}))
+        with self.assertRaises(gog.GogError) as cm:
+            gc.installer_link('1000002', 'en3installer0', get=get)
+        self.assertClean(cm.exception)
+        self.assertEqual(cm.exception.kind, 'auth')
+
+    def test_multi_file_installer_unsupported(self):
+        inst = gc.linux_installer('1000002', get=FakeGet(self.routes()))
+        self.assertEqual(len(inst['files']), 2)
+        with self.assertRaises(gog.GogError) as cm:
+            gc.one_file(inst)
+        self.assertEqual(cm.exception.kind, 'unsupported')
+        one = gc.linux_installer('1000002', 'de', get=FakeGet(self.routes()))
+        self.assertEqual(gc.one_file(one), {'id': 'de3installer0', 'size': 81000})
+
+    def test_download_installer_resumes_checks_md5_and_stays_clean(self):
+        get = FakeGet(self.routes())
+        calls = []
+
+        def fake(url, dest, progress=None, timeout=60, limit=None, **kw):
+            calls.append((url, kw))
+            return 50000
+        with mock.patch.object(net, 'download', fake):
+            self.assertEqual(gc.download_installer('1000002', 'en3installer0', self.tmp / 'x.sh',
+                                                   get=get), 50000)
+        self.assertEqual(calls[0][0], SIGNED)
+        self.assertEqual(calls[0][1], {'resume': True, 'secret': True,
+                                       'expect_md5': '0123456789abcdef0123456789abcdef'})
+
+        def bad(url, dest, *a, **kw):
+            raise net.NetError('https://cdn.example.gog.test: checksum mismatch')
+        for err, kind in ((bad, 'hash'), (lambda *a, **k: (_ for _ in ()).throw(
+                net.NetError('https://cdn.example.gog.test: HTTP 403', 403)), 'auth')):
+            with mock.patch.object(net, 'download', err), self.assertRaises(gog.GogError) as cm:
+                gc.download_installer('1000002', 'en3installer0', self.tmp / 'x.sh', get=get)
+            self.assertEqual(cm.exception.kind, kind)
+            self.assertClean(cm.exception)
+
+    def test_latest_linux_uses_installer_version(self):
+        get = FakeGet(self.routes())
+        self.assertEqual(gc.latest('1000002', 'linux', get=get),
+                         {'build': '2.54', 'version': '2.54'})
+        self.assertEqual(get.urls('content-system'), [])           # not the build list
+        data = fx('downloads_1000002.json')
+        data['downloads']['installers'] = [i for i in data['downloads']['installers']
+                                           if i['language'] != 'en']
+        self.assertIsNone(gc.latest('1000002', 'linux', get=FakeGet({PRODUCT: data})))
+        self.assertEqual(gc.latest('1000002', 'linux', lang='de-DE',
+                                   get=FakeGet({PRODUCT: data}))['version'], '2.54')
+        self.assertEqual(gc.latest('1000002', 'linux', lang='fr-FR', get=get)['version'], '2.54')
+
+
 def own(*games):
     """The owned-games cache GOG's sync would have written."""
     path = gog.owned_path()
@@ -625,8 +749,16 @@ def own(*games):
         {'id': i, 'title': t, 'slug': '', 'url': None, 'image': None} for i, t in games]}))
 
 
+def windows_only_downloads():
+    data = fx('downloads_1000002.json')
+    data['downloads']['installers'] = [i for i in data['downloads']['installers']
+                                       if i['os'] != 'linux']
+    return data
+
+
 def routes_1000002():
     return {BUILDS: fx('builds_1000002.json'),
+            PRODUCT: windows_only_downloads(),
             meta(h(0x92)): z(fx('build_1000002.json')),
             meta(h(0x10)): z(fx('depot_1000002_main.json')),
             meta(h(0x11)): z(fx('depot_1000002_gog.json')),
@@ -742,6 +874,13 @@ class Steps(Content):
             self.assertIn(want, args)
         self.assertIn(r'/supportDir=C:\nexus\gog-support\1000002', args)
         self.assertTrue(all(isinstance(a, str) for a in args))
+
+    def test_argv_matches_setup_steps(self):
+        r = self.resolved()
+        want = gc.setup_steps(r, game_win=r'C:\g', support_win=r'C:\s', lang='de-DE')[0]['args']
+        self.assertEqual(gc.isi_args(r.pid, build=r.build, version=r.version, lang='de-DE',
+                                     game_win=r'C:\g', support_win=r'C:\s'), want)
+        self.assertIn('/Language=German', want)
 
     def test_temp_exe_without_script(self):
         r = self.resolved(script=False, temp_exe='bin/setup_tmp.exe')
@@ -904,6 +1043,8 @@ class Cli(CliBase):
         free = got.pop('free')
         self.assertIsInstance(free, int)
         dest = got.pop('dest')
+        self.assertEqual(got.pop('choice'), 'windows')
+        self.assertEqual(got.pop('platforms'), [{'platform': 'windows', 'version': '2.54'}])
         self.assertEqual(got, {
             'store': 'gog', 'id': '1000002', 'title': 'Sample Bento', 'build': '4444',
             'version': '2.54', 'lang': 'en-US', 'files': 5, 'download': 1790, 'size': 3022,
@@ -1028,9 +1169,10 @@ class World:
         return r
 
 
-class Install(CliBase):
-    """--store-install without --dry-run: the whole install, with the prefix
-    and the Windows programs faked (no Proton, no Wine)."""
+class InstallBase(CliBase):
+    """A store install without --dry-run, with the prefix and the Windows
+    programs faked (no Proton, no Wine); the tests below and
+    test_store_update build on it."""
 
     def setUp(self):
         super().setUp()
@@ -1100,6 +1242,9 @@ class Install(CliBase):
             return None
         return json.loads(self.reg.read_text())['games'].get('sample-bento')
 
+class Install(InstallBase):
+    """--store-install without --dry-run: the whole install."""
+
     def test_install_registers_with_store_fields(self):
         code, out, err = self.install()
         self.assertEqual(code, 0, out + err)
@@ -1128,6 +1273,27 @@ class Install(CliBase):
         self.assertEqual(installed[0]['slug'], 'sample-bento')
         self.assertIn('[2/5]', out)
 
+    def test_manifest_saved_beside_game(self):
+        from nexus.cli import storeinstall as si
+        self.assertEqual(self.install()[0], 0)
+        game = self.base / 'sample-bento'
+        saved = json.loads((game / '.nexus' / 'store-manifest.json').read_text())
+        self.assertEqual((saved['v'], saved['store'], saved['id'], saved['build'],
+                          saved['version'], saved['lang']),
+                         (1, 'gog', '1000002', '4444', '2.54', 'en-US'))
+        self.assertEqual(saved['deps'], ['ISI', 'DirectX', 'MSVC2022'])
+        r = gc.resolve('1000002', get=self.get)
+        self.assertEqual(depot.load(saved['game']), r.game)
+        self.assertEqual(depot.load(saved['support']), r.support)
+        got = si._installed('gog:1000002')
+        self.assertEqual((got.slug, got.game_dir, got.dest, got.support_dir),
+                         ('sample-bento', game, game / 'pfx/drive_c/Games/sample-bento',
+                          game / 'pfx/drive_c/nexus/gog-support/1000002'))
+        self.assertEqual(got.adapter, gc)
+        for bad in ('gog:999', 'nonsense', 'epic:1000002'):
+            with self.subTest(bad), self.assertRaises(si._Refusal):
+                si._installed(bad)
+
     def test_short_disk_refused_before_any_folder(self):
         free = shutil.disk_usage(self.tmp)._replace(free=1000)
         with mock.patch.object(shutil, 'disk_usage', return_value=free):
@@ -1147,7 +1313,8 @@ class Install(CliBase):
         game = self.base / 'sample-bento'
         marker = json.loads((game / '.nexus-incomplete').read_text())
         self.assertEqual((marker['source'], marker['name']), ('gog:1000002', 'Sample Bento'))
-        self.assertEqual(marker['argv'], ['--store-install', 'gog:1000002', '--yes'])
+        self.assertEqual(marker['argv'], ['--store-install', 'gog:1000002', '--yes',
+                                          '--platform', 'windows'])
         self.assertIsNone(self.entry())
         first = set(self.served)
         self.served.clear()
@@ -1231,6 +1398,40 @@ class Install(CliBase):
         self.assertTrue((cache / 'DirectX2-bbbbbbbbbbbb').exists())
         self.assertTrue((cache / ('DirectX-' + h(0x33)[:12])).is_dir())
 
+    def test_finished_record_does_not_block_redist_prune(self):
+        # Another store install's final record (Ready or Failed for a day)
+        # is not a running install: the old redistributable still goes.
+        from nexus import paths, torrent
+        cache = paths.CACHE_DIR / 'gog' / 'redist'
+        old = cache / 'DirectX-aaaaaaaaaaaa'
+        old.mkdir(parents=True)
+        self.addCleanup(torrent.clear_progress, 'store-gog-1000009')
+        torrent.write_progress('store-gog-1000009', {
+            'v': 1, 'hash': 'store-gog-1000009', 'stage': 'finish', 'end': 'installed',
+            'updated_at': int(time.time()), 'ended_at': int(time.time())})
+        self.pfx_runner = 'wine'
+        self.assertEqual(self.install()[0], 0)
+        self.assertFalse(old.exists())
+
+    def test_meter_writes_a_download_rate(self):
+        from nexus.cli import storeinstall
+        got = []
+
+        class Rep:
+            def update(self, **kw):
+                got.append(kw)
+        clock = iter([10.0, 11.0, 12.0])
+        meter = storeinstall._Meter(Rep())
+        P = type('P', (), {})
+        with mock.patch.object(storeinstall.time, 'monotonic', lambda: next(clock)), \
+                mock.patch.object(meter, 'emit', lambda *a: None):
+            for done in (0, 1000, 3000):
+                p = P()
+                p.downloaded, p.download_total, p.files_done, p.files_total = done, 10000, 0, 2
+                meter(p)
+        self.assertIsNone(got[0]['download_rate'])
+        self.assertEqual([g['download_rate'] for g in got[1:]], [1000.0, 1500.0])
+
     def test_isi_failure_is_a_warning(self):
         self.tool_rc = {'ISI': 5}
         code, out, err = self.install()
@@ -1279,7 +1480,7 @@ class Install(CliBase):
             for bad in ('://', 'fake-', '?', 'wsSecret', 'token='):
                 self.assertNotIn(bad, text)
 
-    def test_progress_file_keyed_and_cleared(self):
+    def test_progress_file_keyed_and_kept_as_the_end(self):
         from nexus import torrent
         seen = []
 
@@ -1289,20 +1490,19 @@ class Install(CliBase):
         with mock.patch.object(self.R, 'run_windows_tools', watch):
             self.assertEqual(self.install()[0], 0)
         self.assertEqual(seen, [['store-gog-1000002']])
-        self.assertEqual(torrent.load_progress(), {})
+        self.assertEqual(torrent.load_progress()['store-gog-1000002']['end'], 'installed')
 
-    def test_windows_refuses_cleanly(self):
+    def test_windows_dry_run_plans_its_own_folder(self):
+        """The Windows edition installs too (test_store_windows); its plan
+        names <base>/<slug>, no prefix."""
         from nexus import features
-        with mock.patch.object(features, 'has', lambda name: name != 'proton'):
-            code, out, err = self.run_cli('--store-install', 'gog:1000002', '--json',
-                                          '--install-dir', str(self.base))
-            self.assertEqual(code, 1)
-            self.assertEqual(json.loads(out)['error']['kind'], 'unsupported')
-            self.assertFalse(self.base.exists())
-            self.assertEqual(self.get.calls, [])
+        with mock.patch.object(features, 'has',
+                               lambda name: name not in ('proton', 'native_games')):
             code, out, err = self.run_cli('--store-install', 'gog:1000002', '--dry-run',
                                           '--json', '--install-dir', str(self.base))
-            self.assertEqual(code, 0, err)                  # a dry run still plans
+            self.assertEqual(code, 0, err)
+            self.assertEqual(json.loads(out)['dest'], str(self.base / 'sample-bento'))
+            self.assertFalse(self.base.exists())
 
 
 if __name__ == '__main__':

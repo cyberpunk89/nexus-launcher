@@ -167,6 +167,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Show FitGirl's setup window and click through it yourself "
                              "(default: install silently into the prefix's C:\\Games\\<slug>; "
                              "config [install] unattended = false makes this the default)")
+    parser.add_argument('--unpack', choices=('run', 'extract'), default=None,
+                        help="With --import of a GOG installer: unpack it with innoextract "
+                             "(extract) or run it (run). Default: config [install] unpack")
     parser.add_argument('--unattended', action='store_true',
                         help='Install silently even if config [install] unattended = false')
     parser.add_argument('--from-torrent', metavar='HASH', dest='from_torrent',
@@ -539,6 +542,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help='Downloads added from Nexus, as your torrent client sees them')
     g5.add_argument('--all', action='store_true',
                     help='With --torrents: every torrent in the client, not just Nexus\'s')
+    g5.add_argument('--no-client', action='store_true', dest='no_client',
+                    help='Internal (used by the app): with --torrents --all, only the store '
+                         'installs, without contacting the torrent client')
     g5.add_argument('--torrent-pause', nargs='+', metavar='HASH', dest='torrent_pause',
                     help='Pause torrents in your client')
     g5.add_argument('--torrent-queue', nargs=2, metavar=('WHERE', 'HASH'),
@@ -664,6 +670,16 @@ def build_parser() -> argparse.ArgumentParser:
                           'never asks GOG')
     g10.add_argument('--store-install', metavar='STORE:ID', dest='store_install',
                      help="Internal (used by the app): install a store game (gog:<id>)")
+    g10.add_argument('--platform', choices=('auto', 'linux', 'windows'), default='auto',
+                     dest='platform',
+                     help="Internal (used by the app): with --store-install, which build "
+                          "(auto follows [gog] prefer_native)")
+    g10.add_argument('--store-update', metavar='STORE:ID', dest='store_update',
+                     help="Internal (used by the app): bring an installed store game to the "
+                          "store's newest build, fetching only what changed")
+    g10.add_argument('--store-verify', metavar='STORE:ID', dest='store_verify',
+                     help="Internal (used by the app): check an installed store game's files "
+                          "and fetch again the damaged or missing ones")
     g8 = parser.add_argument_group('bug reports')
     g8.add_argument('--report-pending', action='store_true', dest='report_pending',
                     help='List the crash reports waiting to be reported (a native crash '
@@ -1111,6 +1127,8 @@ COMMANDS = (
     ('gog_sync', lambda a, base: cmd_gog_sync(a.json)),
     ('gog_status', lambda a, base: cmd_gog_status(a.json)),
     ('store_install', lambda a, base: cmd_store_install(a, base)),
+    ('store_update', lambda a, base: cmd_store_update(a, base)),
+    ('store_verify', lambda a, base: cmd_store_verify(a, base)),
     ('gamedb_sync', _cmd_gamedb_sync),
     ('gamedb_delete_sessions', _cmd_gamedb_delete_sessions),
     ('protondb', lambda a, base: cmd_protondb(a.protondb, a.refresh, a.json)),
@@ -1195,6 +1213,9 @@ COMMANDS = (
 def _main() -> None:
     if sys.argv[1:2] == [platform.QUIET_SETUP_ARG]:    # a silent install's elevated half
         sys.exit(platform.quiet_setup(sys.argv[2:]))
+    if sys.argv[1:2] == [platform.ELEVATED_TOOLS_ARG]:  # a store install's redists, elevated
+        from .install_win import elevated_tools
+        sys.exit(elevated_tools(sys.argv[2:]))
     parser = build_parser()
     args = parser.parse_args()
     _refuse_unavailable(parser, args)
@@ -1271,7 +1292,7 @@ from .sgdb import (cmd_art_variants, cmd_fill_art, cmd_folder_cover, cmd_set_art
 from .steam import set_steam_account_pin  # noqa: E402
 from .stores import (cmd_gog_sign_in, cmd_gog_sign_in_url, cmd_gog_sign_out,
     cmd_gog_status, cmd_gog_sync)  # noqa: E402
-from .storeinstall import cmd_store_install  # noqa: E402
+from .storeinstall import cmd_store_install, cmd_store_update, cmd_store_verify  # noqa: E402
 from .integrity import cmd_check_integrity  # noqa: E402
 from .savedata import (_report_failed_copies, backup_manifest_saves, backup_prefix_saves,
     is_manifest_backup, latest_save_backup, manifest_save_entry, PRE_RESTORE,

@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QHeaderView, QLa
 
 from .. import categories, smart
 from ..features import has
+from . import motion
 from .fmt import fmt_hours, fmt_relative, fmt_size
 from .widget_spec import VIBES
 from .theme import (collection_look, FS, G, GRAD, LOOK, P, pill_qss, R, scaled, SP, STAGE_BTN_H,
@@ -1151,7 +1152,7 @@ class HeroCarousel(QWidget):
         self.dots.setFixedWidth(max(1, len(self.games) * 16))
         if self.games:
             self._show(animate=False)
-        if many and MOTION:
+        if many and motion.on():
             self.timer.start()
         else:
             self.timer.stop()
@@ -1209,10 +1210,10 @@ class HeroCarousel(QWidget):
         if not path and url:
             ART.fetch(url, lambda _p, slug=g.get('slug'): self._arrived(slug))
         nxt = (path, self._is_portrait(path)) if path else None
-        if animate and self._cur is not None and MOTION:
+        if animate and self._cur is not None and motion.on():
             self._prev, self._cur, self._fade = self._cur, nxt, 0.0
             self._anim.stop()
-            self._anim.setDuration(450)
+            self._anim.setDuration(anim_ms(450))
             self._anim.start()
         else:
             self._prev, self._cur, self._fade = None, nxt, 1.0
@@ -2184,7 +2185,7 @@ class ListView(QTableWidget):
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
 from .art import (anim_ms, ART, art_source, cover_pixmap, dominant_color, HERO_KINDS, scaled_logo,
-    LOGO_KINDS, MOTION, placeholder_pixmap, rounded_pixmap)  # noqa: E402
+    LOGO_KINDS, placeholder_pixmap, rounded_pixmap)  # noqa: E402
 from .friends import FRIENDS  # noqa: E402
 from .gameinfo import (is_installed, now_playing, play_enabled, play_label, SOURCE_LABEL,  # noqa: E402
     TIER_COLORS)

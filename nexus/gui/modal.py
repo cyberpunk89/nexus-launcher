@@ -311,7 +311,7 @@ class Modal(Overlay):
         # Focus goes back before the hide: hiding the focused button would
         # throw it to whatever is next (Theatre's drawer, w-60).
         self._restore_focus(restore)
-        self.hide()
+        self._uncover()
         clear_layout(self.body)                  # deleteLater: on_primary can still read it
         self.field = self._start = None
         self.closed.emit()

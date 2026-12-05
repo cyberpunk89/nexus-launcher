@@ -318,17 +318,20 @@ def cmd_import_win(args, install_base: Path) -> None:
     log.print(f"  From:        {src} ({'installer' if is_installer else 'folder, left where it is'})")
 
     if is_installer:
-        silent = (not args.interactive and src.suffix.lower() == '.exe'
-                  and inno_header(src) is not None)
-        if src.suffix.lower() == '.msi':
-            exe, switches = Path('msiexec'), ['/i', str(src)]
-        else:
-            exe, switches = src, ([*INNO_SILENT, f'/DIR={game_dir}'] if silent else [])
+        info = identify(src)
+        is_msi = src.suffix.lower() == '.msi'
+        switches = [] if args.interactive else silent_args(info, str(game_dir))
+        if switches and is_msi != (info.kind == 'msi'):
+            switches = None              # a name that disagrees with its bytes: use the window
+
+        def run_setup(extra):
+            exe, argv = ((Path('msiexec'), ['/i', str(src), *extra]) if is_msi else (src, extra))
+            return platform.run_elevated(exe, argv, cwd=src.parent, quiet=bool(extra)).wait()
         log.print(f"\n[1/2] Running {src.name} as administrator"
-                  + (" silently (Inno Setup)..." if silent else
-                     f" — install it into {game_dir} so Nexus finds it..."))
+                  + (f" silently ({'Inno Setup' if info.kind == 'inno' else info.kind.upper()})..."
+                     if switches else f" — install it into {game_dir} so Nexus finds it..."))
         try:
-            rc = platform.run_elevated(exe, switches, cwd=src.parent, quiet=silent).wait()
+            rc = run_setup(switches or [])
         except platform.ElevationCancelled:
             log.print("  Cancelled at the admin prompt. Nothing was added.")
             emit_event('install-cancelled', {'slug': slug, 'why': 'uac'})
@@ -342,6 +345,13 @@ def cmd_import_win(args, install_base: Path) -> None:
 
     log.print(f"\n{'[2/2]' if is_installer else '[1/1]'} Looking for the game's .exe...")
     cands = exe_candidates(game_dir)
+    if not cands and is_installer and switches and info.kind in UNVERIFIED_SILENT:
+        log.print("  [!] The silent run left no game behind — running it again with its window.")
+        try:
+            run_setup([])
+        except (platform.ElevationCancelled, OSError):
+            pass
+        cands = exe_candidates(game_dir)
     if not cands:
         log.print(f"  [!] No game .exe found in {game_dir} — nothing was added.")
         log.close()
@@ -459,6 +469,108 @@ def _run_setup(setup_exe: Path, game_dir: Path, setup_log: Path, unattended: boo
     return proc.returncode
 
 
+_PLAN, _RESULTS = 'plan.json', 'results.jsonl'
+_NOT_RUN = 127                         # what a tool the helper never reached reports
+
+
+def _msiexec() -> str:
+    """msiexec by its full path: the elevated helper runs in the temp dir."""
+    return os.environ.get('SystemRoot', r'C:\Windows').rstrip('\\') + r'\System32\msiexec.exe'
+
+
+def run_tools_elevated(tools, on_each=None) -> 'list | None':
+    """Run Windows programs (each with .exe and .args: a store install's
+    redistributables and its script interpreter) in order as
+    administrator, behind one UAC prompt: nexus-cli is elevated once,
+    hidden (--elevated-tools), and runs each through quiet_setup. An .msi
+    goes through msiexec. -> their exit codes in order, or None when the
+    prompt was declined (nothing ran). `on_each(index, rc)` hears each as
+    it ends; one the helper never reached (it died) reports 127.
+
+    The elevated process gets a fresh environment (and over the shoulder,
+    another user), so everything it needs is in a plan file of absolute
+    paths in a folder made here, and it answers in that folder."""
+    import json
+    import shutil
+    import tempfile
+    from nexus import paths
+    work = Path(tempfile.mkdtemp(prefix='nexus-tools-'))
+    plan = []
+    for t in tools:
+        exe = Path(t.exe)
+        argv = ([str(exe), *t.args] if exe.suffix.lower() != '.msi'
+                else [_msiexec(), '/i', str(exe), *t.args])
+        plan.append({'exe': argv[0], 'args': argv[1:], 'cwd': str(exe.parent)})
+    results = work / _RESULTS
+    got: list = []
+
+    def take(more: bool) -> None:
+        try:
+            lines = results.read_text(encoding='utf-8').splitlines(keepends=True)
+        except OSError:
+            return
+        for line in lines[len(got):]:
+            if more and not line.endswith('\n'):
+                break                              # still being written
+            try:
+                rc = int(json.loads(line)['rc'])
+            except (ValueError, KeyError, TypeError):
+                rc = _NOT_RUN
+            got.append(rc)
+            if on_each:
+                on_each(len(got) - 1, rc)
+    try:
+        (work / _PLAN).write_text(json.dumps({'v': 1, 'tools': plan}), encoding='utf-8')
+        cli = paths.cli_command(same_python=True)
+        try:
+            proc = platform.run_elevated(cli[0], [*cli[1:], platform.ELEVATED_TOOLS_ARG,
+                                                  str(work)], cwd=work, hide=True)
+        except platform.ElevationCancelled:
+            return None
+        except OSError as e:
+            log.print(f"  [!] Couldn't start the setup programs as administrator: {e}")
+            proc = None
+        try:
+            while proc is not None and proc.poll() is None:
+                take(True)
+                time.sleep(0.25)
+        except KeyboardInterrupt:
+            log.print("\n  [!] The setup programs run as administrator and keep going; close "
+                      "their windows to stop them.")
+            raise
+        take(False)
+        while len(got) < len(plan):
+            got.append(_NOT_RUN)
+            if on_each:
+                on_each(len(got) - 1, _NOT_RUN)
+        return got[:len(plan)]
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def elevated_tools(argv: list) -> int:
+    """The elevated half of run_tools_elevated (nexus-cli --elevated-tools
+    <folder>): runs the plan's programs in order through quiet_setup and
+    appends {"i", "rc"} for each to results.jsonl as it ends. Reads nothing
+    but the plan (no config, no registry). 2 for a plan it can't read."""
+    import json
+    try:
+        work = Path(argv[0])
+        plan = json.loads((work / _PLAN).read_text(encoding='utf-8'))['tools']
+        items = [(str(t['cwd']), str(t['exe']), [str(a) for a in t['args']]) for t in plan]
+    except (IndexError, OSError, ValueError, KeyError, TypeError):
+        return 2
+    with open(work / _RESULTS, 'a', encoding='utf-8') as out:
+        for i, (cwd, exe, args) in enumerate(items):
+            try:
+                rc = platform.quiet_setup([cwd, exe, *args])
+            except OSError:
+                rc = _NOT_RUN
+            out.write(json.dumps({'i': i, 'rc': rc}) + '\n')
+            out.flush()
+    return 0
+
+
 def _remove_if_empty(path: Path) -> None:
     try:
         path.rmdir()
@@ -512,7 +624,7 @@ from .repack import (_install_session, clear_incomplete_marker, exe_candidates, 
     refuse_low_disk,
     repack_fingerprint, repack_info, verify_bins, write_incomplete_marker)  # noqa: E402
 from .sgdb import fetch_artwork  # noqa: E402
-from nexus.inno import inno_header  # noqa: E402
+from nexus.installers import identify, silent_args, UNVERIFIED_SILENT  # noqa: E402
 from .steam import add_steam_shortcut_native, steam_is_running  # noqa: E402
 from .savedata import (backup_manifest_saves, is_manifest_backup, latest_save_backup,
     manifest_save_entry, PRE_RESTORE, restore_manifest_saves)  # noqa: E402

@@ -20,7 +20,7 @@ if nx is not None:
     from PyQt6.QtCore import QEvent, QObject, Qt
     from PyQt6.QtGui import QKeyEvent
     from PyQt6.QtWidgets import QApplication, QMenu, QPushButton, QWidget
-    from nexus.gui import art
+    from nexus.gui import art, motion as motion_mod
     from nexus.gui.tiles import GameTile
 
 REPO = Path(__file__).resolve().parent.parent
@@ -34,6 +34,26 @@ def fake_games():
          'launcher': 'steam://rungameid/1', 'last_played': '2026-09-29T10:00:00'},
         {'slug': 'gamma', 'display_name': 'Gamma', 'source': 'nexus', 'launcher': '/g'},
     ]
+
+
+@unittest.skipIf(nx is None, "PyQt6 not available")
+class Track(unittest.TestCase):
+    """The stage track's layout, which the Ribbon's download items share."""
+
+    def test_store_track_segments(self):
+        from nexus import pipeline
+        from nexus.gui.pipeline_view import track_segments
+        c = pipeline.store_cards({'store-gog-1': {
+            'hash': 'store-gog-1', 'stage': 'install', 'updated_at': 100.0, 'pid': 1}},
+            100.0, {1})[0]
+        segs = track_segments(c['track'], 1000, 10)
+        self.assertEqual([(s['stage'], s['label'], s['status']) for s in segs],
+                         [('download', "✓ DOWNLOAD", 'done'), ('prepare', "PREPARE", 'active'),
+                          ('finish', "FINISH", 'todo')])
+        self.assertEqual([round(s['w']) for s in segs], [686, 245, 49])     # 980 by weight
+        torrent = track_segments(pipeline._track('download', verified=True, frac=.5), 1000, 10)
+        self.assertEqual([s['stage'] for s in torrent], ['download', 'verify', 'install',
+                                                          'finish'])
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")
@@ -185,7 +205,7 @@ class Ribbon(_RibbonWindow):
         w._apply_controls({'ribbon_classic': True})
         rects = []
         with mock.patch.object(bg, 'update', lambda *a: rects.append(a)):
-            with mock.patch.object(art, 'MOTION', True):
+            with mock.patch.object(motion_mod, 'MOTION', True):
                 bg.ribbon_marks()
                 self.assertTrue(bg._marks_timer.isActive())
                 bg._marks_tick()
@@ -197,14 +217,14 @@ class Ribbon(_RibbonWindow):
                 self.assertFalse(bg._marks_timer.isActive())
                 self.assertIsNone(bg._marks)
             for why in ('motion', 'contrast', 'glow'):
-                with mock.patch.object(art, 'MOTION', why != 'motion'), \
+                with mock.patch.object(motion_mod, 'MOTION', why != 'motion'), \
                         mock.patch.dict(LOOK, {'contrast': why == 'contrast',
                                                'glow': 0 if why == 'glow' else 1.0}):
                     bg.ribbon_marks()
                     self.assertFalse(bg._marks_timer.isActive(), why)
         bg.update()
         bg.grab()                                                 # paints with a colour, no qFatal
-        with mock.patch.object(art, 'MOTION', True):
+        with mock.patch.object(motion_mod, 'MOTION', True):
             bg.ribbon_marks()
             bg.grab()                                             # and with marks
         bg._marks_timer.stop()
@@ -217,7 +237,7 @@ class Ribbon(_RibbonWindow):
         bg = w.background
         rb = self._ribbon()
         running = lambda: bg._live_timer.isActive()  # noqa: E731
-        with mock.patch.object(art, 'MOTION', True):
+        with mock.patch.object(motion_mod, 'MOTION', True):
             self.assertFalse(running())                           # 'input': no timer
             w._apply_controls({'ribbon_motion': 'live'})
             self.assertEqual(bg.ribbon, 'live')
@@ -295,10 +315,10 @@ class Ribbon(_RibbonWindow):
             w.set_theatre(True)
             w._sync_ribbon()
             self.assertTrue(running())
-        with mock.patch.object(art, 'MOTION', False):             # NEXUS_NO_MOTION
+        with mock.patch.object(motion_mod, 'MOTION', False):             # NEXUS_NO_MOTION
             w._sync_ribbon()
             self.assertFalse(running())
-        with mock.patch.object(art, 'MOTION', True):
+        with mock.patch.object(motion_mod, 'MOTION', True):
             w._sync_ribbon()
             self.assertTrue(running())
         with mock.patch.object(w, '_sync_ribbon') as sync:
@@ -555,11 +575,11 @@ class Ribbon(_RibbonWindow):
         bg = w.background
         rb = self._ribbon()
         timer = bg._ribbon_timer
-        self.assertFalse(art.MOTION)                              # the tests' NEXUS_NO_MOTION
+        self.assertFalse(motion_mod.MOTION)                              # the tests' NEXUS_NO_MOTION
         self._press(Qt.Key.Key_Right, rb)
         self.assertFalse(timer.isActive())
         self.assertFalse(rb.sliding())
-        with mock.patch.object(art, 'MOTION', True):
+        with mock.patch.object(motion_mod, 'MOTION', True):
             self.assertTrue(bg.ribbon_moves())
             bg.ribbon_step(1)
             self.assertTrue(timer.isActive())                     # one glide, then it stops
@@ -639,7 +659,7 @@ class Ribbon(_RibbonWindow):
             self._pump()
             self.win._apply_controls({'theatre_layout': 'ribbon'})
             self._pump()
-            with mock.patch.object(art, 'MOTION', True):            # falling, not just painted
+            with mock.patch.object(motion_mod, 'MOTION', True):            # falling, not just painted
                 self.win.set_appearance({**self.win.prefs.appearance, 'snow': False}, save=False)
                 self.win.set_appearance({**self.win.prefs.appearance, 'snow': True}, save=False)
                 self.assertTrue(self.win._snow_theatre._timer.isActive())
@@ -1212,7 +1232,7 @@ class GameLayer(_RibbonWindow):
         w = self.win
         bg = w.background
         running = lambda: bg._live_timer.isActive()  # noqa: E731
-        with mock.patch.object(art, 'MOTION', True):
+        with mock.patch.object(motion_mod, 'MOTION', True):
             self._ribbon()
             w._apply_controls({'ribbon_motion': 'live'})
             w._ribbon_app_state(Qt.ApplicationState.ApplicationActive)

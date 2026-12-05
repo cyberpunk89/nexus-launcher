@@ -21,6 +21,10 @@ from __future__ import annotations
 from datetime import datetime
 
 STAGES = (('download', .52), ('verify', .10), ('install', .33), ('finish', .05))
+# A store install's track (--store-install): the store's own download, then
+# Prepare (the game's setup programs) and Finish. No Verify: every chunk is
+# checked as it lands.
+STORE_STAGES = (('download', .70), ('prepare', .25), ('finish', .05))
 FRESH_S = 60                # a progress file older than this is a dead install's
 STUCK_S = 86400             # started this long ago without a word: it stopped
 READY_HOURS = 24            # an installed game stays a Ready card this long
@@ -93,16 +97,24 @@ def _check(r: dict) -> float | None:
         return None
 
 
+def track_stages(track) -> tuple:
+    """The stage list a card's track was built from: STORE_STAGES for a
+    store install's (it has Prepare), STAGES otherwise."""
+    return STORE_STAGES if any(t.get('stage') == 'prepare' for t in track or ()) else STAGES
+
+
 def _track(stage: str, *, verified: bool, frac, failed: bool = False,
-           ready: bool = False, pending: bool = False) -> list[dict]:
-    """The four segments. A Verify that didn't run (Nexus's MD5 check is
-    opt-in) is "skipped" and its share folds into Download."""
-    names = [s for s, _w in STAGES]
+           ready: bool = False, pending: bool = False, stages=STAGES) -> list[dict]:
+    """The segments of `stages` (STAGES: four). A Verify that didn't run
+    (Nexus's MD5 check is opt-in) is "skipped" and its share folds into
+    Download."""
+    names = [s for s, _w in stages]
+    weights = dict(stages)
     at = names.index(stage) if stage in names else len(names)
     out = []
-    for i, (name, weight) in enumerate(STAGES):
-        if name == 'download' and not verified:
-            weight += dict(STAGES)['verify']
+    for i, (name, weight) in enumerate(stages):
+        if name == 'download' and not verified and 'verify' in weights:
+            weight += weights['verify']
         if name == 'verify' and not verified:
             out.append({'stage': name, 'weight': 0, 'frac': None, 'status': 'skipped'})
             continue
@@ -343,6 +355,113 @@ def _card(r: dict, p, now: float, alive) -> dict | None:
     return c
 
 
+_STORE_STAGE = {'download': 'download', 'install': 'prepare', 'finish': 'finish'}
+_STORE_STATE = {'download': 'downloading', 'prepare': 'installing', 'finish': 'finishing'}
+
+
+def store_recent(p, now: float) -> bool:
+    """A store install's file written in the last minute, at any of its
+    stages, without a final record (recent() for a store install)."""
+    if not isinstance(p, dict) or p.get('stage') not in _STORE_STAGE or p.get('end'):
+        return False
+    try:
+        age = now - float(p.get('updated_at'))
+    except (TypeError, ValueError):
+        return False
+    return -FRESH_S < age <= FRESH_S
+
+
+def _store_card(spec: str, *, title, slug, stage: str, state: str, step: str,
+                frac, done=None, total=None, rate=None, reason=None, installed_at=None,
+                drive=None, update: bool = False) -> dict:
+    """A store install's card: the torrent card's shape, hash None, keyed by
+    `store:<spec>`, `spec` the --store-install argument (STORE:ID); `update`
+    for an update of an installed game (--store-update), whose Retry runs the
+    update again."""
+    ready, failed = state == 'ready', state == 'failed'
+    eta = int((total - done) / rate) if (state == 'downloading' and rate and total
+                                         and done is not None) else None
+    c = {'key': f'store:{spec}', 'hash': None, 'store': spec.split(':', 1)[0], 'spec': spec,
+         'update': bool(update), 'title': title or slug or spec, 'slug': slug, 'appid': None, 'repack_slug': None,
+         'stage': stage, 'state': state, 'step': step, 'error': None, 'reason': reason,
+         'track': _track(stage, verified=True, frac=frac, failed=failed, ready=ready,
+                         pending=state == 'waiting', stages=STORE_STAGES),
+         'overall': None, 'eta': eta, 'eta_est': False, 'eta_stage': eta, 'eta_all': False,
+         'download': {'done': done, 'total': total, 'rate': rate or 0, 'eta': eta},
+         'install': None,
+         'need': {'download': max(0, total - (done or 0))
+                  if stage == 'download' and total and not (ready or failed) else 0,
+                  'install': 0},
+         'drives': {'download': drive, 'install': drive},
+         'repack_bytes': None, 'original_bytes': None, 'installed_at': installed_at,
+         'verify': None, 'queue': None, 'check': None}
+    c['overall'] = 0.0 if state == 'waiting' else overall(c)
+    return c
+
+
+def waiting_card(spec: str, title, slug) -> dict:
+    """The card of a store install queued in this window that hasn't
+    written its progress file yet."""
+    return _store_card(spec, title=title, slug=slug,
+                       stage='download', state='waiting', step="Waiting to start", frac=0.0)
+
+
+def store_cards(progress: dict, now: float, alive, install_drive=None,
+                kept=None) -> list[dict]:
+    """A card for every store install's progress file (store-<store>-<id>):
+    running (fresh: Download, Prepare or Finish), ended (its final record:
+    Ready for READY_HOURS after installed_at, or Failed with its reason) or
+    left behind by a process that died (Failed, 'stopped'). A file older
+    than a day is skipped (prune_progress removes it). Both drives are the
+    install drive: a store download lands in the game's folder. `kept`
+    (None: not known) is the keys whose game folder is still there: a
+    failed or stopped install whose folder was discarded has nothing to
+    resume, so it has no card."""
+    out = []
+    for key, p in (progress or {}).items():
+        m = isinstance(key, str) and key.startswith('store-') and key[6:].partition('-')
+        if not m or not m[2] or not isinstance(p, dict):
+            continue
+        spec = f'{m[0]}:{m[2]}'
+        try:
+            age = now - float(p.get('ended_at') or p.get('updated_at'))
+        except (TypeError, ValueError):
+            continue
+        if age > READY_HOURS * 3600:
+            continue
+        stage = _STORE_STAGE.get(p.get('stage'), 'download')
+        done, total = _num(p.get('downloaded')), _num(p.get('download_total'))
+        try:
+            rate = float(p['download_rate']) if p.get('download_rate') else None
+        except (TypeError, ValueError):
+            rate = None
+        kw = {'title': p.get('title'), 'slug': p.get('slug'), 'done': done, 'total': total,
+              'drive': install_drive, 'update': bool(p.get('update'))}
+        end = p.get('end')
+        if end == 'installed':
+            at = epoch(p.get('installed_at'))
+            if at is None or now - at > READY_HOURS * 3600:
+                continue
+            c = _store_card(spec, stage='ready', state='ready', step="Ready to play",
+                            frac=1.0, installed_at=p.get('installed_at'), **kw)
+        elif end or not (store_recent(p, now) and p.get('pid') in alive):
+            if kept is not None and key not in kept:
+                continue                            # discarded: nothing to resume
+            reason = str(p.get('reason') or 'error') if end else 'stopped'
+            c = _store_card(spec, stage=stage, state='failed', reason=reason,
+                            step=FAILED_STEPS.get(reason, FAILED_STEPS['error']),
+                            frac=min(1.0, done / total) if stage == 'download' and total
+                            and done is not None else 0.0, **kw)
+        else:
+            frac = (min(1.0, done / total) if total and done is not None else 0.0) \
+                if stage == 'download' else 0.0
+            step = "Updating" if kw['update'] and stage == 'prepare' else str(p.get('step') or '')
+            c = _store_card(spec, stage=stage, state=_STORE_STATE[stage],
+                            step=step, frac=frac, rate=rate, **kw)
+        out.append(c)
+    return out
+
+
 def _after(a, b) -> bool:
     """Whether ISO time `a` is at or after ISO time `b` (False if either is
     missing or unreadable)."""
@@ -366,7 +485,7 @@ def sections(cards: list, rows: list, played: dict) -> dict:
                          key=lambda c: (c.get('queue') is None, c.get('queue') or 0)))
     ready = [c for c in cards if c['state'] == 'ready'
              and not _after(played.get(c.get('slug')), c.get('installed_at'))]
-    shown = {c['hash'] for c in progress + ready}
+    shown = {c['hash'] for c in progress + ready if c.get('hash')}
     done = [r for r in rows if r.get('tracked') and r.get('installed_at')
             and r.get('hash') not in shown
             and not _after(r.get('history_cleared'), r.get('installed_at'))]
@@ -406,14 +525,14 @@ STALL_S = 1200              # downloading, no ETA and no new bytes this long: st
 
 
 def stalled(seen: dict, cards: list, now: float) -> set:
-    """The hashes of downloads that look stuck: the client says
+    """The hashes of torrent downloads that look stuck: the client says
     downloading, has no ETA, and no new bytes came for STALL_S. `seen` is
     the caller's {hash: (done_bytes, since)}, updated here; a card that is
     paused, moved on or gone leaves it."""
     out, live = set(), set()
     for c in cards:
-        h = c['hash']
-        if c['state'] != 'downloading':
+        h = c.get('hash')
+        if c['state'] != 'downloading' or not h:      # a store install has no client to stall
             continue
         live.add(h)
         done = (c.get('download') or {}).get('done')
@@ -505,7 +624,7 @@ def deal_index(cards: list) -> dict:
     shows the card still on its way rather than a Ready one."""
     out: dict = {}
     for c in cards or ():
-        keys = [f"hash:{c.get('hash')}"]
+        keys = [f"hash:{c['hash']}"] if c.get('hash') else []
         if c.get('appid') is not None and str(c['appid']):
             keys.append(f"appid:{c['appid']}")
         for slug in {c.get('slug'), c.get('repack_slug')} - {None, ''}:

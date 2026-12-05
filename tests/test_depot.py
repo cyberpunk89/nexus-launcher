@@ -19,6 +19,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
 from nexus import depot, net, platform  # noqa: E402
+from tests.oskind import windows_only  # noqa: E402
 
 
 def md5(data: bytes) -> str:
@@ -493,6 +494,27 @@ class Verify(unittest.TestCase):
             depot.verify(self.dest, m, cancel=lambda: True)
 
 
+class Serialise(unittest.TestCase):
+    def test_round_trip_and_bad_data(self):
+        m, _ = build({'a.bin': b'AAAAAAAABBBBBBBB', 'sub/b.bin': b'CCCCCCCC'})
+        m = depot.Manifest('b9', m.entries + (
+            depot.Entry('d', kind='dir'),
+            depot.Entry('l', kind='link', target='a.bin'),
+            depot.Entry('x', size=0, sha256='ab' * 32, exec=True)), m.chunks)
+        d = depot.dump(m)
+        self.assertEqual(depot.load(json.loads(json.dumps(d))), m)
+        for name, bad in {'not a dict': [], 'no entries': {'build': 'b'},
+                          'entry is not a dict': {'build': 'b', 'entries': [1], 'chunks': {}},
+                          'part is short': {'build': 'b', 'chunks': {},
+                                            'entries': [{'path': 'f', 'parts': [['k']]}]},
+                          'size is text': {'build': 'b', 'chunks': {},
+                                           'entries': [{'path': 'f', 'size': 'x'}]}}.items():
+            with self.subTest(name):
+                with self.assertRaises(depot.DepotError) as cm:
+                    depot.load(bad)
+                self.assertEqual(cm.exception.kind, 'manifest')
+
+
 class Remove(unittest.TestCase):
     def test_only_listed_and_empty_dirs(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -544,6 +566,33 @@ class Seams(unittest.TestCase):
             self.assertEqual(fetch(chunk), b'12345')
         get.assert_called_once_with('https://cdn.example/k1?sig=1', timeout=9,
                                     secret=True, limit=5)
+
+
+class LongPaths(unittest.TestCase):
+    """A store game's deep files past Windows' 260 characters, with long
+    paths off as Windows ships (w-210): depot's file calls go through
+    platform.long_path. Real paths, so the VM checks it."""
+
+    @windows_only
+    def test_writes_verifies_removes_past_260(self):
+        import shutil
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, platform.long_path(tmp), True)
+        dest = Path(tmp) / ('d' * 90) / ('e' * 90) / 'game'
+        deep = 'Content/' + 'Paks' * 15 + '/' + 'f' * 40 + '/level.pak'
+        m, blobs = build({deep: b'0123456789abcdef' * 3, 'game.exe': b'MZ' * 8})
+        target = dest / deep
+        self.assertGreater(len(str(target)), 260)
+        depot.run(depot.plan(m, dest), FakeFetch(blobs))
+        self.assertTrue(os.path.isfile(platform.long_path(target)))
+        self.assertEqual(depot.verify(dest, m), [])
+        with open(platform.long_path(target), 'r+b') as f:
+            f.write(b'X')
+        self.assertEqual([e.path for e in depot.verify(dest, m)], [deep])
+        depot.run(depot.plan(m.only(depot.verify(dest, m)), dest), FakeFetch(blobs))
+        self.assertEqual(depot.verify(dest, m), [])
+        self.assertEqual(depot.remove(dest, m), 2)
+        self.assertFalse(os.path.exists(platform.long_path(target)))
 
 
 if __name__ == '__main__':

@@ -4,6 +4,8 @@ import os
 import sys
 from pathlib import Path
 
+from nexus.cfgvalue import as_bool
+
 from .common import CONFIG_PATH, default_install_base, default_scan_dir
 
 
@@ -14,20 +16,12 @@ def load_config() -> dict:
     cfg = {'api_key': None, 'steam': True, 'steam_account': None,
            'desktop': True, 'heroic': True, 'proton': None,
            'heroic_proton': None, 'install_base': None, 'scan_dir': None, 'scan_dirs': [],
-           'unattended': True, 'trash_repack': False, 'runner': 'auto',
+           'unattended': True, 'trash_repack': False, 'install_unpack': 'run', 'runner': 'auto',
            'discord_client_id': None, 'keep_awake': True, 'subvolumes': True,
            'snapshots_keep': 1, 'repacks': True,
            'report_relay': True, 'report_url': None, 'steam_web_api_key': None,
            'friends_enabled': False, 'friends_steamid': None, 'stats_count': None,
-           'import_steam_log': True, 'ledger': True}
-
-    def as_bool(v, default=True):
-        # `steam = "no"` is a truthy string; only real TOML booleans count.
-        if isinstance(v, bool):
-            return v
-        if isinstance(v, str):
-            return v.strip().lower() in ('1', 'true', 'yes', 'on')
-        return default
+           'import_steam_log': True, 'ledger': True, 'prefer_native': True}
 
     try:
         import tomllib
@@ -59,6 +53,9 @@ def load_config() -> dict:
         cfg['unattended'] = as_bool(data.get('install', {}).get('unattended', True))
         cfg['trash_repack'] = as_bool(data.get('install', {}).get('trash_repack', False),
                                       default=False)
+        # Unpack GOG installers with innoextract: only exactly "extract".
+        cfg['install_unpack'] = ('extract' if data.get('install', {}).get('unpack') == 'extract'
+                                 else 'run')
         cfg['runner'] = (data.get('runner', {}).get('backend') or 'auto').lower()
         # The Proton games are *played* with (launch.sh, Steam, Heroic). The
         # older [heroic] proton key means the same thing and is still honoured.
@@ -90,6 +87,9 @@ def load_config() -> dict:
         hi = data.get('history') if isinstance(data.get('history'), dict) else {}
         cfg['import_steam_log'] = as_bool(hi.get('import_steam_log', True))
         cfg['ledger'] = as_bool(hi.get('ledger', True))     # nexus/ledger.py (w-151)
+        # [gog] prefer_native: a GOG game with a Linux build installs that one (w-209).
+        gg = data.get('gog') if isinstance(data.get('gog'), dict) else {}
+        cfg['prefer_native'] = as_bool(gg.get('prefer_native', True))
         rp = data.get('repacks')
         cfg['repacks'] = not isinstance(rp, dict) or rp.get('enabled', True) is not False
         try:

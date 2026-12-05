@@ -13,16 +13,8 @@ from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkReques
 
 from nexus import net, paths as NX
 
+from .motion import anim_ms  # noqa: F401  (NEXUS_NO_MOTION and the levels live there)
 from .theme import FONTS, P
-
-
-# NEXUS_NO_MOTION=1 turns animations off (deterministic screenshots, or for
-# anyone who prefers a still UI).
-MOTION = os.environ.get('NEXUS_NO_MOTION') != '1'
-
-
-def anim_ms(ms: int) -> int:
-    return ms if MOTION else 0
 
 
 def screen_dpr() -> float:

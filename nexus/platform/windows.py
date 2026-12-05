@@ -714,15 +714,16 @@ class Elevated:
             _k32.CloseHandle(self._h)
 
 
-def run_elevated(exe, args, cwd=None, quiet=False) -> Elevated:
+def run_elevated(exe, args, cwd=None, quiet=False, hide=False) -> Elevated:
     """Start `exe args` as administrator: the UAC prompt (none when we're
     elevated already). Raises ElevationCancelled when the user says no,
     OSError for anything else (missing exe, ...). quiet: for a silent
     installer, what's elevated is nexus-cli, hidden, which runs `exe` with
     its music, console windows and closing web page kept away (quiet_setup);
-    the handle is then nexus-cli's, and its exit code the installer's."""
+    the handle is then nexus-cli's, and its exit code the installer's.
+    hide: `exe` gets no window (nexus-cli's own elevated helper)."""
     from nexus.platform import ElevationCancelled, QUIET_SETUP_ARG
-    show = _SW_SHOWNORMAL
+    show = _SW_HIDE if hide else _SW_SHOWNORMAL
     if quiet:
         cli = cli_command(Path(__file__).resolve().parents[2], True)
         exe, args, show = cli[0], [*cli[1:], QUIET_SETUP_ARG, str(cwd or ''), str(exe),

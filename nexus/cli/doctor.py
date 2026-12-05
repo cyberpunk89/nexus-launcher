@@ -437,6 +437,7 @@ def doctor_checks(install_base: Path) -> list[dict]:
               'steam': False}] if tag else None)
     add(R, 'ok' if shutil.which('winetricks') else 'info', 'winetricks',
         'found' if shutil.which('winetricks') else 'not found (only needed for --deps)')
+    _innoextract_row(add, R)
     try:
         import vdf  # noqa: F401
         has_vdf = True
@@ -587,6 +588,24 @@ def doctor_checks(install_base: Path) -> list[dict]:
     for row in snapshot_doctor(install_base):
         add(S, *row)
     return out
+
+
+def _innoextract_row(add, group: str) -> None:
+    """Linux: is innoextract installed, and new enough for every installer.
+    Nexus never downloads it; the tip points at the distro package."""
+    from nexus import tools
+    t = tools.innoextract()
+    if not t:
+        add(group, 'info', 'innoextract', 'not found (optional)',
+            "Unpacks installers without running them in Wine: "
+            + install_hint('innoextract', 'innoextract'))
+    elif t['full']:
+        add(group, 'ok', 'innoextract', f"{t['version']} at {t['path']}")
+    else:
+        add(group, 'info', 'innoextract',
+            f"{t['version'] or 'unknown version'} at {t['path']} — GOG installers only",
+            'Version 1.10 or newer also reads other installers; update it with your '
+            'package manager')
 
 
 LONG_PATHS_HELP = ('https://learn.microsoft.com/windows/win32/fileio/'

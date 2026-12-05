@@ -393,12 +393,17 @@ class Tool:
     key: str = ''               # what it is told apart by (default: name)
 
 
-def run_windows_tools(tools: list, pfx: Prefix, on_done=None) -> dict:
+def run_windows_tools(tools: list, pfx: 'Prefix | None' = None, on_done=None) -> dict:
     """Run each tool in the prefix in order, quietly (no browser, no console
     window), and say how each went in a line the app reads:
     "  [n/N] name: ok" or "  [n/N] name: exit 3". A tool that fails or can't
     start is reported, never raised. `on_done(key, rc)` hears each tool as it
-    finishes. Returns {key: exit code} (key: the tool's key, else its name)."""
+    finishes. Returns {key: exit code} (key: the tool's key, else its name).
+    Without a prefix (the Windows edition) they run as administrator behind
+    one UAC prompt; when it is declined none runs, every value is None and
+    on_done hears nothing."""
+    if pfx is None:
+        return _run_tools_elevated(tools, on_done)
     done = {}
     with browser_muted(pfx.path, pfx.env, pfx.runner, pfx.proton):
         for i, t in enumerate(tools, 1):
@@ -412,6 +417,29 @@ def run_windows_tools(tools: list, pfx: Prefix, on_done=None) -> dict:
             if on_done:
                 on_done(t.key or t.name, rc)
             log.print(f"  [{i}/{len(tools)}] {t.name}: " + ("ok" if rc == 0 else f"exit {rc}"))
+    return done
+
+
+# Exit codes Windows installers use for "it worked": 1638 a newer copy is
+# installed already (VC++), 3010 and 1641 a restart is wanted (VC++, msiexec).
+WINDOWS_OK = frozenset({0, 1638, 1641, 3010})
+
+
+def _run_tools_elevated(tools: list, on_done=None) -> dict:
+    """run_windows_tools on Windows: install_win.run_tools_elevated, with
+    the same lines and on_done as each tool ends."""
+    from .install_win import run_tools_elevated
+    done = {}
+
+    def each(i: int, rc: int) -> None:
+        t = tools[i]
+        done[t.key or t.name] = rc
+        if on_done:
+            on_done(t.key or t.name, rc)
+        log.print(f"  [{i + 1}/{len(tools)}] {t.name}: "
+                  + ("ok" if rc in WINDOWS_OK else f"exit {rc}"))
+    if run_tools_elevated(tools, on_each=each) is None:
+        return {t.key or t.name: None for t in tools}
     return done
 
 
@@ -545,6 +573,7 @@ def write_launch_script(launch_path: Path, compatdata: Path | None,
     `--launch`). With runner='umu', umu-run launches the exe (and, at first
     play, bootstraps the Steam Linux Runtime GE-Proton needs). With
     runner='proton' + compatdata, Proton runs it via STEAM_COMPAT_DATA_PATH.
+    runner='native' runs the program itself (a Linux build): no Wine, no prefix.
     Otherwise falls back to raw `wine` with WINEPREFIX.
 
     `launch` is the game's launch profile: its env is exported, its wrappers
@@ -567,6 +596,8 @@ def write_launch_script(launch_path: Path, compatdata: Path | None,
         lines += [f'export STEAM_COMPAT_DATA_PATH={q(str(compatdata))}',
                   f'export STEAM_COMPAT_CLIENT_INSTALL_PATH={home_steam}']
         cmd = [q(str(proton)), 'run']
+    elif runner == 'native':                  # a Linux build: the program is the command
+        cmd = []
     else:
         lines += [f'export WINEPREFIX={q(str(wine_prefix))}']
         cmd = ['wine']

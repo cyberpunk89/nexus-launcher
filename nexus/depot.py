@@ -79,6 +79,32 @@ class Manifest:
                         self.chunks)
 
 
+def dump(m: Manifest) -> dict:
+    """`m` as plain JSON-able data (kept beside an installed build)."""
+    return {'build': m.build,
+            'chunks': {k: [c.size, c.csize, c.md5, c.cmd5, c.codec] for k, c in m.chunks.items()},
+            'entries': [{'path': e.path, 'kind': e.kind, 'size': e.size, 'md5': e.md5,
+                         'sha256': e.sha256, 'exec': e.exec, 'target': e.target,
+                         'parts': [[p.chunk, p.offset, p.size, p.skip] for p in e.parts]}
+                        for e in m.entries]}
+
+
+def load(d) -> Manifest:
+    """The Manifest `dump` made; DepotError('manifest') for anything else."""
+    try:
+        chunks = {str(k): Chunk(str(k), int(v[0]), int(v[1]), v[2], v[3], str(v[4]))
+                  for k, v in d['chunks'].items()}
+        entries = tuple(
+            Entry(str(e['path']), str(e.get('kind', 'file')),
+                  tuple(Part(str(q[0]), int(q[1]), int(q[2]), int(q[3])) for q in e.get('parts', ())),
+                  int(e.get('size', 0)), e.get('md5'), e.get('sha256'), bool(e.get('exec')),
+                  e.get('target'))
+            for e in d['entries'])
+        return Manifest(str(d['build']), entries, chunks)
+    except (TypeError, ValueError, KeyError, IndexError, AttributeError):
+        raise DepotError("the saved file list is unreadable", 'manifest') from None
+
+
 _RESERVED = re.compile(r'(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$', re.I)
 
 
@@ -95,15 +121,19 @@ def _parts(rel: str) -> list:
     return [p for p in re.split(r'[\\/]+', rel or '') if p and p != '.']
 
 
-def safe_join(root, rel: str) -> Path:
+def safe_join(root, rel: str, posix: bool = False) -> Path:
     """`rel` (backslashes or slashes) inside `root`. DepotError('path') for
     '..', a root or drive, ':' (NTFS streams), NUL, nothing, our own .nexus
-    folder, and names Windows can't have (CON, NUL.txt, trailing '.' or ' ')."""
+    folder, and names Windows can't have (CON, NUL.txt, trailing '.' or ' ').
+    `posix` (a Linux archive) keeps the '..', rooted, NUL and .nexus checks
+    and drops the Windows name rules."""
     text = rel or ''
     parts = _parts(text)
-    if (not parts or '\0' in text or ':' in text or re.match(r'[\\/]', text)
-            or '..' in parts or parts[0].lower() == '.nexus'
-            or any(_RESERVED.match(x) or x[-1] in '. ' for x in parts)):
+    bad = (not parts or '\0' in text or re.match(r'[\\/]', text)
+           or '..' in parts or parts[0].lower() == '.nexus')
+    if not posix:
+        bad = bad or ':' in text or any(_RESERVED.match(x) or x[-1] in '. ' for x in parts)
+    if bad:
         raise DepotError(f"unsafe path: {text!r}", 'path')
     return Path(root, *parts)
 
@@ -200,20 +230,24 @@ def _check_parts(e: Entry, chunks: dict) -> None:
         raise DepotError(f"{e.path}: parts don't cover the file", 'manifest')
 
 
-def _check(manifest: Manifest) -> dict:
+def check(manifest: Manifest, posix: bool = False) -> dict:
     """{entry path: normalised parts}; DepotError('manifest') for case-folded
-    duplicates, 'path' for an unsafe path or a link leaving the build."""
+    duplicates, 'path' for an unsafe path or a link leaving the build or
+    passing through another link. `posix`: a Linux archive (names are case
+    sensitive, no Windows name rules)."""
+    fold = (lambda t: t) if posix else (lambda t: t.casefold())
     seen, out = {}, {}
-    leaves = {'/'.join(_parts(e.path)).casefold() for e in manifest.entries if e.kind != 'dir'}
+    leaves = {fold('/'.join(_parts(e.path))) for e in manifest.entries if e.kind != 'dir'}
+    links = {fold('/'.join(_parts(e.path))) for e in manifest.entries if e.kind == 'link'}
     for e in manifest.entries:
-        safe_join('', e.path)
+        safe_join('', e.path, posix)
         parts = _parts(e.path)
-        key = '/'.join(parts).casefold()
+        key = fold('/'.join(parts))
         if key in seen:
             raise DepotError(f"{e.path} and {seen[key]} differ only in case", 'manifest')
         seen[key] = e.path
         out[e.path] = parts
-        if any('/'.join(parts[:i]).casefold() in leaves for i in range(1, len(parts))):
+        if any(fold('/'.join(parts[:i])) in leaves for i in range(1, len(parts))):
             raise DepotError(f"{e.path} sits inside a file", 'manifest')
         if e.kind == 'file':
             _check_parts(e, manifest.chunks)
@@ -221,10 +255,22 @@ def _check(manifest: Manifest) -> dict:
             target = (e.target or '').replace('\\', '/')
             joined = posixpath.normpath(posixpath.join(*parts[:-1], target)) if parts[:-1] \
                 else posixpath.normpath(target)
-            if (not target or ':' in target or target.startswith('/')
-                    or joined == '..' or joined.startswith('../')):
+            if (not target or ':' in target and not posix or '\0' in target
+                    or target.startswith('/') or joined == '..' or joined.startswith('../')):
                 raise DepotError(f"link {e.path} leaves the folder", 'path')
+            stack = []                     # a link's target may not walk through another link
+            for comp in [*parts[:-1], *(c for c in target.split('/') if c not in ('', '.'))][:-1]:
+                if comp == '..':
+                    if stack:
+                        stack.pop()
+                    continue
+                stack.append(comp)
+                if fold('/'.join(stack)) in links:
+                    raise DepotError(f"link {e.path} passes through another link", 'path')
     return out
+
+
+_check = check
 
 
 @dataclass(frozen=True)
@@ -614,12 +660,12 @@ def run(plan: Plan, fetch, *, progress=None, cancel=None, workers: int = 6,
     _Run(plan, fetch, progress, cancel, workers, retries).go()
 
 
-def verify(dest, manifest: Manifest, *, progress=None, cancel=None) -> list:
+def verify(dest, manifest: Manifest, *, progress=None, cancel=None, posix: bool = False) -> list:
     """The entries of `manifest` that are missing or wrong in `dest`: by
     whole-file hash when the entry has one, else by each whole chunk it
     holds, else by size. Reads everything, so it takes a while."""
     dest = Path(dest)
-    parts_of = _check(manifest)
+    parts_of = check(manifest, posix)
     folders = _Folders(dest)
     total = sum(e.size for e in manifest.entries)
     files = sum(e.kind == 'file' for e in manifest.entries)
@@ -662,12 +708,12 @@ def _file_ok(path: Path, e: Entry, chunks: dict) -> bool:
     return True
 
 
-def remove(dest, manifest: Manifest) -> int:
+def remove(dest, manifest: Manifest, posix: bool = False) -> int:
     """Delete what `manifest` installed in `dest` (and any unfinished
     .nexus-part and our journal), then the folders left empty, deepest
     first, never `dest` itself. Other files stay. Returns files deleted."""
     dest = Path(dest)
-    parts_of = _check(manifest)
+    parts_of = check(manifest, posix)
     folders = _Folders(dest)
     gone, dirs = 0, {dest / '.nexus'}
     for e in manifest.entries:

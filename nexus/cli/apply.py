@@ -55,9 +55,10 @@ def regen_launch_sh(entry: dict, config: dict, proton: Path | None, *,
         # Older entries never recorded the exe; without this a regenerate would
         # replace a working launcher with the "no executable" stub.
         update_registry_entry(entry['slug'], exe=str(game_exe))
-    runner = select_runner(config.get('runner', 'auto'), proton)
+    native = is_native(entry)
+    runner = 'native' if native else select_runner(config.get('runner', 'auto'), proton)
     # A raw-wine / add-steam launcher has no compatdata: fall back to wine.
-    if runner != 'wine' and not compatdata:
+    if runner not in ('wine', 'native') and not compatdata:
         runner = 'wine'
     gameid = entry.get('umu_gameid')
     if runner == 'umu' and gameid is None and entry.get('display_name'):
@@ -87,12 +88,15 @@ def sync_steam(entry: dict, config: dict, proton: Path | None,
                                          proton, artwork, launch_options=opts)
     return add_steam_shortcut_native(
         entry['display_name'], entry['slug'], exe, game_dir, proton, artwork,
-        launch_options=format_launch_options(prof) if profile_owns_options(prof) else None)
+        launch_options=format_launch_options(prof) if profile_owns_options(prof) else None,
+        native=is_native(entry))
 
 
 def sync_heroic(entry: dict, config: dict, proton: Path | None,
                 artwork: dict | None = None) -> str | None:
     """Add or update the game's Heroic sideload entry from its registry entry."""
+    if is_native(entry):                     # Heroic has no way to run a Linux build we installed
+        return None
     exe, _, wine_prefix = _entry_paths(entry)
     prof = entry.get('launch')
     return add_heroic_entry(entry['display_name'], entry['slug'], exe, wine_prefix,
@@ -411,7 +415,7 @@ from .launchprofile import (apply_perf, changed_keys, count_changes, decode_prot
     protongen_bin, PROTONGEN_CODE_PREFIX, protongen_default_config, protongen_default_profile,
     protongen_memory_for,
     try_profile)  # noqa: E402
-from .registry import (registry_get, set_registry_steam_appid,
+from .registry import (is_native, registry_get, set_registry_steam_appid,
     update_registry_entry)  # noqa: E402
 from .repack import find_exe_in_dir, find_game_exe  # noqa: E402
 from .runner import (list_protons, proton_by_name, resolve_game_proton, resolve_umu_gameid,

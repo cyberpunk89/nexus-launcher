@@ -1402,8 +1402,8 @@ class Dwell(unittest.TestCase):
 
     def setUp(self):
         from unittest import mock
-        from nexus.gui import art
-        p = mock.patch.object(art, 'MOTION', True)
+        from nexus.gui import art, motion as motion_mod
+        p = mock.patch.object(motion_mod, 'MOTION', True)
         p.start()
         self.addCleanup(p.stop)
         self.got = []
@@ -1434,8 +1434,8 @@ class Dwell(unittest.TestCase):
 
     def test_instant_without_motion(self):
         from unittest import mock
-        from nexus.gui import art
-        with mock.patch.object(art, 'MOTION', False):
+        from nexus.gui import art, motion as motion_mod
+        with mock.patch.object(motion_mod, 'MOTION', False):
             self.d.push('a')
             self.assertEqual(self.got, ['a'])                     # read at push time
             self.assertFalse(self.d.timer.isActive())

@@ -309,7 +309,7 @@ class Space(WidgetCase):
 
     def test_arrows_move_to_the_nearest_block_by_centre(self):
         w, m = self._map()
-        with mock.patch('nexus.gui.art.MOTION', False):
+        with mock.patch('nexus.gui.motion.MOTION', False):
             m.focusInEvent(QFocusEvent(QEvent.Type.FocusIn, Qt.FocusReason.TabFocusReason))
             self.assertEqual(m.hovered, 0)
             bl = m.blocks()
@@ -329,7 +329,7 @@ class Space(WidgetCase):
 
     def test_enter_opens_the_game_and_the_more_block_does_nothing(self):
         w, m = self._map()
-        with mock.patch('nexus.gui.art.MOTION', False):
+        with mock.patch('nexus.gui.motion.MOTION', False):
             m.focusInEvent(QFocusEvent(QEvent.Type.FocusIn, Qt.FocusReason.TabFocusReason))
             QTest.keyClick(m, Qt.Key.Key_Return)
             self.assertEqual(self.hub.opened, [('page', 'disco')])
@@ -346,7 +346,7 @@ class Space(WidgetCase):
 
     def test_hover_card_says_name_size_and_idle_words(self):
         w, m = self._map()
-        with mock.patch('nexus.gui.art.MOTION', False):
+        with mock.patch('nexus.gui.motion.MOTION', False):
             i = 2
             m.mouseMoveEvent(_move(m, m.blocks()[i]['rect'].center().toPoint()))
             self.assertEqual(m.hovered, i)
@@ -361,7 +361,7 @@ class Space(WidgetCase):
 
     def test_card_goes_with_the_map(self):
         w, m = self._map()
-        with mock.patch('nexus.gui.art.MOTION', False):
+        with mock.patch('nexus.gui.motion.MOTION', False):
             m._show_card(0)
             card = m.card
             self.assertTrue(card.isVisible())

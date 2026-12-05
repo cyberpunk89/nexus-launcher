@@ -511,13 +511,21 @@ class Window(unittest.TestCase):
         self.assertFalse(w.install.repack_box.isVisibleTo(w.install))
         w.dealspage.res = {'repacks': {'10': {'slug': 'x'}}}
         self.assertEqual(w.dealspage.repacks(), {})
-        asked = []
-        with patch_gui('cli_json', lambda args, cb, *_a, **_k: asked.append(args[0])):
+        asked, full = [], []
+        w._store_checked = False
+        with patch_gui('cli_json', lambda args, cb, *_a, **_k: (
+                asked.append(args[0]), full.append(args))):
             w._check_repack_feed()
             w._torrent_polling = False
             w._poll_torrents()
         self.assertNotIn('--repack-feed', asked)
         self.assertNotIn('--repack-index', asked)
+        # the torrent client is never asked: one look for store installs only
+        self.assertEqual([a for a in full if a[0] == '--torrents'],
+                         [['--torrents', '--all', '--json', '--no-client']])
+        w._store_checked, w._torrent_polling, asked[:] = True, False, []
+        with patch_gui('cli_json', lambda args, cb, *_a, **_k: asked.append(args[0])):
+            w._poll_torrents()
         self.assertNotIn('--torrents', asked)
         self.assertFalse(w.repacks.enabled)
         with patch_gui('cli_json', lambda args, cb, *_a, **_k: asked.append(args[0])):

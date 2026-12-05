@@ -1,16 +1,20 @@
 """The look: palette and design tokens, fonts, and the Qt stylesheet."""
 
+import logging
 import re
 from pathlib import Path
 from string import Template
 from types import SimpleNamespace
 
-from PyQt6.QtCore import QPointF, Qt
+from PyQt6.QtCore import QEasingCurve, QPointF, Qt
 from PyQt6.QtGui import QColor, QFont, QFontDatabase, QPainter, QPen, QPixmap
 
+from nexus import events
 from nexus.icons import COLLECTION_ICONS, ICONS
 
 from .common import _REPO, COLLECTION_LOOK, DATA_DIR
+
+log = logging.getLogger(__name__)
 
 
 # --- Fonts -----------------------------------------------------------------
@@ -206,13 +210,8 @@ THEMES = {
     'mist':      ("Mist", {'base': '#edf1f5', 'surface': '#ffffff', 'overlay': '#e0e6ed',
                            'overlay_hi': '#c8d1dc', 'text': '#1b2633', 'subtle': '#3c4a5b',
                            'muted': '#5f6d80', 'kind': 'light', **DAWN_STATUS}),
-    # Festive (w-175): original palettes, a deeper and greener night, and a cool light one.
-    'evergreen': ("Evergreen", {'base': '#0c1612', 'surface': '#12201a', 'overlay': '#1a2d24',
-                                'overlay_hi': '#284236', 'text': '#f1f4ec', 'subtle': '#d3dccf',
-                                'muted': '#93a698'}),
-    'frost':     ("Frost", {'base': '#eef3f8', 'surface': '#ffffff', 'overlay': '#e1e9f2',
-                            'overlay_hi': '#c9d5e3', 'text': '#18263a', 'subtle': '#3a4b62',
-                            'muted': '#5c6e86', 'kind': 'light', **DAWN_STATUS}),
+    # Event themes (Festive's Evergreen and Frost) come from nexus/data/events,
+    # added after these by register_event_looks below (w-197).
 }
 # First-run setup shows these; Settings shows them all.
 SETUP_THEMES = ('rose-pine', 'moon', 'midnight', 'forest', 'dawn', 'paper', 'contrast')
@@ -225,7 +224,8 @@ ACCENTS = {'iris': '#c4a7e7', 'rose': '#ebbcba', 'love': '#eb6f92', 'coral': '#f
 P.update({f'col_{k}': v for k, v in ACCENTS.items()})
 APPEARANCE_DEFAULT = {'theme': 'rose-pine', 'accent': 'iris', 'partner': 'love',
                       'glow': 'subtle', 'corners': 'default', 'art_tint': True, 'scale': 1.0,
-                      'snow': False}
+                      'snow': False, 'motion': 'full'}
+MOTION_LEVELS = ('full', 'reduced', 'off')
 GLOW = {'off': 0.0, 'subtle': 1.0, 'vivid': 1.9}
 CORNERS = {'sharp': 0.45, 'default': 1.0, 'round': 1.45}
 # One-click looks: theme, accent, gradient partner, glow and corners together
@@ -243,13 +243,11 @@ PRESETS = {
                               'glow': 'off', 'corners': 'sharp', 'snow': False}),
     'contrast': ("High contrast", {'theme': 'contrast', 'accent': 'gold', 'partner': 'none',
                                    'glow': 'off', 'corners': 'sharp', 'snow': False}),
-    'festive':  ("Festive", {'theme': 'evergreen', 'accent': '#e5605a', 'partner': '#f2c46d',
-                             'glow': 'vivid', 'corners': 'round', 'snow': True}),
-    'frost':    ("Frost", {'theme': 'frost', 'accent': '#e5605a', 'partner': '#3f9b6e',
-                            'glow': 'subtle', 'corners': 'round', 'snow': True}),
+    # Event Looks (Festive, Frost) are added from nexus/data/events (w-197).
 }
+EVENT_LOOKS = {}                  # Look key -> the event it came from
 LOOK = {'glow': 1.0, 'art_tint': True, 'light': False, 'scale': 1.0,   # read by the painters
-        'contrast': False, 'snow': False}
+        'contrast': False, 'snow': False, 'motion': 'full'}
 
 
 def is_light() -> bool:
@@ -287,7 +285,45 @@ def normalize_appearance(ap) -> dict:
             out[k] = ap[k]
     if ap.get('scale') in SCALES:
         out['scale'] = float(ap['scale'])
+    if ap.get('motion') in MOTION_LEVELS:
+        out['motion'] = ap['motion']
     return out
+
+
+STATUS_SETS = {'dark': {}, 'dawn': DAWN_STATUS, 'latte': LATTE_STATUS}
+
+
+def register_event_looks(evs, themes=THEMES, presets=PRESETS, owners=EVENT_LOOKS):
+    """Add each event's themes, then its Looks, after the built-in ones (at
+    import, before LibraryPrefs reads a saved theme). A key that is already
+    taken (a built-in can't be overridden) or a Look that doesn't validate
+    is skipped with a log line."""
+    for ev in evs:
+        for t in ev.themes:
+            if t['key'] in themes:
+                log.warning("event %s: theme %s skipped, the key is taken", ev.key, t['key'])
+                continue
+            pal = {k: t[k] for k in events.PALETTE}
+            if t['kind'] == 'light':
+                pal['kind'] = 'light'
+            themes[t['key']] = (t['name'], {**pal, **STATUS_SETS[t['status']]})
+        for lk in ev.looks:
+            look = {k: lk[k] for k in PRESET_KEYS}
+            ap = normalize_appearance({**look, 'theme': APPEARANCE_DEFAULT['theme']})
+            if lk['key'] in presets:
+                why = "the key is taken"
+            elif look['theme'] not in themes:
+                why = f"no theme {look['theme']}"
+            elif any(ap[k] != look[k] for k in PRESET_KEYS if k != 'theme'):
+                why = "a value isn't valid"
+            else:
+                presets[lk['key']] = (lk['name'], look)
+                owners[lk['key']] = ev.key
+                continue
+            log.warning("event %s: look %s skipped, %s", ev.key, lk['key'], why)
+
+
+register_event_looks(events.bundled())
 
 
 def _mix(a: str, b: str, t: float) -> str:
@@ -422,6 +458,7 @@ def apply_appearance(ap: dict) -> dict:
     LOOK['art_tint'] = ap['art_tint']
     LOOK['light'] = light_theme
     LOOK['snow'] = ap['snow']
+    LOOK['motion'] = ap['motion']
     LOOK['scale'] = ap['scale']
     LOOK['contrast'] = ap['theme'] == 'contrast'     # High contrast: no moving ribbon (w-108)
     _ICON_CACHE.clear()
@@ -470,6 +507,12 @@ def qss_grad(name: str, x2: float = 1.0, y2: float = 0.0, lighten: float = 1.0) 
     return (f"qlineargradient(x1:0, y1:0, x2:{x2}, y2:{y2},"
             f" stop:0 {a.name()}, stop:1 {b.name()})")
 
+
+# Motion durations (ms), all under 300. nexus.gui.motion.anim_ms scales them by
+# the Motion level; named MS so it does not clash with the MOTION flag.
+MS = {'fast': 120, 'base': 180, 'slow': 280, 'page': 220, 'press': 90, 'exit': 120}
+EASE_IN = QEasingCurve.Type.InCubic
+EASE_OUT = QEasingCurve.Type.OutCubic
 
 SP = {'0_5': 2, '1': 4, '1_5': 6, '2': 8, '2_5': 10, '3': 12, '4': 16,
       '5': 20, '6': 24, '8': 32}

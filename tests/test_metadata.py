@@ -253,8 +253,20 @@ class Gui(unittest.TestCase):
         nx.mark_duplicates(games)
         self.assertEqual(games[0]['dup_of'], 'steam-10')            # Steam before GOG
         self.assertEqual(games[1]['dup_also'], ['gog'])
-        self.assertEqual(games[3]['dup_of'], 'heroic-gog-1000002')  # Heroic before GOG
+        self.assertEqual(games[2]['dup_of'], 'gog-1000002')         # GOG before Heroic
         self.assertEqual(nx.SOURCE_LABEL['gog'], 'GOG')
+
+    def test_installed_beats_owned_then_nexus_gog_heroic(self):
+        def g(slug, source, installed):
+            return {'slug': slug, 'display_name': 'Sample Lantern', 'source': source,
+                    'installed': installed}
+        cases = [((g('h', 'heroic', True), g('o', 'gog', False)), 'h'),   # installed Heroic
+                 ((g('h', 'heroic', False), g('o', 'gog', False)), 'o'),  # both owned: GOG
+                 ((g('h', 'heroic', True), g('o', 'gog', True)), 'o'),    # both installed: GOG
+                 ((g('h', 'heroic', True), g('n', 'nexus', True)), 'n')]  # Nexus first
+        for games, kept in cases:
+            nx.mark_duplicates(list(games))
+            self.assertEqual([x['slug'] for x in games if not x.get('dup_of')], [kept], games)
 
     def test_about_html_escapes_and_links_only_known_sites(self):
         out = nx.about_html({'blurb': '<script>x</script>', 'genres': ['A'],

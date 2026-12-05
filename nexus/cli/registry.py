@@ -142,6 +142,12 @@ def entry_launcher(entry: dict) -> str | None:
     return entry.get('exe') or None
 
 
+def is_native(entry: dict) -> bool:
+    """A game that runs as itself on Linux: no Wine, no Proton, no prefix
+    (a native build installed from a store, w-209)."""
+    return entry.get('platform') == 'linux' and not entry.get('wine_prefix')
+
+
 def registry_get(slug: str) -> dict | None:
     return load_registry()['games'].get(slug)
 

@@ -422,6 +422,7 @@ class Tags(unittest.TestCase):
         self.addCleanup(t.deleteLater)
         t.show()
         QApplication.processEvents()
+        t._hover = 0.0               # at rest (with motion off the hover snaps, it no longer lags)
         plain = t.grab().toImage()
         t.set_tag(("2 h left", 0.8))
         self.assertEqual(t.tag, ("2 h left", 0.8))
@@ -470,6 +471,7 @@ class Tags(unittest.TestCase):
         t.set_tag(("2 h left", 0.5))
         t.show()
         QApplication.processEvents()
+        t._hover = 0.0               # at rest (with motion off the hover snaps, it no longer lags)
         tagged = t.grab().toImage()
         t.friends_badge = True
         self.assertNotEqual(t.grab().toImage(), tagged)      # painted, lifted above the avatars

@@ -15,6 +15,8 @@ except ImportError:             # run as tests.<module>
     from tests.test_gui_layout import nx, flush_deletes, check_no_leaked_windows
     from tests.test_gui_window import fake_games
 from tests.patching import set_gui  # noqa: E402
+from tests.patching import linux_features  # noqa: E402
+from tests.oskind import linux_only  # noqa: E402
 
 from nexus import features, platform  # noqa: E402
 
@@ -132,6 +134,41 @@ class Unfinished(unittest.TestCase):
     def test_update_action(self):
         g = {'slug': 'a', 'source': 'nexus', 'launcher': '/a', 'repack_update': '/r/A2'}
         self.assertEqual(nx.game_actions(g)[1].key, 'install-update')
+
+    @linux_only  # verify-files is a Proton (Linux) action
+    @linux_features
+    def test_store_game_actions(self):
+        g = {'slug': 'a', 'source': 'nexus', 'launcher': '/a', 'store': 'gog',
+             'store_id': '1', 'store_spec': 'gog:1', 'store_update': None}
+        keys = [a.key for a in nx.game_actions(g)]
+        self.assertIn('verify-files', keys)              # replaces the prefix check
+        self.assertNotIn('check-integrity', keys)
+        self.assertNotIn('install-update', keys)
+        plain = [a.key for a in nx.game_actions({'slug': 'b', 'source': 'nexus', 'launcher': '/b'})]
+        self.assertIn('check-integrity', plain)
+        self.assertNotIn('verify-files', plain)
+        g['store_update'] = {'build': '4444', 'version': '2.54'}
+        acts = nx.game_actions(g)
+        self.assertEqual((acts[1].key, acts[1].label), ('install-update', "Update to 2.54"))
+        g['store_update'] = {'build': '4444', 'version': ''}
+        self.assertEqual(nx.game_actions(g)[1].label, "Install update")
+        playing = {a.key: a for a in nx.game_actions({**g, 'playing': True})}
+        self.assertFalse(playing['install-update'].enabled)
+        self.assertFalse(playing['verify-files'].enabled)
+        busy = {a.key: a for a in nx.game_actions({**g, 'busy': True})}
+        self.assertFalse(busy['verify-files'].enabled)
+
+    def test_store_actions_on_windows_too(self):
+        """The Windows edition installs store games itself (w-210), so it
+        verifies and updates them too."""
+        from nexus import features
+        from unittest import mock
+        g = {'slug': 'a', 'source': 'nexus', 'launcher': '/a', 'store': 'gog',
+             'store_spec': 'gog:1', 'store_update': {'build': '1', 'version': '2'}}
+        with mock.patch.object(features, 'FEATURES', features.WINDOWS):
+            keys = [a.key for a in nx.game_actions(g)]
+        self.assertIn('verify-files', keys)
+        self.assertIn('install-update', keys)
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")
@@ -671,10 +708,52 @@ class InstallFacts(unittest.TestCase):
         self.assertEqual(footer_line({}, True), "Windows asks for admin once")
 
 
-if __name__ == '__main__':
-    unittest.main()
+@unittest.skipIf(nx is None, "PyQt6 not available")
+class SettingsPreferNative(unittest.TestCase):
+    """w-209: the switch for installing GOG's Linux versions."""
+
+    def page(self, config=None):
+        from nexus.gui.config import load_config
+        from tests.patching import patch_gui
+        base = {**load_config(), **(config or {})}
+        self.saved = []
+        for p in (patch_gui('save_config', self.saved.append),
+                  patch_gui('load_config', lambda: dict(base)),
+                  patch_gui('cli_json', lambda *a, **k: None)):
+            p.start()
+            self.addCleanup(p.stop)
+        page = nx.SettingsPage()
+        self.addCleanup(page.deleteLater)
+        page.load()
+        return page
+
+    def on(self):
+        return mock.patch.object(features, 'FEATURES', features.ALL)
+
+    def test_switch_writes_gog_prefer_native(self):
+        with self.on():
+            page = self.page()
+            self.assertTrue(page.native.isChecked())              # on unless turned off
+            self.assertTrue([k for k in page.rows if k.endswith('.native')])
+            page.native.setChecked(False)
+            self.assertIs(self.saved[-1].get(('gog', 'prefer_native')), False)
+        with self.on():
+            page = self.page({'prefer_native': False})
+            self.assertFalse(page.native.isChecked())
+            page.native.setChecked(True)
+            self.assertIs(self.saved[-1].get(('gog', 'prefer_native')), True)
+
+    def test_hidden_on_windows(self):
+        with mock.patch.object(features, 'FEATURES', features.WINDOWS):
+            page = self.page()
+            self.assertFalse(hasattr(page, 'native'))
+            self.assertFalse([k for k in page.rows if k.endswith('.native')])
 
 
 def tearDownModule():
     if nx is not None:
         check_no_leaked_windows()
+
+
+if __name__ == '__main__':
+    unittest.main()

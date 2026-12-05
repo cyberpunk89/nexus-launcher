@@ -20,7 +20,8 @@ from nexus import paths as NX, platform
 
 from .common import ICON_PATH
 from .grid_flow import Card, flow
-from .theme import FONTS, G, GLYPHS, GRAD, LOOK, P, PAL, pill, pill_qss, SP
+from . import motion
+from .theme import FONTS, G, GLYPHS, GRAD, LOOK, MS, P, PAL, pill, pill_qss, SP
 
 
 class PopupRounder(QObject):
@@ -1240,9 +1241,9 @@ class SegmentedControl(QWidget):
         for k, b in self._items.items():
             b.setChecked(k == key)
         target = self._target(key)
-        if animate and self.isVisible() and not self._thumb.isNull() and MOTION:
+        if animate and self.isVisible() and not self._thumb.isNull() and motion.on():
             self._anim.stop()
-            self._anim.setDuration(180)
+            self._anim.setDuration(anim_ms(MS['base']))
             self._anim.setStartValue(QRectF(self._thumb))
             self._anim.setEndValue(target)
             self._anim.start()
@@ -1346,7 +1347,7 @@ class Toast(QFrame):
         self._fx.setOpacity(0.0)
         self.setGraphicsEffect(self._fx)
         self._anim = QPropertyAnimation(self._fx, b'opacity', self)
-        self._anim.setDuration(160)
+        self._anim.setDuration(anim_ms(MS['base'], 'fade'))
         self._anim.setEndValue(1.0)
         self._anim.start()
         self._timer = None
@@ -1513,7 +1514,7 @@ class SteamGate(QFrame):
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
-from .art import anim_ms, MOTION  # noqa: E402
+from .art import anim_ms  # noqa: E402
 from .ribbon import (classic_color, mark_specs, paint_marks, ribbon_color,  # noqa: E402
                      ribbon_image)
 from .config import steam_running  # noqa: E402

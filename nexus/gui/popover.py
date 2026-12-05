@@ -45,7 +45,7 @@ class Popover(Overlay):
     def close_popover(self, restore: bool = True):
         if not self.isVisible():
             return
-        self.hide()
+        self._uncover()
         self._restore_focus(restore)
         self.closed.emit()
 

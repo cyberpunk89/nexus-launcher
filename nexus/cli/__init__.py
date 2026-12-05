@@ -20,7 +20,7 @@ from .common import (
     WINE_ABORTS, wine_env, WINE_ENV_DROP)  # noqa: F401
 from .repack import (
     _check_oom_journal, _diagnose_abnormal_exit, _INSTALL_AWAKE, _install_session,
-    _memory_headroom, _parallel_md5, _PARTIAL_SUFFIXES, _REDIST_RE, _signal_name,
+    _memory_headroom, _parallel_md5, _PARTIAL_SUFFIXES, _signal_name,
     _SKIPPABLE_REDIST, _swap_is_compressed, AUDIO_DRIVERS, clean_repack_name,
     clear_incomplete_marker, COMMON_DEPS, compute_md5, CONSOLE_HOST, detect_compatdata,
     detect_game_name, DISK_SPACE_WARN_MULTIPLIER, DISK_SWAP_CREDIT, exe_candidates,

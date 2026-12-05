@@ -904,6 +904,8 @@ class LibraryMixin:
                     g['update_pending'] = True
                 if g.get('repack_online'):             # FitGirl posted a newer one
                     g['update_pending'] = True
+                if g.get('store_update'):              # the store has a newer build
+                    g['update_pending'] = True
             mark_duplicates(self._games, self.prefs.controls['dedupe'])
             self._store_chips()
             self._scan_seen = None if cached else (raw, self._scan_inputs())

@@ -15,8 +15,11 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from nexus import features
+from nexus import features, platform, tools
+from nexus.sources import gog
+from nexus.installers import identify, is_gog_galaxy_stub, silent_args, UNVERIFIED_SILENT
 
+from . import unpack
 from .common import log, LOG_DIR, Logger, make_slug, use_logger, win_path
 
 _GOG_NAME = re.compile(r'^setup_(.+?)(?:_v?\d[\w.]*)?(?:_\(\d+bit\))?(?:_\(\d+\))*$',
@@ -42,27 +45,10 @@ def guess_name(path: Path) -> str:
     return stem[:1].upper() + stem[1:] if stem.islower() else stem
 
 
-_GALAXY_MARK = 'GOG Galaxy - Game Installer'.encode('utf-16-le')
-
-
-def is_gog_galaxy_stub(path: Path) -> bool:
-    """GOG's GOG_Galaxy_<Name>.exe: a small downloader that installs the game
-    through GOG Galaxy, not the game itself (its version info names it
-    "GOG Galaxy - Game Installer")."""
-    if path.name.lower().startswith('gog_galaxy_'):
-        return True
-    try:
-        if path.stat().st_size > 16 << 20:   # stubs are ~500 KB; real setups are big
-            return False
-        with open(path, 'rb') as f:
-            return _GALAXY_MARK in f.read()
-    except OSError:
-        return False
-
-
 def import_source(args) -> tuple[Path, bool]:
     """--import's path, resolved, and whether it is an installer (else a
-    folder); exits with an error for anything else."""
+    folder); exits with an error for anything else. Symlinks are followed
+    first, so a missing .bin is looked up beside the resolved target."""
     src = Path(args.import_path).expanduser()
     try:
         src = src.resolve()
@@ -79,7 +65,24 @@ def import_source(args) -> tuple[Path, bool]:
               "page in your GOG library under \"Download offline backup game installers\"), "
               "or install it from GOG in Heroic.", file=sys.stderr)
         sys.exit(1)
+    if is_installer:
+        missing = identify(src).missing_parts
+        if missing:
+            print(f"Error: {src.name} keeps its game data in separate files, and "
+                  f"needs `{missing[0]}` beside it"
+                  + (f" (and {len(missing) - 1} more)" if len(missing) > 1 else "")
+                  + ". Put every part of the download in the same folder as the "
+                  "installer, then import it again.", file=sys.stderr)
+            sys.exit(1)
     return src, is_installer
+
+
+def _play_exe(target: Path, gog_id: str | None) -> Path | None:
+    """The program goggame-<id>.info names as the game's primary task, when
+    the install left one that exists (GOG installers, either way of installing)."""
+    task = gog._play_task(str(target), gog_id) if gog_id else None
+    exe = Path(task['exe']) if task else None
+    return exe if exe is not None and exe.is_file() else None
 
 
 def cmd_import(args, install_base: Path) -> None:
@@ -136,19 +139,42 @@ def cmd_import(args, install_base: Path) -> None:
     target = silent_target(wine_prefix, slug)
 
     if is_installer:
-        silent = (not args.interactive and src.suffix.lower() == '.exe'
-                  and inno_header(src) is not None)
-        extra = inno_args(win_path(target, wine_prefix)) if silent else []
-        log.print(f"\n[2/3] Running {src.name}"
-                  + (" silently (Inno Setup)" if silent else " — follow its window") + "...")
-        exe, exe_args = ((Path('msiexec'), ['/i', str(src)]) if src.suffix.lower() == '.msi'
-                     else (src, extra))
-        with browser_muted(wine_prefix, env, runner, proton):
-            rc = run_installer(exe, exe_args, prefix=wine_prefix, env=env, runner=runner,
-                               proton=proton, overrides=f'{CONSOLE_HOST}=d' if silent else None,
-                               name=src.name)
-        log.print("  Installer closed." if rc == 0 else
-                  f"  [!] The installer exited with code {rc}. Checking for the game anyway...")
+        info = identify(src)
+        is_msi = src.suffix.lower() == '.msi'
+        extra = [] if args.interactive else silent_args(info, win_path(target, wine_prefix))
+        if extra and is_msi != (info.kind == 'msi'):
+            extra = None                 # a name that disagrees with its bytes: use the window
+
+        def run_setup(switches):
+            exe, exe_args = ((Path('msiexec'), ['/i', str(src), *switches]) if is_msi
+                             else (src, switches))
+            with browser_muted(wine_prefix, env, runner, proton):
+                return run_installer(exe, exe_args, prefix=wine_prefix, env=env, runner=runner,
+                                     proton=proton,
+                                     overrides=f'{CONSOLE_HOST}=d' if switches else None,
+                                     name=src.name)
+        mode = getattr(args, 'unpack', None)
+        if mode not in ('run', 'extract'):
+            mode = load_config().get('install_unpack', 'run')
+        if args.interactive:
+            mode = 'run'                 # asked for the window
+        tool = tools.innoextract() if mode == 'extract' else None
+        method, why = unpack.choose(info, mode, tool)
+        unpacked = False
+        if method == 'extract':
+            log.print(f"\n[2/3] Unpacking {src.name} (no installer window)...")
+            out = unpack.install(src, info, target=target, game_dir=game_dir, pfx=pfx,
+                                 mode=mode, lang=platform.ui_language() or 'en', tool=tool)
+            unpacked = out.ok
+        if not unpacked:
+            log.print(f"\n[2/3] Running {src.name}"
+                      + (f" silently ({info.kind.upper() if info.kind != 'inno' else 'Inno Setup'})"
+                         if extra else " — follow its window") + "...")
+            if mode == 'extract' and why:
+                log.print(f"  Not unpacking it: {why}.")
+            rc = run_setup(extra or [])
+            log.print("  Installer closed." if rc == 0 else
+                      f"  [!] The installer exited with code {rc}. Checking for the game anyway...")
     else:
         log.print(f"\n[2/3] Copying {src.name} into the prefix...")
         target.mkdir(parents=True, exist_ok=True)
@@ -161,12 +187,19 @@ def cmd_import(args, install_base: Path) -> None:
 
     log.print("\n[3/3] Looking for the game's .exe...")
     cands = exe_candidates(target) or exe_candidates(wine_prefix / 'drive_c')
+    play = _play_exe(target, info.gog_id) if is_installer else None
+    if not cands and play:
+        cands = [(play.stat().st_size, play)]
+    if not cands and is_installer and extra and info.kind in UNVERIFIED_SILENT:
+        log.print("  [!] The silent run left no game behind — running it again with its window.")
+        run_setup([])
+        cands = exe_candidates(target) or exe_candidates(wine_prefix / 'drive_c')
     if not cands:
         log.print("  [!] No game .exe found — nothing was added.")
         log.print(f"      Discard it with: nexus-cli --discard-incomplete {slug}")
         log.close()
         sys.exit(1)
-    game_exe = cands[0][1]
+    game_exe = play or cands[0][1]
     log.print(f"  Found: {game_exe.relative_to(wine_prefix)}")
     emit_event('exe-candidates', {'slug': slug, 'chosen': str(game_exe), 'candidates': [
         {'path': str(p), 'size': n} for n, p in cands[:3]]})
@@ -253,8 +286,8 @@ def cmd_add_exe(args, install_base: Path) -> None:
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
-from nexus.inno import inno_header  # noqa: E402
 from .common import emit_event  # noqa: E402
+from .config import load_config  # noqa: E402
 from .install import _finish_install  # noqa: E402
 from .install_win import cmd_add_exe_win, cmd_import_win  # noqa: E402
 from .registry import registry_get  # noqa: E402

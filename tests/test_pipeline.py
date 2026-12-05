@@ -527,6 +527,15 @@ class Stalled(unittest.TestCase):
         self.assertEqual(P.stalled(seen, [c], NOW + 2 * P.STALL_S), set())
         self.assertEqual(seen, {})
 
+    def test_store_cards_never_stall(self):
+        seen = {}
+        c = P.store_cards({'store-gog-1': {
+            'hash': 'store-gog-1', 'stage': 'download', 'updated_at': NOW, 'pid': 1,
+            'downloaded': 5, 'download_total': 10}}, NOW, {1}, None)[0]
+        P.stalled(seen, [c], NOW)
+        self.assertEqual(P.stalled(seen, [c], NOW + 2 * P.STALL_S), set())
+        self.assertEqual(seen, {})
+
     def test_paused_or_moving_is_not(self):
         seen = {}
         paused = card(row(state='paused', eta=None))
@@ -537,6 +546,150 @@ class Stalled(unittest.TestCase):
         P.stalled(seen, [c], NOW)
         P.stalled(seen, [], NOW + 10)                    # it left the cards
         self.assertEqual(seen, {})
+
+
+class StoreCards(unittest.TestCase):
+    """A store install (--store-install) has no torrent: its card comes from
+    its progress file alone, on the store track Download > Prepare > Finish."""
+    KEY = 'store-gog-1000002'
+
+    def sp(self, **kw):
+        p = {'v': 1, 'hash': self.KEY, 'slug': 'sample-bento', 'stage': 'download',
+             'step': 'Downloading the game', 'written': None, 'expected': None, 'rate': None,
+             'done': None, 'total': None, 'update': False, 'dest': '/games/sample-bento',
+             'started_at': NOW - 300, 'updated_at': NOW - 2, 'pid': 4242, 'source': 'gog',
+             'title': 'Sample Bento', 'downloaded': 3 * GB, 'download_total': 4 * GB,
+             'download_rate': 50 << 20, 'files_done': 3, 'files_total': 9}
+        p.update(kw)
+        return p
+
+    def one(self, p, alive=(4242,), now=NOW):
+        got = P.store_cards({self.KEY: p}, now, set(alive), 'drv1')
+        return got[0] if got else None
+
+    def test_track_weights_and_overall(self):
+        t = P._track('prepare', verified=True, frac=0.0, stages=P.STORE_STAGES)
+        self.assertEqual([(x['stage'], x['weight'], x['status']) for x in t],
+                         [('download', .70, 'done'), ('prepare', .25, 'active'),
+                          ('finish', .05, 'todo')])
+        self.assertEqual(P.overall({'state': 'installing', 'track': t}), 0.7)
+        self.assertEqual(P.track_stages(t), P.STORE_STAGES)
+
+    def test_torrent_track_unchanged(self):
+        t = P._track('install', verified=False, frac=0.5)
+        self.assertEqual([(x['stage'], x['weight']) for x in t],
+                         [('download', .62), ('verify', 0), ('install', .33), ('finish', .05)])
+        self.assertEqual(P.track_stages(t), P.STAGES)
+        self.assertEqual(P.track_stages(card(row())['track']), P.STAGES)
+
+    def test_download_card(self):
+        c = self.one(self.sp())
+        self.assertEqual((c['key'], c['hash'], c['store'], c['spec']),
+                         ('store:gog:1000002', None, 'gog', 'gog:1000002'))
+        self.assertEqual((c['title'], c['slug'], c['stage'], c['state']),
+                         ('Sample Bento', 'sample-bento', 'download', 'downloading'))
+        self.assertEqual(track(c), {'download': 'active', 'prepare': 'todo', 'finish': 'todo'})
+        self.assertEqual(c['download'], {'done': 3 * GB, 'total': 4 * GB, 'rate': 50 << 20,
+                                         'eta': GB // (50 << 20)})
+        self.assertEqual(c['eta'], GB // (50 << 20))
+        self.assertEqual(c['overall'], round(.70 * .75, 4))
+        self.assertEqual(c['need'], {'download': GB, 'install': 0})
+        self.assertEqual(c['drives'], {'download': 'drv1', 'install': 'drv1'})
+        self.assertIn('Sample Bento', P.describe(c))
+        self.assertEqual(P.forecast([c], [{'id': 'drv1', 'free': 10 * GB}])[0]['to_write'], GB)
+
+    def test_prepare_then_finish(self):
+        c = self.one(self.sp(stage='install', step='Installing'))
+        self.assertEqual((c['stage'], c['state'], c['step']), ('prepare', 'installing',
+                                                               'Installing'))
+        self.assertEqual(track(c), {'download': 'done', 'prepare': 'active', 'finish': 'todo'})
+        self.assertEqual(c['need'], {'download': 0, 'install': 0})
+        c = self.one(self.sp(stage='finish', step='Adding to your launchers'))
+        self.assertEqual((c['stage'], c['state']), ('finish', 'finishing'))
+        self.assertEqual(c['overall'], 0.95)
+
+    def test_ready_for_a_day(self):
+        end = self.sp(stage='finish', end='installed', reason=None, ended_at=NOW - 60,
+                      updated_at=NOW - 60, installed_at=iso(NOW - 60))
+        c = self.one(end, alive=())
+        self.assertEqual((c['state'], c['stage'], c['overall']), ('ready', 'ready', 1.0))
+        self.assertEqual(c['installed_at'], iso(NOW - 60))
+        self.assertEqual(set(track(c).values()), {'done'})
+        self.assertIsNone(self.one(end, alive=(), now=NOW + P.READY_HOURS * 3600 + 1))
+        self.assertIsNone(self.one(dict(end, installed_at=None), alive=()))
+
+    def test_failed_keeps_reason(self):
+        c = self.one(self.sp(end='failed', reason='disk', ended_at=NOW - 60,
+                             updated_at=NOW - 60), alive=())
+        self.assertEqual((c['state'], c['reason'], c['stage']), ('failed', 'disk', 'download'))
+        self.assertEqual(c['step'], P.FAILED_STEPS['disk'])
+        self.assertEqual(track(c)['download'], 'failed')
+        c = self.one(self.sp(stage='install', end='failed', reason='cancelled',
+                             ended_at=NOW - 60), alive=())
+        self.assertEqual((c['stage'], c['reason']), ('prepare', 'cancelled'))
+        c = self.one(self.sp(stage=None, end='failed', reason='weird', ended_at=NOW - 60))
+        self.assertEqual((c['stage'], c['step']), ('download', P.FAILED_STEPS['error']))
+
+    def test_dead_file_is_stopped(self):
+        for p, alive in ((self.sp(), ()), (self.sp(updated_at=NOW - 600), (4242,))):
+            c = self.one(p, alive=alive)
+            self.assertEqual((c['state'], c['reason']), ('failed', 'stopped'))
+        self.assertIsNone(self.one(self.sp(updated_at=NOW - 2 * 86400), alive=()))
+        got = P.store_cards({'a' * 40: prog(), 'junk': 5, self.KEY: 'x'}, NOW, {4242}, None)
+        self.assertEqual(got, [])                       # torrents and junk are not store cards
+
+    def test_discarded_install_drops_its_failed_card(self):
+        # `kept`: the store keys whose folder (marker) is still there. A
+        # failed or stopped card without one has nothing to resume; Ready stays.
+        failed = self.sp(end='failed', reason='error', ended_at=NOW - 60)
+        stopped = self.sp(updated_at=NOW - 600)
+        ready = self.sp(end='installed', ended_at=NOW - 60, installed_at=iso(NOW - 60))
+        for p in (failed, stopped):
+            got = P.store_cards({self.KEY: p}, NOW, set(), None, kept=set())
+            self.assertEqual(got, [])
+            got = P.store_cards({self.KEY: p}, NOW, set(), None, kept={self.KEY})
+            self.assertEqual(got[0]['state'], 'failed')
+            self.assertEqual(len(P.store_cards({self.KEY: p}, NOW, set(), None)), 1)  # unknown
+        got = P.store_cards({self.KEY: ready}, NOW, set(), None, kept=set())
+        self.assertEqual(got[0]['state'], 'ready')
+        live = P.store_cards({self.KEY: self.sp()}, NOW, {4242}, None, kept=set())
+        self.assertEqual(live[0]['state'], 'downloading')    # its folder may not exist yet
+
+    def test_update_card(self):
+        c = self.one(self.sp(stage='install', step='Installing', update=True))
+        self.assertIs(c['update'], True)
+        self.assertEqual((c['stage'], c['state'], c['step']), ('prepare', 'installing',
+                                                               'Updating'))
+        c = self.one(self.sp(update=True))                     # fetching only what changed
+        self.assertEqual((c['state'], c['step'], c['update']),
+                         ('downloading', 'Downloading the game', True))
+        c = self.one(self.sp(update=True, end='failed', reason='error', ended_at=NOW - 60),
+                     alive=())
+        self.assertEqual((c['state'], c['update']), ('failed', True))
+        self.assertIs(self.one(self.sp())['update'], False)
+        self.assertIs(P.waiting_card('gog:1', 'T', 't')['update'], False)
+
+    def test_waiting_card(self):
+        c = P.waiting_card('gog:1000002', 'Sample Bento', 'sample-bento')
+        self.assertEqual((c['key'], c['hash'], c['spec'], c['store']),
+                         ('store:gog:1000002', None, 'gog:1000002', 'gog'))
+        self.assertEqual((c['state'], c['stage'], c['overall']), ('waiting', 'download', 0.0))
+        self.assertEqual(track(c), {'download': 'todo', 'prepare': 'todo', 'finish': 'todo'})
+        self.assertEqual(c['need'], {'download': 0, 'install': 0})
+
+    def test_sections_mix_store_and_torrent(self):
+        store = self.one(self.sp())
+        ready = self.one(self.sp(end='installed', ended_at=NOW - 60,
+                                 installed_at=iso(NOW - 60)), alive=())
+        rows = [row()]
+        got = P.sections(P.cards(rows, {}, NOW, set()) + [store, ready], rows, {})
+        self.assertEqual([c['key'] for c in got['progress']],
+                         [f'torrent:{H}', 'store:gog:1000002'])
+        self.assertEqual([c['key'] for c in got['ready']], ['store:gog:1000002'])
+        self.assertEqual(got['other'], [])
+        played = P.sections([ready], [], {'sample-bento': iso(NOW)})
+        self.assertEqual(played['ready'], [])
+        self.assertNotIn('hash:None', P.deal_index([store]))
 
 
 class GrabFit(unittest.TestCase):

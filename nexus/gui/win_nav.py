@@ -8,6 +8,8 @@ from PyQt6.QtWidgets import QAbstractScrollArea, QApplication, QScrollBar, QWidg
 
 from nexus.features import has
 
+from .motion import crossfade
+
 
 class NavigationMixin:
     """Part of MainWindow (nexus/gui/window.py), which mixes it in; `self` is
@@ -168,7 +170,12 @@ class NavigationMixin:
                 self.toast(f"Not saved — {self.settings.unsaved_reason()}", 'warn',
                            [("Fix it", lambda: self._open_settings(*self.settings.unsaved_at())),
                             ("Discard", self.settings.load)], 10000)
-        self.stack.setCurrentWidget(self.page_widget(page))
+        # A cross-fade from the page left; nothing waits on it, and Theatre (its
+        # own pages) or a hidden window skip it.
+        target = self.page_widget(page)
+        fade = not self._theatre and self.isVisible() and self.stack.currentWidget() is not target
+        with crossfade(self.stack if fade else None):
+            self.stack.setCurrentWidget(target)
         self.tabs.set_current(page if page in self.TABS else None)
         for p, b in self.icons.items():
             b.setChecked(p == page)

@@ -338,6 +338,44 @@ class AgentTasks(unittest.TestCase):
             self.assertEqual(self.agent.task_free(), A.EVERY['free'])
         send.assert_not_called()
 
+    def test_store_task_offline_says_nothing(self):
+        import inspect
+        from nexus import storeupdates
+        from nexus.sources import gog
+        entry = {'slug': 'sample-bento', 'store': 'gog', 'store_id': '1000002',
+                 'store_build': '3333'}
+        cache = storeupdates.cache_path()
+        cache.unlink(missing_ok=True)
+        self.addCleanup(cache.unlink, missing_ok=True)
+        with mock.patch.object(storeupdates, '_ask',
+                               side_effect=gog.GogError("couldn't reach GOG", 'network')) as ask, \
+                patch_cli('load_registry', return_value={'games': {'sample-bento': entry}}), \
+                mock.patch.object(A, '_say') as say, \
+                mock.patch('sys.stdout', io.StringIO()) as out, \
+                mock.patch('sys.stderr', io.StringIO()) as err:
+            self.assertEqual(self.agent.task_store(), A.EVERY['store'])
+        self.assertEqual(ask.call_count, 1)
+        say.assert_not_called()
+        self.assertEqual((out.getvalue(), err.getvalue()), ('', ''))
+        self.assertFalse(cache.exists())
+        self.assertEqual(A.EVERY['store'], 6 * 3600)
+        self.assertIn("'store'", inspect.getsource(A.Agent.run))        # staggered like the rest
+
+    def test_check_alerts_asks_the_store_unless_dry_run(self):
+        from nexus import gamedb, repackfeed, storeupdates
+        with mock.patch.object(gamedb, 'configured', return_value=False), \
+                mock.patch.object(alerts, 'settings', return_value={'free': False}), \
+                mock.patch.object(repackfeed, 'updates', return_value={}), \
+                mock.patch.object(storeupdates, 'check') as check, \
+                patch_cli('load_registry', return_value={'games': {}}), \
+                patch_cli('ge_update', return_value=(None, False)), \
+                patch_cli('send_alerts'), \
+                mock.patch('sys.stdout', io.StringIO()):
+            cli.cmd_check_alerts(True, True)
+            check.assert_not_called()
+            cli.cmd_check_alerts(True, False)
+            check.assert_called_once()
+
     def test_check_alerts_includes_free_without_gamedb(self):
         from nexus import freebies, gamedb, repackfeed
         alerts.STATE.unlink(missing_ok=True)

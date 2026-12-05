@@ -12,7 +12,9 @@ from .moments import (clean_kinds_off, clean_kinds_on, is_snoozed, quiet_until_n
     snooze_until)
 from .common import (ATTRACT_MINUTES, MAX_COLLECTION_NAME, MAX_NOTE, MAX_TITLE, RIBBON_MOTIONS,
     THEATRE_LAYOUTS, THEATRE_STARTS, VOLUME_STEPS)
-from .seasons import clean_season
+from nexus.events import clean_events, legacy_view, with_legacy
+
+from .seasons import clean_look, clean_season
 from .theme import ACCENTS, normalize_appearance, TILE_W
 
 MAX_PINNED = 3                    # collections pinned to the top bar (w-52)
@@ -155,8 +157,10 @@ class LibraryPrefs:
         pre = opts.get('preset')
         self.preset = pre if isinstance(pre, str) and pre in PRESET_LABELS else None
         self.appearance = normalize_appearance(self._data.get('appearance'))
-        # The festive offer and the look to bring back (seasons.py, w-176).
-        self.season = clean_season(self._data.get('season'))
+        # Theme events (nexus/events.py, w-197): the offers, the look to bring
+        # back, per-event knobs. An older `season` block (w-176) migrates here.
+        self.events = clean_events(self._data.get('events'), self._data.get('season'),
+                                   look=clean_look)
         # Games you own but haven't installed: shown at all (Settings), and
         # which of installed / not installed / all the Library lists.
         self.show_owned = bool(self._data.get('show_owned', True))
@@ -284,6 +288,15 @@ class LibraryPrefs:
         self.palette_recent = [str(k) for k in pr if isinstance(k, str)][:8] \
             if isinstance(pr, list) else []
 
+    @property
+    def season(self) -> dict:
+        """The old `season` block (Festive alone), a view of `events`."""
+        return legacy_view(self.events)
+
+    @season.setter
+    def season(self, block):
+        self.events = with_legacy(self.events, clean_season(block))
+
     def save(self):
         self.write_through()
         # Keys this version doesn't know about are kept, not dropped.
@@ -304,7 +317,13 @@ class LibraryPrefs:
                                   'layouts': self.layouts, 'active': self.active,
                                   'base': self.base, 'v1_taken': self.v1_taken,
                                   'preset': self.preset},
-                    'appearance': self.appearance, 'season': self.season,
+                    'appearance': self.appearance,
+                    # Merged, so keys a newer Nexus keeps here stay; `season`
+                    # is still written so 0.5.7 reads Festive after a downgrade.
+                    'events': {**(self._data.get('events')
+                                  if isinstance(self._data.get('events'), dict) else {}),
+                               **self.events},
+                    'season': self.season,
                     'show_owned': self.show_owned,
                     'owned_view': self.owned_view,
                     # A newer version's controls keys are kept too.

@@ -41,7 +41,7 @@ UNIT_DIR = NX.CONFIG_DIR.parent / 'systemd' / 'user'
 
 # Seconds between runs of each task (torrents set their own pace).
 EVERY = {'scan': 60, 'scan_waiting': 30, 'scan_full': 600, 'feed': 1800, 'index': 1800,
-         'deals': 2700, 'free': 2700, 'proton': 6 * 3600, 'art': 6 * 3600, 'facts': 900,
+         'deals': 2700, 'free': 2700, 'proton': 6 * 3600, 'store': 6 * 3600, 'art': 6 * 3600, 'facts': 900,
          'facts_idle': 3600, 'stats': 3600, 'slowplay': 15}
 FACTS_BATCH = 10          # per site per run: 40 an hour at EVERY['facts']
 TICK = 1.0
@@ -127,7 +127,7 @@ class Agent:
         now = time.monotonic()
         # Staggered first runs, like the window's startup timers.
         for i, task in enumerate(('torrents', 'scan', 'feed', 'index', 'deals', 'free',
-                                  'proton', 'art', 'facts', 'stats', 'slowplay')):
+                                  'proton', 'store', 'art', 'facts', 'stats', 'slowplay')):
             self.due[task] = now + 5 + 10 * i
         last_state = 0.0
         while not self.stop:
@@ -303,6 +303,14 @@ class Agent:
         send_alerts(A.fresh('proton', A.proton_alerts(latest, newer)),
                     desktop=not instance.window_running())
         return EVERY['proton']
+
+    def task_store(self) -> float:
+        """Is there a newer build of an installed store game (nexus/
+        storeupdates.py: the build list, at most every 12 hours a game). Says
+        nothing, offline or signed out; the Library shows the result."""
+        from nexus import storeupdates
+        storeupdates.check(load_registry()['games'].values())
+        return EVERY['store']
 
     def task_art(self) -> float:
         if not load_config().get('api_key') or playing():
@@ -544,6 +552,9 @@ def cmd_check_alerts(as_json: bool, dry_run: bool) -> None:
         from nexus import freebies
         found += A.free_alerts(freebies.load(cache_only=dry_run)['items'], freebies.services())
     found += A.update_alerts(repackfeed.updates(load_registry()['games'].values()))
+    if not dry_run:
+        from nexus import storeupdates
+        storeupdates.check(load_registry()['games'].values())   # quiet; the Library reads it
     found += A.proton_alerts(*ge_update())
     if dry_run:
         new = found

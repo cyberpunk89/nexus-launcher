@@ -12,6 +12,11 @@ from typing import Protocol
 
 log = logging.getLogger(__name__)
 
+# Stores whose games Nexus installs and updates from the store's own servers:
+# store name -> the module with resolve/fetcher/latest (see cli/storeinstall.py).
+# Here, not in the CLI, so the update check can use it without importing nexus.cli.
+CONTENT_ADAPTERS = {'gog': 'nexus.sources.gog_content'}
+
 
 class Source(Protocol):
     name: str

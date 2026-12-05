@@ -12,7 +12,7 @@ import re
 import time
 from pathlib import Path
 
-from PyQt6.QtCore import (pyqtSignal, QEasingCurve, QPointF, QPropertyAnimation, QRectF,
+from PyQt6.QtCore import (pyqtProperty, pyqtSignal, QEasingCurve, QPointF, QPropertyAnimation, QRectF,
     Qt, QTimer, QUrl, QVariantAnimation)
 from PyQt6.QtGui import (QBrush, QColor, QDesktopServices, QIcon, QKeySequence, QLinearGradient,
     QPainter, QPen, QRadialGradient, QShortcut)
@@ -27,6 +27,9 @@ from .common import ATTRACT_MINUTES, CONFIG_PATH, HOME, INSTALL_BASE_DEFAULT, VO
 from .theme import (_hex_ok, _mix, accent_hex, accent_pair, ACCENTS, APPEARANCE_DEFAULT,
     CORNERS, G, normalize_appearance, P, pill, PRESET_KEYS, PRESETS, R, R_BASE, SCALES, SP,
     THEMES)
+from . import motion
+from .motion import anim_ms
+from .theme import MS
 
 SGDB_KEY_URL = 'https://www.steamgriddb.com/profile/preferences/api'
 STEAM_KEY_URL = 'https://steamcommunity.com/dev/apikey'
@@ -36,7 +39,6 @@ STEAM_KEY_RE = re.compile(r'^[0-9A-Fa-f]{32}$')
 STEAMID_RE = re.compile(r'^7656119\d{10}$')
 LOCAL_URL_RE = re.compile(r'^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$')
 FIELD_W = (200, 340)           # text fields on the right of a row: they share a narrow one
-MOTION = not os.environ.get('NEXUS_NO_MOTION')
 BLOCKED = {'NEXUS_NO_STATS': "NEXUS_NO_STATS", 'DO_NOT_TRACK': "DO_NOT_TRACK",
            'relay': "Send reports anonymously being off"}
 
@@ -134,6 +136,36 @@ class Switch(QCheckBox):
         self.setFixedSize(self.W, self.H)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._t = 1.0 if self.isChecked() else 0.0     # 0 off .. 1 on: what is painted
+        self._user = False
+
+    def _get_t(self) -> float:
+        return self._t
+
+    def _set_t(self, v: float):
+        self._t = float(v)
+        self.update()
+    t = pyqtProperty(float, _get_t, _set_t)
+
+    def nextCheckState(self):
+        """A click or Space: the knob slides (w-220). setChecked never comes here."""
+        self._user = True
+        try:
+            super().nextCheckState()
+        finally:
+            self._user = False
+
+    def checkStateSet(self):
+        super().checkStateSet()
+        end = 1.0 if self.isChecked() else 0.0
+        if self._user and self.isVisible():
+            motion.tween(self, 't', end, MS['fast'])
+        else:                                  # loading a setting: snap, never animate
+            anim = self.findChild(QPropertyAnimation, 'motion:t')
+            if anim is not None:
+                anim.stop()
+            self._t = end
+            self.update()
 
     def hitButton(self, pos) -> bool:
         return self.rect().contains(pos)
@@ -144,17 +176,18 @@ class Switch(QCheckBox):
         r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
         on, enabled = self.isChecked(), self.isEnabled()
         off = _mix(P['overlay'], P['muted'], 0.3)
-        track = QColor(P['accent'] if on else off)
-        if self.underMouse() and enabled and not on:
-            track = QColor(_mix(off, P['accent'], 0.3))
+        t = self._t
+        base = _mix(off, P['accent'], 0.3) if self.underMouse() and enabled and not on else off
+        track = QColor(_mix(base, P['accent'], t))
         if not enabled:
             track.setAlphaF(0.35)
         pt.setPen(Qt.PenStyle.NoPen)
         pt.setBrush(track)
         pt.drawRoundedRect(r, r.height() / 2, r.height() / 2)
         d = r.height() - 6
-        x = r.right() - 3 - d if on else r.left() + 3
-        knob = QColor(P['on_accent'] if on else P['subtext'])
+        x0, x1 = r.left() + 3, r.right() - 3 - d
+        x = x0 + (x1 - x0) * t
+        knob = QColor(_mix(P['subtext'], P['on_accent'], t))
         if not enabled:
             knob.setAlphaF(0.5)
         pt.setBrush(knob)
@@ -233,7 +266,7 @@ class SettingRow(QWidget):
         anim = getattr(self, '_flash', None)
         if anim is None:                       # children, so they die with the row
             anim = self._flash = QVariantAnimation(self)
-            anim.setDuration(self.FLASH_MS)
+            anim.setDuration(anim_ms(self.FLASH_MS, 'fade'))
             anim.setStartValue(1.0)
             anim.setEndValue(0.0)
             anim.setEasingCurve(QEasingCurve.Type.InQuad)
@@ -244,7 +277,7 @@ class SettingRow(QWidget):
             self._flash_off.timeout.connect(self._flash_end)
         anim.stop()
         self._flash_off.stop()
-        if MOTION:
+        if motion.on():
             anim.start()
         else:
             self._flash_off.start()
@@ -495,6 +528,14 @@ class AppearanceCard(SettingsSection):
         self.glow.changed.connect(lambda k: self._set('glow', k))
         self.add(SettingRow("Background glow", "Soft colour behind the pages.", self.glow,
                             key='glow'))
+        self.motion = SegmentedControl('pill', 32)
+        for k, t in (('full', "Full"), ('reduced', "Reduced"), ('off', "Off")):
+            self.motion.add(k, t)
+        self.motion.changed.connect(lambda k: self._set('motion', k))
+        self.add(SettingRow("Motion", "Fades, slides and presses. Reduced keeps the fades; Off "
+                            "snaps everything.", self.motion,
+                            keywords="animation animations reduce reduced motion transitions",
+                            key='motion'))
         self.art_tint = Switch()
         self.art_tint.toggled.connect(lambda on: self._set('art_tint', on))
         self.add(SettingRow("Tint the glow with game art",
@@ -560,6 +601,7 @@ class AppearanceCard(SettingsSection):
         for sw in self.groups['preset']:
             sw.setChecked(sw.value == on)
         self.glow.set_current(self.ap['glow'], animate=False)
+        self.motion.set_current(self.ap['motion'], animate=False)
         self.corners.set_current(self.ap['corners'], animate=False)
         self.size.set_current(str(self.ap['scale']), animate=False)
         self.art_tint.blockSignals(True)
@@ -969,7 +1011,7 @@ class SettingsPage(QWidget):
 
         bar = self.scroll.verticalScrollBar()
         self._anim = QPropertyAnimation(bar, b"value", self)
-        self._anim.setDuration(240)
+        self._anim.setDuration(anim_ms(MS['slow']))
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._flash = QTimer(self)
         self._flash.setSingleShot(True)
@@ -1116,11 +1158,11 @@ class SettingsPage(QWidget):
         sec = self._group(cat, 'shows', "What it shows", 'library', config_backed=False)
         self.show_owned = Switch()
         self._row(sec, "Show games you own but haven't installed",
-                  "Steam games through Game-db, GOG through your GOG sign-in, and Epic, GOG "
-                  "and Amazon through Heroic.", self.show_owned,
+                  "Steam games through Game-db, GOG through your GOG sign-in (Nexus installs "
+                  "them), and Epic, GOG and Amazon through Heroic.", self.show_owned,
                   keywords="owned uninstalled epic gog", key='owned')
         from .dashboard import DUP_ORDER           # the order a duplicate is kept in
-        names = {'nexus': "repack", 'steam': "Steam", 'heroic': "Heroic", 'gog': "GOG",
+        names = {'nexus': "Nexus", 'steam': "Steam", 'heroic': "Heroic", 'gog': "GOG",
                  'epic': "Epic"}
         order = ", then ".join(names[k] for k in DUP_ORDER if k != 'heroic' or has('heroic'))
         self.ctl_dedupe = _combo(((f"Show it once ({order})", True),
@@ -1303,6 +1345,17 @@ class SettingsPage(QWidget):
             sec, "Move the repack to the Trash afterwards", "Frees the space once the game is "
             "installed. You can still restore it from the Trash.", self.trash_repack,
             keywords="delete cleanup", key='trash_repack'))
+        if has('proton'):                       # innoextract is looked for on Linux only
+            self.unpack = Switch()
+            self._row(sec, "Unpack GOG installers without running them",
+                      "Faster and quieter. Needs innoextract; falls back to the installer.",
+                      self.unpack, keywords="innoextract gog extract installer", key='unpack')
+        if has('native_games'):                 # a game GOG ships for Linux runs with no Proton
+            self.native = Switch()
+            self._row(sec, "Prefer Linux versions of GOG games",
+                      "Install the Linux build when GOG has one. If it is older than the "
+                      "Windows build, Nexus asks first.",
+                      self.native, keywords="gog native linux build proton", key='native')
         self._build_torrent(cat)
         sec = self._group(cat, 'shortcuts', "Shortcuts for new games", 'link')
         self.steam = Switch()
@@ -2057,10 +2110,16 @@ class SettingsPage(QWidget):
             e.textChanged.connect(self._edited)
             e.editingFinished.connect(self.commit)
         self.repacks.toggled.connect(self._show_repacks)
-        for c in (self.repacks, self.steam, self.desktop, self.heroic, self.news, self.unattended,
-                  self.trash_repack, self.gdb_enabled, self.gdb_games, self.gdb_sessions,
-                  self.gdb_other, self.gdb_library, self.fr_enabled, self.al_atl, self.al_fitgirl,
-                  self.al_updates, self.al_proton, self.al_free, self.tor_slow):
+        switches = [self.repacks, self.steam, self.desktop, self.heroic, self.news, self.unattended,
+                    self.trash_repack, self.gdb_enabled, self.gdb_games, self.gdb_sessions,
+                    self.gdb_other, self.gdb_library, self.fr_enabled, self.al_atl,
+                    self.al_fitgirl, self.al_updates, self.al_proton, self.al_free,
+                    self.tor_slow]
+        if has('proton'):
+            switches.append(self.unpack)
+        if has('native_games'):
+            switches.append(self.native)
+        for c in switches:
             c.toggled.connect(self.commit)
         # Not in the loop: while [stats] count is unset, only a real flip may
         # write it, or any other save would answer the ask with "no".
@@ -2151,7 +2210,8 @@ class SettingsPage(QWidget):
         third = self.scroll.viewport().height() // 3
         target = min(bar.maximum(), max(0, self._top_of(row) - third))
         self._anim.stop()
-        if MOTION and self.isVisible() and abs(bar.value() - target) > 2:
+        if motion.on() and self.isVisible() and abs(bar.value() - target) > 2:
+            self._anim.setDuration(anim_ms(MS['slow']))
             self._anim.setStartValue(bar.value())
             self._anim.setEndValue(target)
             self._anim.start()
@@ -2529,6 +2589,10 @@ class SettingsPage(QWidget):
         self.scan_more.setText("; ".join(c.get('scan_dirs') or []))
         self.unattended.setChecked(c.get('unattended', True))
         self.trash_repack.setChecked(c.get('trash_repack', False))
+        if has('proton'):
+            self.unpack.setChecked(c.get('install_unpack', 'run') == 'extract')
+        if has('native_games'):
+            self.native.setChecked(c.get('prefer_native', True))
         self.runner.setCurrentIndex(max(0, self.runner.findData(c.get('runner') or 'auto')))
         self.account.setText(c.get('steam_account') or "")
         self.steam.setChecked(c.get('steam', True))
@@ -2734,6 +2798,11 @@ class SettingsPage(QWidget):
         put('install', 'unattended', self.unattended.isChecked(), c.get('unattended', True))
         put('install', 'trash_repack', self.trash_repack.isChecked(),
             c.get('trash_repack', False))
+        if has('proton'):
+            put('install', 'unpack', 'extract' if self.unpack.isChecked() else 'run',
+                c.get('install_unpack', 'run'))
+        if has('native_games'):
+            put('gog', 'prefer_native', self.native.isChecked(), c.get('prefer_native', True))
         put('runner', 'backend', self.runner.currentData(), c.get('runner') or 'auto')
         for box, k in ((self.al_atl, 'atl'), (self.al_fitgirl, 'fitgirl'),
                        (self.al_updates, 'repack_updates'), (self.al_proton, 'proton')):

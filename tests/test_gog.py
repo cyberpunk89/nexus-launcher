@@ -369,8 +369,44 @@ class Merge(Home):
         cache(OWNED)
         rows = self.owned([heroic_row('1000001', False)])
         slugs = sorted(g['slug'] for g in rows)
-        # Heroic can install it here, so its row stays; GOG's other game shows
-        self.assertEqual(slugs, ['gog-1000002', 'heroic-gog-1000001'])
+        # GOG's own row wins (Nexus installs it from GOG); Heroic's goes
+        self.assertEqual(slugs, ['gog-1000001', 'gog-1000002'])
+        # not signed in to GOG: Heroic's row is the only way to install it
+        gog.owned_path().unlink()
+        self.assertEqual([g['slug'] for g in self.owned([heroic_row('1000001', False)])
+                          if g['source'] != 'gog'], ['heroic-gog-1000001'])
+
+    def test_nexus_installed_gog_hides_owned_rows(self):
+        signed_in(self)
+        cache(OWNED)
+        mine = {'slug': 'sample-lantern', 'source': 'nexus', 'installed': True,
+                'store': 'gog', 'store_id': '1000001', 'display_name': 'Sample Lantern'}
+        rows = self.owned([heroic_row('1000001', False)], installed=[mine])
+        self.assertEqual([g['slug'] for g in rows], ['gog-1000002'])
+        # GOG not signed in: Heroic's not-installed row goes too
+        gog.owned_path().unlink()
+        rows = self.owned([heroic_row('1000001', False)], installed=[mine])
+        self.assertEqual([g['slug'] for g in rows if g['source'] != 'gog'], [])
+
+    def test_incomplete_store_install_hides_owned_row(self):
+        signed_in(self)
+        cache(OWNED)
+        half = {'slug': 'sample-lantern', 'source': 'nexus', 'installed': True,
+                'incomplete': {'argv': [], 'source': 'gog:1000001', 'started': None}}
+        rows = self.owned([], installed=[half])
+        self.assertEqual([g['slug'] for g in rows], ['gog-1000002'])     # Resume / Discard
+        other = {**half, 'incomplete': {'source': '/some/repack'}}
+        self.assertEqual(len(self.owned([], installed=[other])), 2)
+
+    def test_gog_ids(self):
+        from nexus.cli import manage
+        rows = [heroic_row('1', True), gog._row('2', 'B', installed=True),
+                {'source': 'nexus', 'store': 'gog', 'store_id': 3},
+                {'source': 'nexus', 'incomplete': {'source': 'gog:4'}},
+                {'source': 'heroic', 'runner': 'legendary', 'app_name': 'x'},
+                {'source': 'nexus', 'store': 'epic', 'store_id': '5'},
+                {'source': 'nexus', 'incomplete': {'source': None}}]
+        self.assertEqual(manage._gog_ids(rows), {'1', '2', '3', '4'})
 
     def test_installed_heroic_gog_hides_owned_row(self):
         signed_in(self)

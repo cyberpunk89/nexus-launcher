@@ -176,7 +176,7 @@ class ActionsMixin:
         todo, busy, gone = [], 0, 0
         for g in games:
             live = self.game(g['slug']) or g
-            if not live.get('repack_update'):
+            if not (live.get('repack_update') or live.get('store_update')):
                 gone += 1
             elif live.get('playing') or live.get('launching') or self.jobs.busy(g['slug']):
                 busy += 1
@@ -308,6 +308,11 @@ class ActionsMixin:
         elif action == 'install-update' and game.get('repack_update'):
             self._start_install([*CLI, game['repack_update'], '--yes', '--log',
                                  '--defer-steam'], name, slug)
+        elif action == 'install-update' and game.get('store_update') and game.get('store_spec'):
+            self._start_install([*CLI, '--store-update', game['store_spec'], '--yes', '--log',
+                                 '--defer-steam'], name, slug)
+        elif action == 'verify-files' and game.get('store_spec'):
+            self.run(['--store-verify', game['store_spec']], f"Checking {name}'s files", slug)
         elif action == 'launch' and not play_enabled(game):
             return                                  # already starting / running
         elif action == 'launch' and not is_installed(game):
@@ -336,6 +341,10 @@ class ActionsMixin:
             if self.prefs.overrides.pop(slug, None) is not None:
                 self.prefs.save()
                 self.reload_library()
+        elif action == 'gog-galaxy':
+            url = str(game.get('install_url') or '')
+            if url.startswith('goggalaxy://'):
+                self.run(['--open-url', url], f"Opening {name} in GOG Galaxy", slug, 'launch')
         elif action == 'repack-page':
             url = (game.get('repack_online') or {}).get('url') or ''
             if url.startswith('https://fitgirl-repacks.site/'):   # the pinned site only

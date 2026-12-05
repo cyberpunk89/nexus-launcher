@@ -29,6 +29,7 @@ from nexus.features import has
 from .common import alive
 from .fmt import fmt_duration, fmt_hours, fmt_relative, fmt_size
 from .overview import credits_text, overview_facts, overview_model, OverviewTiles, Tile, TierBadge
+from .motion import flash_on_press, pulse
 from .theme import G, LOOK, P, pill, R, SP
 
 
@@ -864,6 +865,7 @@ class TheatreDetails(QWidget):
         b.setObjectName("PlayBig")
         set_glyph_icon(b, G['play'], int(h * 0.36), 'on_accent', hover_role=None)
         b.setFixedSize(w, h)
+        flash_on_press(b)
         b.clicked.connect(self._play)
         return b
 
@@ -951,6 +953,7 @@ class TheatreDetails(QWidget):
         for b in (self.btn_play, self.band_play, self.rail_play):
             b.setText("Resume" if g.get('playing') else play_label(g))
             b.setEnabled(bool(g.get('playing')) or play_enabled(g))
+            pulse(b, g.get('launching') and not g.get('playing'))
         self.session.again.setEnabled(bool(g.get('playing')) or play_enabled(g))
 
     def default_focus(self):

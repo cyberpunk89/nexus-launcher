@@ -64,7 +64,7 @@ else:
 
 datas = [
     (str(ROOT / 'assets'), 'assets'),                 # logo, wordmark, fonts/lucide.ttf, sounds/*.wav
-    (str(ROOT / 'nexus' / 'data'), 'nexus/data'),     # bundled recipes.toml
+    (str(ROOT / 'nexus' / 'data'), 'nexus/data'),     # recipes, params, events/*.toml (whole tree)
     (str(ROOT / 'LICENSE'), '.'),
 ]
 

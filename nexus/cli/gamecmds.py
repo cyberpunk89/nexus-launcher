@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 from nexus import features, paths as NX, platform
+from nexus.installers import identify
 
 from .common import (ARTWORK_DIR, dir_size_bytes, drive_of, existing_ancestor, INSTALL_BASE,
     LAUNCHERS_DIR, log, Logger, make_slug, STEAM_ROOT, use_logger, valid_slug, wine_env)
@@ -456,6 +457,22 @@ def cmd_discard_incomplete(install_base: Path, slug: str) -> int:
     return 0
 
 
+def _installer_block(setup: Path | None) -> dict | None:
+    """What `identify` says about an installer, plus how Nexus would install it
+    now: `unpack` ('extract' or 'run', from the [install] unpack setting and
+    what is installed) and `unpack_reason` (why not extract, '' when it is
+    or the setting is off)."""
+    if not setup:
+        return None
+    from nexus import tools
+    from .config import load_config
+    from .unpack import choose
+    info = identify(setup)
+    mode = load_config().get('install_unpack', 'run')
+    method, why = choose(info, mode, tools.innoextract() if mode == 'extract' else None)
+    return {**info.as_json(), 'unpack': method, 'unpack_reason': why}
+
+
 def cmd_detect(path: Path, name_override: str | None, install_base: Path | None = None) -> None:
     """Print a repack folder's detected name/slug and whether it's already a
     managed install, as JSON, with the facts the Install page shows: its
@@ -473,8 +490,10 @@ def cmd_detect(path: Path, name_override: str | None, install_base: Path | None 
     fp = repack_fingerprint(path) if path.is_dir() else None
     recorded = (entry or {}).get('repack_fingerprint')
     torrent = tracked_facts().get(path.name, NO_TORRENT)
+    setup = find_setup_exe(path) if path.is_dir() else path
     print(json.dumps({'path': str(path), 'name': name, 'slug': slug,
                       'installed': entry is not None,
+                      'installer': _installer_block(setup),
                       'update': bool(fp and recorded and fp != recorded),
                       'size_bytes': dir_size_bytes(path) if path.is_dir() else None,
                       **torrent,

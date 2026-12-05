@@ -7,6 +7,9 @@ from PyQt6.QtCore import QEvent
 from PyQt6.QtGui import QColor, QPainter
 from PyQt6.QtWidgets import QApplication, QFrame, QWidget
 
+from .motion import crossfade
+from .theme import MS
+
 
 class Overlay(QFrame):
     """A child of `parent` covering all of it. `_remember_focus()` when it
@@ -27,8 +30,17 @@ class Overlay(QFrame):
 
     def _cover(self):
         self.setGeometry(self.parentWidget().rect())
-        self.raise_()
-        self.show()
+        # A fade in (the parent as it was, fading out over it); focus is set
+        # by the caller at once. Not when it is already open.
+        with crossfade(None if self.isVisible() else self.parentWidget(), MS['base']):
+            self.raise_()
+            self.show()
+
+    def _uncover(self):
+        """hide(), fading out; callers restore focus before or after, as
+        they always did."""
+        with crossfade(self.parentWidget() if self.isVisible() else None, MS['exit']):
+            self.hide()
 
     def _restore_focus(self, restore: bool = True):
         back, self._back_to = self._back_to, None

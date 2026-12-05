@@ -883,15 +883,18 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         widgets, then rebuild the game views so inline-styled bits follow.
         save=False: a first-run setup preview, which mustn't write library.json
         (Nexus would then not count the next start as a first run).
-        Only snowfall changed (w-177): no restyle, just the layers and wordmark."""
+        Only snowfall and/or Motion changed (w-177, w-217): no restyle, just the layers
+        and wordmark (Motion is read at the point of use)."""
         old = normalize_appearance(self.prefs.appearance)
         new = normalize_appearance(ap)
-        if new != old and all(new[k] == old[k] for k in new if k != 'snow'):
+        if new != old and all(new[k] == old[k] for k in new if k not in ('snow', 'motion')):
             self.prefs.appearance = new
             LOOK['snow'] = new['snow']
+            LOOK['motion'] = new['motion']
             if save:
                 self.prefs.save()
             self._sync_wordmarks()
+            self._sync_ribbon()                    # also re-syncs the snow
             self._sync_snow()
             return
         self.prefs.appearance = apply_appearance(ap)
@@ -1001,7 +1004,8 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         """Show or hide what's only for repacks: Downloads, the repack tab,
         FitGirl on Deals. The background checks ask repacks_on() themselves."""
         on = self.repacks_on()
-        self.icons[self.DOWNLOADS].setVisible(on)
+        # A store install's card keeps Downloads there with the repack features off.
+        self.icons[self.DOWNLOADS].setVisible(on or bool(self.downloads.store_cards()))
         self.topbar.install.setToolTip("Install a repack or add a game (Ctrl+N)" if on else
                                        "Add a game (Ctrl+N)")
         self.install.set_repacks(on)
@@ -1224,24 +1228,26 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         if show and updates.whats_new():
             QTimer.singleShot(1200, lambda: alive(self) and self.show_whats_new())
 
-    def offer_season(self, today: date) -> bool:
-        """The festive offer (w-176): one opt-in toast in a season, once per
-        season. Never in Theatre (the toast is the desktop's) nor over a
-        look that is already the season's. `today` comes from the caller.
-        "Try it" is one restyle; closing counts as "Not this year"."""
-        s = seasons.should_offer(self.prefs.season, self.prefs.appearance, today)
+    def offer_season(self, today: date, catalogue=None) -> bool:
+        """A theme event's offer (w-176, any event since w-197): one opt-in
+        toast in its window, once per window. Never in Theatre (the toast is
+        the desktop's) nor over a look that is already the event's. `today`
+        comes from the caller; `catalogue` replaces the bundled events (tests).
+        "Try it" is one restyle; closing counts as declining."""
+        kw = {} if catalogue is None else {'seasons': catalogue}
+        s = seasons.should_offer(self.prefs.events, self.prefs.appearance, today, **kw)
         if s is None or self._theatre:
             return False
-        self.prefs.season = {**self.prefs.season, 'offered': seasons.season_key(s, today)}
+        self.prefs.events = seasons.mark_offered(self.prefs.events, s, today)
         self.prefs.save()                       # asked once, whatever the answer
         self.toast(seasons.offer_text(s), 'info',
                    [("Try it", lambda: self.try_season(s, today)),
-                    ("Not this year", lambda: None)], 0)
+                    (seasons.decline_text(s), lambda: None)], 0)
         return True
 
     def try_season(self, s, today: date):
-        self.prefs.season = seasons.after_try(self.prefs.season, self.prefs.appearance, s, today)
-        self.set_appearance({**self.prefs.appearance, **seasons.PRESETS[s.look][1]})
+        self.prefs.events = seasons.after_try(self.prefs.events, self.prefs.appearance, s, today)
+        self.set_appearance({**self.prefs.appearance, **seasons.season_look(s)})
 
     def show_whats_new(self):
         """This version's notes as cards in the sheet, with the full release

@@ -28,6 +28,7 @@ LINUX_ONLY = frozenset({
     'heroic',           # Heroic shortcuts and status (Heroic is skipped on Windows)
     'steam_log',        # play sessions from Steam's gameprocess_log.txt (w-150)
     'git_update',       # one-click update of a git clone (w-168; Windows: the Setup exe)
+    'native_games',     # native Linux builds: a game run with no Wine or Proton (w-209)
 })
 
 # On both, each its own way: still a feature so a build or test can drop it.

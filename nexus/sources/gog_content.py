@@ -122,6 +122,21 @@ def pick_build(items: list, build_id=None) -> 'dict | None':
     return max(public, key=lambda i: str(i.get('date_published') or ''), default=None)
 
 
+@_shaped
+def latest(pid, os: str = 'windows', *, lang: str = 'en-US', get=None) -> 'dict | None':
+    """The newest public build the store has for `pid` as {build, version}:
+    the build list and nothing else (no manifests, no signed address), which
+    is all an update check needs. None when there is none we can install.
+    On 'linux' the answer is the installer's version (it is the build)."""
+    if os == 'linux':
+        inst = native_installer(pid, lang, get=get)
+        return {'build': inst['version'], 'version': inst['version']} if inst else None
+    item = pick_build(builds(pid, os, get=get))
+    if item is None:
+        return None
+    return {'build': str(item['build_id']), 'version': str(item.get('version_name') or '')}
+
+
 def _meta_url(ref, deps: bool) -> str:
     """The address of manifest `ref`: a 32-hex hash (GOG's meta folders) or
     a full address on GOG's own CDN."""
@@ -470,6 +485,16 @@ def dependencies(names, *, script: bool = False, get=None) -> list:
     return out
 
 
+def _downloads(pid: str, get) -> list:
+    """The installer records of `pid` as GOG lists them (the signed
+    download addresses are asked for later, one file at a time)."""
+    data = _json(_bytes(get, f"{API}/products/{pid}?expand=downloads", "GOG's download list",
+                        auth=True), "GOG's download list")
+    downloads = data.get('downloads') if isinstance(data, dict) else None
+    installers = downloads.get('installers') if isinstance(downloads, dict) else None
+    return [i for i in installers if isinstance(i, dict)] if isinstance(installers, list) else []
+
+
 @_shaped
 def linux_installer(pid, lang: str = 'en', *, get=None) -> 'dict | None':
     """The Linux installer GOG offers for `pid` in `lang` ('en', 'de' ...):
@@ -477,18 +502,105 @@ def linux_installer(pid, lang: str = 'en', *, get=None) -> 'dict | None':
     signed download address is asked for when the download starts."""
     get = get or net.get
     pid = _pid(pid)
-    data = _json(_bytes(get, f"{API}/products/{pid}?expand=downloads", "GOG's download list",
-                        auth=True), "GOG's download list")
-    downloads = data.get('downloads') if isinstance(data, dict) else None
-    installers = downloads.get('installers') if isinstance(downloads, dict) else None
-    for i in installers if isinstance(installers, list) else ():
-        if isinstance(i, dict) and i.get('os') == 'linux' and i.get('language') == lang \
+    for i in _downloads(pid, get):
+        if i.get('os') == 'linux' and i.get('language') == lang \
                 and isinstance(i.get('files'), list):
             files = [{'id': str(f.get('id')), 'size': _num(f.get('size'))}
                      for f in i['files'] if isinstance(f, dict)]
             return {'version': str(i.get('version') or ''), 'total_size': _num(i.get('total_size')),
                     'files': files}
     return None
+
+
+def native_installer(pid, lang: str = 'en-US', *, get=None) -> 'dict | None':
+    """linux_installer for the language code of `lang` (en-US -> en), else
+    in English."""
+    get = get or net.get
+    code = str(lang or 'en').split('-')[0].lower()
+    got = linux_installer(pid, code, get=get)
+    if got is None and code != 'en':
+        got = linux_installer(pid, 'en', get=get)
+    return got
+
+
+def one_file(installer: dict) -> dict:
+    """The one file of `installer` ({id, size}); GogError('unsupported') for
+    an installer GOG ships in several parts (Nexus doesn't join them)."""
+    files = installer.get('files') or []
+    if len(files) != 1:
+        raise GogError("That Linux installer comes in several parts, which Nexus can't "
+                       "install yet", 'unsupported')
+    return files[0]
+
+
+@dataclass(frozen=True)
+class InstallerLink:
+    """A signed address for one installer file and the md5 GOG gives it
+    (None when it gave none). The address is a credential: it is never in
+    the repr, a log or an error."""
+    url: str = field(repr=False)
+    md5: 'str | None' = None
+
+    def __repr__(self) -> str:
+        return "<gog_content.InstallerLink>"
+
+    __str__ = __repr__
+
+
+_FILE_MD5 = re.compile(r'<file\b[^>]*?\smd5="([0-9a-fA-F]{32})"')
+
+
+def _https(url) -> bool:
+    parts = urlsplit(url) if isinstance(url, str) else None
+    return bool(parts and parts.scheme == 'https' and parts.hostname and '@' not in parts.netloc)
+
+
+@_shaped
+def installer_link(pid, file_id: str, *, get=None) -> InstallerLink:
+    """The signed address of installer file `file_id` of `pid`, found the way
+    GOG's own tools do: the file's `downlink` (an api.gog.com address, the
+    only one that sees the token) answers with the signed `downlink` and a
+    `checksum` address, whose XML names the file's md5. In memory only."""
+    get = get or net.get
+    pid = _pid(pid)
+    link = next((f.get('downlink') for i in _downloads(pid, get)
+                 if i.get('os') == 'linux' and isinstance(i.get('files'), list)
+                 for f in i['files'] if isinstance(f, dict) and str(f.get('id')) == str(file_id)),
+                None)
+    if link is None:
+        raise GogError("GOG doesn't list that installer file", 'missing')
+    parts = urlsplit(link) if isinstance(link, str) else None
+    if not (parts and parts.scheme == 'https' and parts.hostname == 'api.gog.com'
+            and '@' not in parts.netloc):
+        raise GogError("GOG's download address wasn't one it uses", 'manifest')
+    data = _json(_bytes(get, link, "GOG's installer address", auth=True, secret=True,
+                        limit=1 << 20), "GOG's installer address")
+    signed = data.get('downlink') if isinstance(data, dict) else None
+    if not _https(signed):
+        raise GogError("GOG's installer address wasn't what GOG sends", 'manifest')
+    md5, sum_url = None, data.get('checksum')
+    if _https(sum_url):
+        try:
+            found = _FILE_MD5.search(_bytes(get, sum_url, "GOG's installer checksum",
+                                            secret=True, limit=1 << 20).decode('utf-8', 'replace'))
+        except GogError:
+            found = None                    # the archive's own checksums are the safety net
+        md5 = found.group(1).lower() if found else None
+    return InstallerLink(signed, md5)
+
+
+def download_installer(pid, file_id: str, dest, progress=None, *, get=None) -> int:
+    """Download installer file `file_id` to `dest`, resuming a cut transfer
+    from its part file; its md5 is checked when GOG gave one. Returns bytes.
+    GogError (no address in it) when it can't."""
+    link = installer_link(pid, file_id, get=get)
+    try:
+        return net.download(link.url, Path(dest), progress, timeout=60, resume=True, secret=True,
+                            expect_md5=link.md5)
+    except net.NetError as e:
+        if 'checksum' in str(e):
+            raise GogError("The installer didn't match GOG's checksum", 'hash') from None
+        raise _net_error("The installer download", e) from None
 
 
 def fetcher(pid=None, *, deps: bool = False, get=None):
@@ -535,6 +647,12 @@ def _owned_title(pid: str) -> str:
             return str(g.get('title') or pid)
     raise GogError("That game isn't in your GOG library (nexus-cli --gog-sync reads it again)",
                    'not-owned')
+
+
+def owned_title(pid) -> str:
+    """The title of `pid` in your library; GogError('auth') when not signed
+    in, ('not-owned') when it isn't yours."""
+    return _owned_title(_pid(pid))
 
 
 @_shaped
@@ -585,6 +703,16 @@ _ISI_LANG = {'en': 'English', 'de': 'German', 'fr': 'French', 'es': 'Spanish', '
              'cs': 'Czech', 'ja': 'Japanese', 'ko': 'Korean', 'zh': 'Chinese'}
 
 
+def isi_args(pid, *, build, version, lang: str, game_win: str, support_win: str) -> list:
+    """The install script interpreter's command line for one game: silent, into
+    `game_win`, with its product, build, version and language. Windows paths
+    inside the prefix; `lang` the language code installed (en-US)."""
+    name = _ISI_LANG.get(str(lang or 'en').split('-')[0].lower(), 'English')
+    return ['/VERYSILENT', f'/DIR={game_win}', f'/ProductId={pid}', f'/buildId={build}',
+            f'/versionName={version}', f'/Language={name}', f'/LANG={name}',
+            f'/supportDir={support_win}', '/galaxyclient', '/nodesktopshortcut']
+
+
 def setup_steps(r: Resolved, *, game_win: str, support_win: str, lang: str) -> list:
     """What runs after the files are in place, in order, as [{name, dep, exe,
     args}]: the install script interpreter for a game with an install script
@@ -593,15 +721,13 @@ def setup_steps(r: Resolved, *, game_win: str, support_win: str, lang: str) -> l
     dependency's folder (`dep` = its id) or, with dep None, to the game's
     folder. `game_win` and `support_win` are Windows paths inside the
     prefix; `lang` the language code installed (en-US)."""
-    name = _ISI_LANG.get(str(lang or 'en').split('-')[0].lower(), 'English')
     if r.script:
         isi = next((d for d in r.dependencies if d['id'] == 'ISI' and d['exe']), None)
         if isi is None:
             return []
-        return [{'name': 'ISI', 'dep': 'ISI', 'exe': isi['exe'], 'args': [
-            '/VERYSILENT', f'/DIR={game_win}', f'/ProductId={r.pid}', f'/buildId={r.build}',
-            f'/versionName={r.version}', f'/Language={name}', f'/LANG={name}',
-            f'/supportDir={support_win}', '/galaxyclient', '/nodesktopshortcut']}]
+        return [{'name': 'ISI', 'dep': 'ISI', 'exe': isi['exe'],
+                 'args': isi_args(r.pid, build=r.build, version=r.version, lang=lang,
+                                  game_win=game_win, support_win=support_win)}]
     if r.temp_exe:
         return [{'name': 'setup', 'dep': None, 'exe': r.temp_exe, 'args': []}]
     return []

@@ -28,7 +28,7 @@ version = {attr = "nexus.__version__"}
 include = ["nexus*"]
 
 [tool.setuptools.package-data]
-nexus = ["data/*"]
+nexus = ["data/*", "data/events/*"]   # globs do not recurse: one per folder
 
 [tool.ruff]
 line-length = 100

@@ -546,6 +546,77 @@ class Torrents(unittest.TestCase):
                 cli.cmd_torrent(args, base)
         return out.getvalue(), (a, b, c, other), dl
 
+    def store_poll(self, *flags, client=None, **prog_extra):
+        """`--torrents --all --json [flags]` with one store install running
+        (a fresh progress file) and the torrent client `client` (a function
+        standing in for torrent.client)."""
+        from nexus.cli import entry
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        base = d / 'Games'
+        now = time.time()
+        key = 'store-gog-1000002'
+        prog = {'v': 1, 'hash': key, 'slug': 'sample-bento', 'stage': 'download',
+                'step': 'Downloading the game', 'started_at': now - 100, 'updated_at': now - 1,
+                'pid': os.getpid(), 'downloaded': 1 << 30, 'download_total': 4 << 30,
+                'download_rate': 1 << 20, 'title': 'Sample Bento', 'source': 'gog'}
+        prog.update(prog_extra)
+        self.games = base
+        s = {'client': None, 'url': '', 'username': '', 'password': '', 'download_dir': '',
+             'seed_ratio': None}
+        out = io.StringIO()
+        with mock.patch.object(torrent, 'TRACKED', d / 't.json'), \
+                mock.patch.object(torrent, 'PIPELINE_DIR', d / 'pipeline'), \
+                mock.patch.object(torrent, 'settings', return_value=s), \
+                mock.patch.object(torrent, 'client', client or torrent.client), \
+                mock.patch('sys.stdout', out), mock.patch('sys.stderr', io.StringIO()):
+            torrent.write_progress(key, prog)
+            args = entry.build_parser().parse_args(['--torrents', '--all', '--json', *flags])
+            try:
+                cli.cmd_torrent(args, base)
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        return code, json.loads(out.getvalue())
+
+    def test_store_cards_without_a_client(self):
+        code, data = self.store_poll()
+        self.assertEqual(code, 1)
+        self.assertEqual((data['error']['kind'], data['configured']), ('torrent', False))
+        self.assertEqual([c['key'] for c in data['pipeline']], ['store:gog:1000002'])
+        c = data['pipeline'][0]
+        self.assertEqual((c['state'], c['hash'], c['spec']), ('downloading', None, 'gog:1000002'))
+        self.assertEqual(len(data['drives']), 1)          # the install drive
+        self.assertEqual(data['drives'][0]['to_write'], 3 << 30)
+        self.assertEqual(c['drives']['install'], data['drives'][0]['id'])
+
+    def test_discarded_store_install_has_no_failed_card(self):
+        # The folder (and its marker) is gone: nothing to resume, no card.
+        end = {'end': 'failed', 'reason': 'error', 'ended_at': time.time() - 60}
+        code, data = self.store_poll('--no-client', **end)
+        self.assertEqual(data['pipeline'], [])
+        made = []
+        real = Path.is_dir
+
+        def is_dir(p):
+            if p.name == 'sample-bento':
+                made.append(p)
+                return True
+            return real(p)
+        with mock.patch.object(Path, 'is_dir', is_dir):
+            code, data = self.store_poll('--no-client', **end)
+        self.assertEqual([c['state'] for c in data['pipeline']], ['failed'])
+        self.assertTrue(made)
+
+    def test_no_client_never_contacts_it(self):
+        def boom(*a, **kw):
+            raise AssertionError("the client was contacted")
+        code, data = self.store_poll('--no-client', client=boom)
+        self.assertEqual(code, 0)
+        self.assertNotIn('error', data)
+        self.assertEqual((data['torrents'], data['client'], data['no_client']), ([], None, True))
+        self.assertEqual([c['key'] for c in data['pipeline']], ['store:gog:1000002'])
+
     def test_poll_makes_one_eta_from_recorded_installs(self):
         d = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, d, True)

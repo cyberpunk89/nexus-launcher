@@ -21,7 +21,7 @@ if nx is not None:
     from PyQt6.QtCore import QEvent, Qt
     from PyQt6.QtGui import QColor, QImage, QKeyEvent
     from PyQt6.QtWidgets import QApplication, QPushButton
-    from nexus.gui import art, sounds
+    from nexus.gui import art, motion as motion_mod, sounds
     from nexus.gui.input import focus_and_reveal
     from nexus.gui.sounds import gain, NAMES, UiSounds
     from nexus.gui.theme import LOOK
@@ -351,7 +351,7 @@ class Wash(unittest.TestCase):
         self.addCleanup(bg.deleteLater)
         bg.resize(320, 180)
         red = QColor('#d03030')
-        with mock.patch.object(art, 'MOTION', False), mock.patch.dict(LOOK, {'art_tint': True}):
+        with mock.patch.object(motion_mod, 'MOTION', False), mock.patch.dict(LOOK, {'art_tint': True}):
             bg.set_tint(red)
             self.assertEqual(bg._tint, red)                        # no cross-fade
             self.assertFalse(bg._anim.state() == bg._anim.State.Running)
@@ -512,7 +512,7 @@ class TheatreWindow(unittest.TestCase):
         w = self.win
         bg = w.background
         self.assertFalse(bg.wash)
-        with mock.patch.object(art, 'MOTION', False), mock.patch.dict(LOOK, {'art_tint': True}):
+        with mock.patch.object(motion_mod, 'MOTION', False), mock.patch.dict(LOOK, {'art_tint': True}):
             w.set_theatre(True)
             self.assertTrue(bg.wash)
             w.activateWindow()
@@ -534,7 +534,7 @@ class TheatreWindow(unittest.TestCase):
         w = self.win
         got = []
         w.theatre.focus_game.connect(got.append)
-        with mock.patch.object(art, 'MOTION', True):
+        with mock.patch.object(motion_mod, 'MOTION', True):
             w.set_theatre(True)
             got.clear()
             tile = next(t for t in w.theatre.findChildren(nx.GameTile)

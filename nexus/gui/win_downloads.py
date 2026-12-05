@@ -14,7 +14,7 @@ from nexus.features import has
 
 from . import drops
 from .common import alive, CLI, cli_args, DATA_DIR
-from .downloads import finishing, grab_fit_line, theatre_rows
+from .downloads import finishing, grab_fit_line, store_moving, theatre_rows, torrent_cards
 from .theme import G
 
 UAC_TITLE = "Windows will ask for permission"
@@ -28,6 +28,30 @@ UAC_NOTE = ("FitGirl's setup runs as administrator, so Windows asks first whethe
 STANDIN_MS = 45 * 60 * 1000
 STANDIN_ART_EVERY = 8
 STANDIN_FACTS = 30
+
+
+def card_token(c: dict):
+    """What names a card's install in a job's argv: the torrent's hash, or
+    a store install's STORE:ID."""
+    return (c or {}).get('hash') or (c or {}).get('spec')
+
+
+STORE_FLAGS = ('--store-install', '--store-update', '--store-verify')
+
+
+def store_spec(argv):
+    """The STORE:ID a store job (install, update or verify) is for, else None."""
+    src = install_source(argv)
+    return src[1] if len(src) == 2 else None
+
+
+def install_source(argv) -> list:
+    """What an install job installs, to tell two apart: the repack folder
+    (its first argument), or ['store', STORE:ID] for a store install, update
+    or verify, which are one game whichever of them it is."""
+    args = cli_args(argv)
+    return ['store', args[1]] if args[:1] and args[0] in STORE_FLAGS and len(args) > 1 \
+        else args[:1]
 
 
 class DownloadsMixin:
@@ -110,8 +134,14 @@ class DownloadsMixin:
         finished one that asked for it. Every 2 s while Downloads is on
         screen, a download is seconds from done or a Get it moves on Deals
         (or Theatre's Discover), 10 s while something downloads, a minute
-        otherwise; stops when no client is set up."""
-        if self._torrent_polling or not self.repacks_on():
+        otherwise; stops when no client is set up. With Settings > Repack
+        features off it still follows the store installs (--no-client: the
+        torrent client is never asked), while one is queued, runs or shows."""
+        repacks = self.repacks_on()
+        # (one look after a start: a store install run elsewhere shows too)
+        if self._torrent_polling or not (repacks or self._store_jobs()
+                                         or self.downloads.store_cards()
+                                         or not getattr(self, '_store_checked', False)):
             return
         self._torrent_polling = True
 
@@ -121,13 +151,15 @@ class DownloadsMixin:
                 return
             if data is None and err:
                 data = {'error': {'kind': 'torrent', 'message': err}, 'torrents': []}
-            data = data or {}
+            self._store_checked = True
+            data = self._with_waiting(data or {})
             rows = data.get('torrents') or []
             mine = [r for r in rows if r.get('tracked')]
             self._mine_torrents = mine
             try:
                 self.downloads.set_data(data)
-                self.install.set_downloads(mine, self.downloads.data.get('pipeline'))
+                self.install.set_downloads(mine, torrent_cards(
+                    self.downloads.data.get('pipeline')) or None)
                 self._feed_deal_statuses()
                 self._feed_theatre_downloads()
             except RuntimeError:
@@ -152,6 +184,8 @@ class DownloadsMixin:
             active = self.downloads.active_count()
             icon = self.icons[self.DOWNLOADS]
             icon.set_badge(active or None)
+            icon.setVisible(self.repacks_on() or bool(self.downloads.store_cards()))
+            moving = bool(store_moving(data.get('pipeline')))
             # The ring (w-118): how far the running downloads are, together.
             running = [r for r in self.downloads.data.get('torrents') or []
                        if not r.get('done') and not r.get('gone') and r.get('state') != 'paused']
@@ -160,7 +194,7 @@ class DownloadsMixin:
             if prog != icon.progress:
                 icon.progress = prog
                 icon.update()
-            if data.get('configured') is False:
+            if (data.get('configured') is False or data.get('no_client')) and not moving:
                 self._torrent_timer.stop()
             elif self._showing(self.DOWNLOADS) or (
                     self._theatre and self.theatre.tabs.current() == 'downloads'
@@ -175,11 +209,36 @@ class DownloadsMixin:
                 self._torrent_timer.start(10_000)
             else:
                 self._torrent_timer.start(60_000)
-        cli_json(['--torrents', '--all', '--json'], done, 20000)
+        cli_json(['--torrents', '--all', '--json'] + ([] if repacks else ['--no-client']),
+                 done, 20000)
+
+    def _store_jobs(self) -> list:
+        """This window's store installs that are queued or running."""
+        return [j for j in self.jobs.jobs if j.kind == 'install' and j.active
+                and store_spec(j.argv)]
+
+    def _with_waiting(self, data: dict) -> dict:
+        """The poll's cards plus a waiting card for each store install of
+        this window that has none moving yet (queued, or starting and not
+        yet writing its progress file); it replaces the card an earlier
+        run ended with."""
+        jobs = self._store_jobs()
+        if not jobs:
+            return data
+        cards = list(data.get('pipeline') or [])
+        live = {c.get('spec') for c in store_moving(cards)}
+        for j in jobs:
+            spec = store_spec(j.argv)
+            if spec in live:
+                continue
+            cards = [c for c in cards if c.get('spec') != spec]
+            cards.append(pipeline.waiting_card(spec, j.name, j.slug))
+            live.add(spec)
+        return {**data, 'pipeline': cards}
 
     def _feed_deal_statuses(self):
-        """The pipeline's cards onto Deals and Theatre's Discover (w-193)."""
-        self.dealspage.set_downloads(self.downloads.data.get('pipeline') or [],
+        """The pipeline's torrent cards onto Deals and Theatre's Discover (w-193)."""
+        self.dealspage.set_downloads(torrent_cards(self.downloads.data.get('pipeline')),
                                      {g['appid'] for g in self._games if g.get('appid')})
         if self._theatre:
             self.theatre.discover.set_statuses(self.dealspage.status_for,
@@ -221,8 +280,10 @@ class DownloadsMixin:
     def _theatre_card_action(self, action: str, r: dict):
         """A pipeline card's row (w-96): the same actions the page's buttons run."""
         c = r['ref']
-        if action in ('pause', 'resume'):
+        if action in ('pause', 'resume') and c.get('hash'):
             self._torrent_send(action, [c['hash']], False)
+        elif action == 'stop':
+            self._ask_stop_download(r)
         elif action == 'room':
             self._pipeline_action('room', c)
         elif action in ('install', 'retry', 'verify'):
@@ -244,8 +305,8 @@ class DownloadsMixin:
 
     def _card_queued_job(self, c: dict):
         """The install job of this window that waits in the queue for a card."""
-        queued = self.jobs.queued_installs()
-        return next((j for j in queued if c.get('hash') and c['hash'] in j.argv), None)
+        queued, token = self.jobs.queued_installs(), card_token(c)
+        return next((j for j in queued if token and token in j.argv), None)
 
     def _download_options(self, r: dict, focus: int = 0):
         """X on a row: its choices in the sheet. Move up / down keep it open
@@ -263,13 +324,15 @@ class DownloadsMixin:
         if r['primary'] and r['primary'] != 'options' and not (qjob and r['primary'] == 'install'):
             from .downloads import PRIMARY_LABELS
             glyph = {'pause': 'pause', 'resume': 'play', 'play': 'play', 'install': 'download',
-                     'show': 'search', 'retry': 'reset', 'room': 'storage'}.get(r['primary'],
+                     'show': 'search', 'retry': 'reset', 'room': 'storage',
+                     'stop': 'close'}.get(r['primary'],
                                                                                  'check')
             items.append((labels.get(r['primary'], PRIMARY_LABELS[r['primary']]),
                           G.get(glyph, G['check']),
                           lambda: self._theatre_download(r['primary'], r)))
         if card:
-            if ref['state'] == 'failed' and ref.get('reason') not in ('uac', 'cancelled'):
+            if ref['state'] == 'failed' and ref.get('reason') not in ('uac', 'cancelled') \
+                    and not ref.get('store'):
                 items.append((labels.get('verify', "Verify & retry"), G['check'],
                               lambda: self._theatre_card_action('verify', r)))
             if 'log' in labels:
@@ -289,11 +352,13 @@ class DownloadsMixin:
                     items.append(("Move down", G['chevron_down'],
                                   lambda: self._move_install(jr, i + 1)))
                 items.append(("Remove from the queue", G['close'], lambda: qjob.cancel()))
-            if ref['stage'] == 'download' and ref['state'] != 'ready':
+            if ref['stage'] == 'download' and ref['state'] != 'ready' and ref.get('hash'):
                 items.append(("Stop…", G['close'], lambda: self._ask_stop_download(r)))
+            token = card_token(ref)
             job = next((j for j in self.jobs.jobs if j.kind == 'install' and j.active
-                        and j.state != 'queued' and ref['hash'] in j.argv), None)
-            if job is not None and job.stoppable:         # the install this card shows
+                        and j.state != 'queued' and token and token in j.argv), None)
+            if job is not None and job.stoppable and r['primary'] != 'stop':
+                # the install this card shows (a store card's Stop is its primary)
                 jr = {**r, 'kind': 'job', 'ref': job}
                 items.append(("Stop…", G['close'], lambda: self._ask_stop_download(jr)))
         elif r['kind'] == 'torrent' and not ref.get('done'):
@@ -329,7 +394,9 @@ class DownloadsMixin:
         """Stop on a torrent or an install, asked in the sheet with Keep
         downloading focused (A out of habit changes nothing)."""
         sheet, ref = self.theatre_sheet, r['ref']
-        if r['kind'] in ('torrent', 'card'):
+        if r['kind'] == 'card' and ref.get('store'):
+            self._store_stop(ref)
+        elif r['kind'] in ('torrent', 'card'):
             h = ref['hash']
             sheet.choose(f"Stop {r['title']}?", [
                 ("Keep downloading", G['check'], lambda: None),
@@ -364,7 +431,7 @@ class DownloadsMixin:
 
     def _card_job(self, c: dict):
         """The install job of this window that failed for a card (Show log)."""
-        h = c.get('hash')
+        h = card_token(c)
         return next((j for j in reversed(self.jobs.jobs) if h and j.kind == 'install'
                      and j.state == 'failed' and h in j.argv), None)
 
@@ -386,6 +453,10 @@ class DownloadsMixin:
             cli_json(['--torrent-clear-history', *hashes, '--json'], done, 10000)
         elif action == 'room':
             self._card_make_room(c)
+        elif action == 'stop' and c.get('store'):
+            self._store_stop(c)
+        elif action in ('retry', 'install') and c.get('store'):
+            self._store_install(c)
         elif action in ('retry', 'verify', 'install'):
             r = next((x for x in self.downloads.data.get('torrents') or []
                       if x.get('hash') == c.get('hash')), None)
@@ -431,29 +502,79 @@ class DownloadsMixin:
         if d is None:
             self.toast("Couldn't tell which drive it installs to.", 'warn', None, 5000)
             return
-        need = c.get('original_bytes') or c.get('repack_bytes') or 0
+        dl = c.get('download') or {}
+        need = (c.get('original_bytes') or c.get('repack_bytes')
+                or max(0, (dl.get('total') or 0) - (dl.get('done') or 0)))
         short = max(d.get('short_by') or 0, need - (d.get('free') or 0), 0)
-        h = c.get('hash')
+        again = {k: c.get(k) for k in ('hash', 'title', 'store', 'spec', 'slug')}
         self.room.open([{'path': d.get('mount'), 'short_by': short, 'incoming': need}],
-                       ("Install now", lambda: self._pipeline_action(
-                           'retry', {'hash': h, 'title': c.get('title')})),
+                       ("Install now", lambda: self._pipeline_action('retry', again)),
                        title=c.get('title') or '')
 
+    # ---- a store install's card (--store-install) ----
+    def _store_install(self, c: dict):
+        """Install (or resume: the CLI picks up from the folder's marker) a
+        store game from its card; the card of an update runs the update again."""
+        spec = c.get('spec')
+        if not spec:
+            return
+        flag = '--store-update' if c.get('update') else '--store-install'
+        self._start_install([*CLI, flag, spec, '--yes', '--log', '--defer-steam'],
+                            c.get('title') or spec, c.get('slug') or '')
+        self._poll_torrents()
+
+    def _store_stop(self, c: dict):
+        """Stop on a store install's card: asked first; this window's job is
+        cancelled (queued or running). One another Nexus runs (the agent,
+        another window) can't be stopped from here."""
+        spec, title = c.get('spec'), c.get('title') or "the install"
+        job = next((j for j in self.jobs.jobs if j.kind == 'install' and j.active
+                    and store_spec(j.argv) == spec), None)
+        if job is None:
+            self.toast(f"{title} is installing in another Nexus window or the background "
+                       "agent. Stop it there.", 'info', None, 6000)
+            return
+        if not job.stoppable:
+            self.toast("An administrator installer is running. It can't be stopped from "
+                       "here.", 'info', None, 6000)
+            return
+
+        def stop():
+            job.cancel()
+            self._poll_torrents()
+        if self._theatre:
+            self.theatre_sheet.choose(f"Stop installing {title}?", [
+                ("Keep installing", G['check'], lambda: None),
+                ("Stop the install", G['close'], stop, 'danger')],
+                text="What it downloaded stays, so Resume carries on from there.", focus=0)
+        else:
+            self.confirm(f"Stop installing {title}?",
+                         "What it downloaded stays, so Resume carries on from there.",
+                         "Stop", stop)
+
     def _disk_failed(self, drive: str) -> list[dict]:
-        """The downloads whose install on this drive was refused for space."""
+        """What was refused for space on this drive: the downloads' torrent
+        rows, and the store installs' cards (they have a `spec`)."""
         rows = {r.get('hash'): r for r in self.downloads.data.get('torrents') or []}
         out = []
         for c in self.downloads.data.get('pipeline') or []:
             if c.get('state') == 'failed' and c.get('reason') == 'disk' \
                     and str((c.get('drives') or {}).get('install')) == drive:
+                if c.get('store'):
+                    out.append(c)
+                    continue
                 r = rows.get(c.get('hash'))
                 if r and r.get('path') and Path(r['path']).is_dir():
                     out.append(r)
         return out
 
     def _reinstall_disk(self, drive: str):
+        busy = {h for j in self.jobs.active() for h in j.argv}
         for r in self._disk_failed(drive):
-            if r['hash'] not in {h for j in self.jobs.active() for h in j.argv}:
+            if r.get('spec'):
+                if r['spec'] not in busy:
+                    self._store_install(r)
+            elif r['hash'] not in busy:
                 self._install_download(r)
 
     def _install_make_room(self, path: str, short_by: int, incoming: int):
@@ -924,8 +1045,14 @@ class DownloadsMixin:
         Heroic's prompt) opens; Nexus then follows the download."""
         slug, name = game['slug'], game.get('display_name', game['slug'])
         url = game.get('install_url') or ''
+        if game.get('source') == 'gog' and game.get('app_name'):
+            # Nexus installs it from GOG itself: a card on Downloads follows
+            # it (on Windows too; GOG Galaxy is the game's second action).
+            self._gog_install(game)
+            return
         if game.get('source') == 'gog':
-            # GOG Galaxy at the game, or its gog.com page: nothing to follow.
+            # A row without its product id: GOG Galaxy at the game, or its
+            # gog.com page: nothing to follow.
             if not url:
                 self.toast(f"Install {name} from GOG.", 'info', None, 4000)
                 return
@@ -947,6 +1074,42 @@ class DownloadsMixin:
         self.apply_filter()
         self._game_changed(slug)
         self._watch_installs()
+
+    def _gog_install(self, game):
+        """Install an owned GOG game from GOG itself. When it has a Linux
+        version that is older than the Windows one (and Linux versions are
+        preferred), ask which to install; otherwise queue it and let the CLI
+        pick (`--platform auto`)."""
+        slug, name = game['slug'], game.get('display_name', game['slug'])
+        spec = f"gog:{game['app_name']}"
+        base = [*CLI, '--store-install', spec, '--yes', '--log', '--defer-steam']
+
+        def queue(*extra):
+            self._start_install([*base, *extra], name, slug)
+            self._poll_torrents()
+
+        if not has('native_games') or not self.config.get('prefer_native', True):
+            queue()
+            return
+
+        def got(data, _err):
+            if not alive(self):
+                return
+            if (data or {}).get('choice') != 'ask':
+                queue()
+                return
+            versions = {p.get('platform'): p.get('version') or ''
+                        for p in data.get('platforms') or [] if isinstance(p, dict)}
+            sheet = self.theatre_sheet if self._theatre else self.sheet
+            sheet.choose(f"Install {name}", [
+                (f"Linux version {versions.get('linux', '?')} (older)", G['download'],
+                 lambda: queue('--platform', 'linux'), True),
+                (f"Windows version {versions.get('windows', '?')} (runs through Proton)",
+                 G['proton'], lambda: queue('--platform', 'windows'))],
+                "GOG's Linux version of this game is older than its Windows one.")
+            self._update_hints()
+        self.toast("Checking GOG's versions", 'info', None, 2500)
+        cli_json(['--store-install', spec, '--dry-run', '--json'], got, 90000)
 
     def _watch_installs(self):
         """Poll while something is downloading or was just asked for."""
@@ -1004,9 +1167,9 @@ class DownloadsMixin:
     def _start_install(self, cmd, name, slug=''):
         """Installs start at once: with --defer-steam the CLI leaves the Steam
         shortcut for later if Steam is running (see _install_followups)."""
-        src = next(iter(cli_args(cmd)), None)
+        src = install_source(cmd)
         if any(j.active and j.kind == 'install' and ((slug and j.slug == slug)
-                                                      or (src and cli_args(j.argv)[:1] == [src]))
+                                                      or (src and install_source(j.argv) == src))
                for j in self.jobs.jobs):
             self.toast(f"{name} is already being installed.", 'info', None, 3000)
             return
@@ -1056,6 +1219,8 @@ class DownloadsMixin:
         toast (with a way to change the picked .exe and to bin the repack),
         a deferred Steam shortcut, or the right kind of retry."""
         ev, name = job.events, job.name
+        if store_spec(job.argv):
+            self._poll_torrents()                   # its card moves on: Ready or Failed
         if job.state == 'done':
             inst = ev.get('installed') or {}
             slug = inst.get('slug') or job.slug
@@ -1065,13 +1230,16 @@ class DownloadsMixin:
             if len(cands) > 1:
                 actions.append(("Change game file", lambda: self._open_job(job)))
             src = inst.get('source')
-            if src and not inst.get('repack_trashed'):
+            if src and not inst.get('repack_trashed') and not store_spec(job.argv):
                 actions.append(("Trash repack", lambda: self.run(
                     ['--trash-repack-dir', src], f"Moving the {name} repack to the Trash")))
             if slug:
                 actions.insert(0, ("Play", lambda: (g := self.game(slug)) is not None
                                    and self.on_game_action('launch', g)))
-            text = f"{name} is installed"
+            text = (f"{name} updated to {inst['version']}" if inst.get('update') and inst.get('version')
+                    else f"{name} is updated" if inst.get('update') else f"{name} is installed")
+            if inst.get('skipped'):                     # the admin prompt was declined
+                text += " (redistributables skipped)"
             if len(cands) > 1 and picked.get('chosen'):
                 text += f" — it starts {Path(picked['chosen']).name}"
             if slug:
@@ -1083,7 +1251,7 @@ class DownloadsMixin:
             else:
                 self.toast(text, 'success', actions or None, 12000)
             if not self.isActiveWindow():
-                notify_desktop(f"{name} is installed", "Ready to play.")
+                notify_desktop(text, "Ready to play.")
             if inst.get('steam_pending') and slug:
                 self._add_to_steam_later(slug, name)
         elif job.state == 'failed':
@@ -1105,7 +1273,7 @@ class DownloadsMixin:
                     job, [*argv, '--interactive'])), log]
             else:
                 actions = [("Retry", lambda: self._resubmit(job, job.argv))]
-                if '--verify' not in job.argv:
+                if '--verify' not in job.argv and not store_spec(job.argv):
                     actions.append(("Verify & retry", lambda: self._resubmit(
                         job, [*job.argv, '--verify'])))
                 actions.append(log)

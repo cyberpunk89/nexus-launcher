@@ -1098,6 +1098,7 @@ list. Flags whose help says *Internal* are the app's own plumbing and may change
 | Flag | Does |
 |---|---|
 | `--unattended` | Install silently even when `[install] unattended = false` |
+| `--unpack {run,extract}` | With `--import` of a GOG installer: unpack it with innoextract, or run it (default: config `[install] unpack`) |
 | `--no-deps` | Skip winetricks dependencies even if `--deps` was given (they're off by default) |
 | `--skip-mem-check` | Skip the low-memory stop before installing (not recommended) |
 | `--no-steam`, `--no-heroic`, `--no-desktop` | Don't add the game to Steam / Heroic / the app menu |

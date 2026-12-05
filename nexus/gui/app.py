@@ -348,7 +348,7 @@ def main():
     app.setDesktopFileName(NX.APP_ID)
     resolve_fonts()                       # before anything reads FONTS.ui
     prefs = LibraryPrefs()
-    look_back = seasons.settle_prefs(prefs, date.today())   # w-176: before the stylesheet,
+    look_back = seasons.settle_prefs(prefs, date.today())   # w-176/w-197: before the stylesheet,
     apply_appearance(prefs.appearance)            # so the restore costs no second restyle
     base = QFont(FONTS.ui)
     base.setPixelSize(scaled(FS['sm']))
@@ -369,7 +369,7 @@ def main():
     install_excepthook(win)
     win.setWindowIcon(QIcon(icon))
     if look_back:
-        QTimer.singleShot(1200, lambda: alive(win) and win.toast(seasons.RESTORED_TEXT))
+        QTimer.singleShot(1200, lambda: alive(win) and win.toast(look_back))   # the event's text
     if "--hidden" not in argv or win.tray is None:    # --hidden: start in the tray
         win.show()
     QTimer.singleShot(0, win.ctrl.open)       # controllers once the window is up

@@ -20,7 +20,7 @@ if nx is not None:
     from PyQt6.QtCore import QEvent, QPoint, QRect, Qt
     from PyQt6.QtGui import QRegion
     from PyQt6.QtWidgets import QApplication, QWidget
-    from nexus.gui import art, snow
+    from nexus.gui import art, motion as motion_mod, snow
     from nexus.gui.theme import LOOK, P
 
 
@@ -205,7 +205,7 @@ class SnowWindow(_RibbonWindow):
     def test_timer_runs_only_when_awake(self):
         w = self.win
         K = Qt.ApplicationState
-        with mock.patch.object(art, 'MOTION', True):
+        with mock.patch.object(motion_mod, 'MOTION', True):
             w.go(w.HOME)
             self._festive()
             w._ribbon_app_state(K.ApplicationActive)
@@ -248,7 +248,7 @@ class SnowWindow(_RibbonWindow):
 
     def test_theatre_overlays_stay_above_the_snow(self):
         w = self.win
-        with mock.patch.object(art, 'MOTION', True):
+        with mock.patch.object(motion_mod, 'MOTION', True):
             self._festive()
             w.activateWindow()
             w.set_theatre(True)
@@ -275,7 +275,7 @@ class SnowWindow(_RibbonWindow):
 
     def test_no_motion_paints_still(self):
         w = self.win
-        with mock.patch.object(art, 'MOTION', False):
+        with mock.patch.object(motion_mod, 'MOTION', False):
             self._festive()
             self.assertEqual(self._runs(), (False, False))
             self.assertTrue(w._snow_stage.isVisible())

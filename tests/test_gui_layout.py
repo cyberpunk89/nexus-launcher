@@ -827,9 +827,9 @@ class PipelineCardFit(unittest.TestCase):
         page.restyle()
 
     def test_no_motion_starts_no_timer(self):
-        from nexus.gui import art
+        from nexus.gui import art, motion as motion_mod
         from nexus.gui.pipeline_view import StageTrack
-        self.assertFalse(art.MOTION)                     # the tests run still
+        self.assertFalse(motion_mod.MOTION)                     # the tests run still
         page = nx.DownloadsPage()
         self.addCleanup(page.deleteLater)
         page.resize(900, 700)
@@ -844,7 +844,7 @@ class PipelineCardFit(unittest.TestCase):
         c2, r2 = self.card(percent=80.0)
         page.set_data({'torrents': [r2], 'pipeline': [c2], 'drives': [], 'client': {}})
         self.assertAlmostEqual(card.track._shown['download'], 0.8, places=3)  # at once
-        with mock.patch.object(art, 'MOTION', True):
+        with mock.patch.object(motion_mod, 'MOTION', True):
             page._sync_shimmer()
             self.assertTrue(page._shimmer.isActive())
             page.setWindowState(Qt.WindowState.WindowMinimized)   # isVisible stays True

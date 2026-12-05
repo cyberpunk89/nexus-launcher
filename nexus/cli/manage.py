@@ -269,14 +269,35 @@ def _parse_size(text) -> int | None:
     return int(float(m.group(1)) * base ** mult)
 
 
+def _gog_ids(rows) -> set[str]:
+    """The GOG game ids `rows` stand for: Heroic's GOG rows and GOG's own
+    (app_name), Nexus's store installs (store 'gog', store_id) and an
+    unfinished one (its marker's source 'gog:<id>')."""
+    out = set()
+    for g in rows:
+        if g.get('runner') == 'gog' or g.get('source') == 'gog':
+            gid = g.get('app_name')
+        elif g.get('store') == 'gog':
+            gid = g.get('store_id')
+        else:
+            src = str((g.get('incomplete') or {}).get('source') or '')
+            gid = src[4:] if src.startswith('gog:') else None
+        if gid not in (None, ''):
+            out.add(str(gid))
+    return out
+
+
 def owned_games(steam: list[dict], heroic_cfg, installed=()) -> list[dict]:
     """Games the user owns but hasn't installed: Steam's from Game-db's
     cached library (Steam keeps no readable ownership list), Epic/GOG/Amazon
     from Heroic's store caches, GOG's from its own sign-in (sources.gog).
-    `installed`: the installed rows of the other sources, so a GOG game
-    installed through Heroic or GOG Galaxy isn't offered again. A game both
-    Heroic and GOG list shows once, as Heroic's (Heroic can install it).
-    Never touches the network."""
+    `installed`: the installed rows of the other sources (Nexus's own and
+    its unfinished installs included), so a GOG game installed anywhere
+    isn't offered again. The same GOG copy (by GOG id) shows once, whatever
+    the dedupe setting: a GOG-owned row goes when the game is installed or
+    half-installed; Heroic's not-installed row goes when GOG's own list has
+    it (Nexus installs it from GOG) or it is installed. Never touches the
+    network."""
     from nexus import steamlib, gamedb, sources
     have = {g['appid'] for g in steam}
     stats = steamlib.play_stats(STEAM_ROOT)
@@ -284,13 +305,13 @@ def owned_games(steam: list[dict], heroic_cfg, installed=()) -> list[dict]:
            if item['appid'] not in have and not steamlib.is_tool(item['appid'],
                                                                  item.get('title') or '')]
     heroic = steamlib.heroic_store_games(heroic_cfg, owned=True)
-    out += [h for h in heroic if not h['installed']]
-    # GOG ids Heroic lists (installed or not) or GOG Galaxy installed
-    gog_have = {str(g.get('app_name')) for g in [*heroic, *installed]
-                if g.get('runner') == 'gog' or g.get('source') == 'gog'}
-    out += [g for g in sources.owned_games()
-            if g.get('source') != 'gog' or str(g.get('app_name')) not in gog_have]
-    return out
+    have_ids = _gog_ids([*(h for h in heroic if h['installed']), *installed])
+    stores = [g for g in sources.owned_games()
+              if g.get('source') != 'gog' or str(g.get('app_name')) not in have_ids]
+    gog_ids = have_ids | _gog_ids(g for g in stores if g.get('source') == 'gog')
+    out += [h for h in heroic if not h['installed']
+            and not (h.get('runner') == 'gog' and str(h.get('app_name')) in gog_ids)]
+    return out + stores
 
 
 def _add_achievement_counts(games: list[dict]) -> None:
@@ -358,16 +379,21 @@ def cmd_library(install_base: Path, as_json: bool = True, owned: bool = False) -
     from nexus import sources
     games = managed_entries(install_base)
     online = repackfeed.updates(games)            # the stored feed only, no network
+    from nexus import storeupdates
+    newer = storeupdates.updates(games)           # the daily check's cache, no network
     for g in games:
         g['source'] = 'nexus'
         g['installed'] = True
         g['repack_online'] = online.get(g['slug'])
+        if g.get('store') and g.get('store_id'):      # installed from a store: its commands'
+            g['store_spec'] = f"{g['store']}:{g['store_id']}"     # STORE:ID, and a newer build
+            g['store_update'] = newer.get(g['slug'])
     games += incomplete_installs(install_base)
     heroic_cfg = find_heroic_config()
     steam = steamlib.scan(STEAM_ROOT, _read_compat_mapping(), installing=owned)
     heroic = steamlib.heroic_store_games(heroic_cfg)
     stores = sources.installed_games()            # Epic etc.; a failing one is skipped
-    extra = owned_games(steam, heroic_cfg, heroic + stores) if owned else []
+    extra = owned_games(steam, heroic_cfg, games + heroic + stores) if owned else []
     for h in heroic + [e for e in extra if e['source'] == 'heroic']:
         size = _parse_size(h.pop('install_size', None))
         h['disk_bytes'] = size if h['installed'] else None

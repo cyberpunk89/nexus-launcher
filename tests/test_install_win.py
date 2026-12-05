@@ -17,6 +17,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
 from tests.oskind import linux_only, windows_only  # noqa: E402
+from tests.installer_bytes import inno_exe, msi_file, nsis_exe  # noqa: E402
 from nexus import features, platform, saves  # noqa: E402
 from nexus import cli as fi  # noqa: E402
 from nexus.cli import entry  # noqa: E402
@@ -713,6 +714,52 @@ class WindowsMove(Harness):
         self.assertTrue((self.base / 'test-game').is_dir())
 
 
+class WindowsSilentImport(Harness):
+    """--import of an NSIS or MSI installer takes the same silent_args as on
+    Linux, and when that leaves no game, runs it again with its window."""
+
+    def run_import(self, setup, finds):
+        game = self.base / 'some-game'
+        runs = []
+
+        def fake(exe, args, cwd=None, quiet=False):
+            runs.append((Path(exe), list(args), quiet))
+            if finds[len(runs) - 1]:
+                (game / 'bin').mkdir(parents=True, exist_ok=True)
+                (game / 'bin' / 'Game.exe').write_bytes(b'\0' * 900_000)
+            return FakeSetup(exe, ['/DIR=' + str(game)], make_game=False)
+        args = entry.build_parser().parse_args(
+            ['--import', str(setup), '--yes', '--no-artwork', '--no-steam', '--name', 'Some Game'])
+        out = io.StringIO()
+        with mock.patch.object(platform, 'run_elevated', fake), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            try:
+                fi.cmd_import(args, self.base)
+            except SystemExit:
+                pass
+        self.addCleanup(self.forget, 'some-game')
+        return runs, game
+
+    def test_nsis_runs_silently(self):
+        setup = self.root / 'setup_some_game.exe'
+        setup.write_bytes(nsis_exe())
+        runs, game = self.run_import(setup, [True])
+        self.assertEqual(runs, [(setup, ['/S', f'/D={game}'], True)])
+
+    def test_msi_runs_silently_through_msiexec(self):
+        setup = self.root / 'some_game.msi'
+        setup.write_bytes(msi_file())
+        runs, game = self.run_import(setup, [True])
+        self.assertEqual(runs, [(Path('msiexec'), ['/i', str(setup), '/qn',
+                                                   f'TARGETDIR={game}'], True)])
+
+    def test_no_exe_found_retries_with_the_window(self):
+        setup = self.root / 'setup_some_game.exe'
+        setup.write_bytes(nsis_exe())
+        runs, game = self.run_import(setup, [False, True])
+        self.assertEqual([(a, q) for _, a, q in runs], [(['/S', f'/D={game}'], True), ([], False)])
+
+
 class WindowsImport(Harness):
     def setUp(self):
         super().setUp()
@@ -762,9 +809,8 @@ class WindowsImport(Harness):
 
     def test_an_inno_installer_runs_silently_into_the_base(self):
         setup = self.root / 'setup_some_game.exe'
-        setup.write_bytes(b'MZ')
-        with mock.patch.object(IW, 'inno_header', return_value=b'Inno'):
-            code, out = self.run_import(setup, '--name', 'Some Game')
+        setup.write_bytes(inno_exe(external=False))
+        code, out = self.run_import(setup, '--name', 'Some Game')
         self.assertEqual(code, 0, out)
         exe, args, cwd = self.calls[0]
         self.assertEqual(exe, setup)
@@ -807,6 +853,136 @@ class QuietSetupEntry(unittest.TestCase):
     def test_linux_has_none(self):
         with self.assertRaises(NotImplementedError):
             platform.quiet_setup(['.', 'setup.exe'])
+
+
+class _HelperDied(Exception):
+    """The elevated helper stopped mid-batch (a crash, a kill)."""
+
+
+class ElevatedTools(unittest.TestCase):
+    """install_win.run_tools_elevated: a store install's redistributables and
+    ISI under one UAC prompt. The fake run_elevated runs the elevated half
+    (nexus-cli --elevated-tools <dir>) in-process, with quiet_setup faked."""
+
+    def setUp(self):
+        self.prompts, self.ran, self.rc = [], [], {}
+        self.decline, self.die_at = False, None
+        self.results_seen = []
+        for p in (mock.patch.object(platform, 'run_elevated', self.fake_elevated),
+                  mock.patch.object(platform, 'quiet_setup', self.fake_quiet)):
+            p.start()
+            self.addCleanup(p.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def fake_elevated(self, exe, args, cwd=None, quiet=False, hide=False):
+        self.prompts.append({'exe': str(exe), 'args': list(args), 'hide': hide, 'quiet': quiet})
+        if self.decline:
+            raise platform.ElevationCancelled(1223, "cancelled at the admin prompt")
+        at = list(args).index(platform.ELEVATED_TOOLS_ARG)
+        self.work = Path(args[at + 1])
+        try:
+            rc = IW.elevated_tools(list(args[at + 1:]))
+        except _HelperDied:
+            rc = 1
+        return mock.Mock(returncode=rc, pid=1, poll=lambda: rc, wait=lambda timeout=None: rc,
+                         terminate=lambda: False)
+
+    def fake_quiet(self, argv):
+        cwd, exe, *args = argv
+        n = len(self.ran)
+        if n == self.die_at:
+            raise _HelperDied()
+        results = self.work / 'results.jsonl'
+        self.results_seen.append(results.read_text().count('\n') if results.exists() else 0)
+        self.ran.append((cwd, exe, args))
+        return self.rc.get(Path(exe).name, 0)
+
+    def tool(self, name, *args):
+        exe = self.root / 'redist' / name
+        exe.parent.mkdir(parents=True, exist_ok=True)
+        exe.write_bytes(b'MZ')
+        return mock.Mock(exe=exe, args=list(args), key=name)
+
+    def batch(self, tools):
+        heard = []
+        got = IW.run_tools_elevated(tools, on_each=lambda i, rc: heard.append((i, rc)))
+        return got, heard
+
+    def test_entry_dispatches_before_argparse(self):
+        argv = ['nexus-cli', platform.ELEVATED_TOOLS_ARG, r'C:\Temp\nexus-tools-x']
+        with mock.patch.object(sys, 'argv', argv), \
+                mock.patch.object(IW, 'elevated_tools', return_value=3) as et, \
+                mock.patch.object(entry, 'build_parser') as parser, \
+                self.assertRaises(SystemExit) as done:
+            entry.main()
+        self.assertEqual(done.exception.code, 3)
+        et.assert_called_once_with(argv[2:])
+        parser.assert_not_called()
+
+    def test_one_prompt_runs_every_tool_in_order(self):
+        tools = [self.tool('dxsetup.exe', '/silent'), self.tool('vc_redist.exe', '/q'),
+                 self.tool('scriptinterpreter.exe', r'/DIR=C:\Games\x', '/ProductId=1')]
+        self.rc['vc_redist.exe'] = 3
+        got, heard = self.batch(tools)
+        self.assertEqual(got, [0, 3, 0])
+        self.assertEqual(heard, [(0, 0), (1, 3), (2, 0)])
+        self.assertEqual(len(self.prompts), 1)
+        self.assertIs(self.prompts[0]['hide'], True)
+        self.assertEqual([(Path(exe).name, args) for _, exe, args in self.ran],
+                         [('dxsetup.exe', ['/silent']), ('vc_redist.exe', ['/q']),
+                          ('scriptinterpreter.exe', [r'/DIR=C:\Games\x', '/ProductId=1'])])
+        self.assertEqual([cwd for cwd, _, _ in self.ran], [str(self.root / 'redist')] * 3)
+        self.assertFalse(self.work.exists())                    # its folder is cleaned up
+
+    def test_declined_prompt_returns_none(self):
+        self.decline = True
+        got, heard = self.batch([self.tool('dxsetup.exe'), self.tool('vc_redist.exe')])
+        self.assertIsNone(got)
+        self.assertEqual((heard, self.ran), ([], []))
+
+    def test_msi_goes_through_msiexec(self):
+        """By its full path: the elevated helper's folder is the temp dir."""
+        msi = self.tool('oalinst.msi', '/qn')
+        with mock.patch.dict('os.environ', {'SystemRoot': r'D:\Win'}):
+            got, _ = self.batch([msi])
+        self.assertEqual(got, [0])
+        cwd, exe, args = self.ran[0]
+        self.assertEqual(exe, r'D:\Win\System32\msiexec.exe')
+        self.assertEqual(args, ['/i', str(msi.exe), '/qn'])
+
+    def test_helper_dying_midway_reports_the_rest_127(self):
+        self.die_at = 1
+        got, heard = self.batch([self.tool('a.exe'), self.tool('b.exe'), self.tool('c.exe')])
+        self.assertEqual(got, [0, 127, 127])
+        self.assertEqual(heard, [(0, 0), (1, 127), (2, 127)])
+
+    def test_results_written_as_each_tool_ends(self):
+        self.batch([self.tool('a.exe'), self.tool('b.exe'), self.tool('c.exe')])
+        self.assertEqual(self.results_seen, [0, 1, 2])
+
+    def test_the_plan_holds_every_path_and_no_environment(self):
+        """The elevated process gets a fresh environment: the plan file is all
+        it reads, and it holds absolute paths only."""
+        captured = {}
+        real = IW.elevated_tools
+
+        def peek(argv):
+            captured.update(json.loads((Path(argv[0]) / 'plan.json').read_text()))
+            return real(argv)
+        with mock.patch.object(IW, 'elevated_tools', peek):
+            self.batch([self.tool('a.exe', '/x')])
+        self.assertEqual(captured, {'v': 1, 'tools': [
+            {'exe': str(self.root / 'redist' / 'a.exe'), 'args': ['/x'],
+             'cwd': str(self.root / 'redist')}]})
+
+    def test_a_bad_plan_runs_nothing(self):
+        bad = self.root / 'bad'
+        bad.mkdir()
+        (bad / 'plan.json').write_text('{nope')
+        self.assertEqual(IW.elevated_tools([str(bad)]), 2)
+        self.assertEqual(self.ran, [])
 
 
 class WindowsDoctor(unittest.TestCase):

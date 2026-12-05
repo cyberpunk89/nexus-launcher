@@ -22,12 +22,14 @@ from . import art
 from .fmt import fmt_bytes, fmt_eta
 from .theme import _mix, FONTS, FS, G, GRAD, P, PILL_H, R, scaled, SP
 
-LABELS = {'download': "Download", 'verify': "Verify", 'install': "Install", 'finish': "Finish"}
+LABELS = {'download': "Download", 'verify': "Verify", 'install': "Install", 'finish': "Finish",
+          'prepare': "Prepare"}
 SKIPPED_VERIFY = "Checked by the torrent client"
 ART_PX = 88                 # the card's cover (scaled)
 SIDE_W = 210                # the side column's width (wider only for a long ETA)
 NARROW = 760                # below this list width the side column goes under the card (mockup)
 MOVING = ('downloading', 'checking', 'verifying', 'installing', 'updating', 'finishing')
+STORE_NAMES = {'gog': "GOG"}             # a store install's source, by its store
 
 
 def repolish(w: QWidget):
@@ -115,6 +117,15 @@ def buttons(c: dict, stalled: bool = False, has_log: bool = False,
     """The card's buttons, (action, text, primary), for its state. A
     failure's actions take the place of Pause."""
     st, why = c['state'], c.get('reason')
+    if c.get('store'):                      # a store install: Stop, Resume, no Verify
+        if st == 'failed':
+            log = [('log', "Show log", False)] if has_log else []
+            if why == 'disk':
+                return [('room', "Make room…", True), ('retry', "Resume", False)] + log
+            return [('retry', "Resume", True)] + log
+        if st == 'ready':
+            return ([('play', "Play", True)] if has_game else []) + [('show', "Show", False)]
+        return [('stop', "Stop", False)]
     if st in ('downloading', 'queued', 'checking'):
         return [('pause', "Pause", False)]
     if st == 'paused':
@@ -222,7 +233,7 @@ class StageTrack(QWidget):
         new = {t.get('stage'): float(t.get('frac') or 0) for t in track}
         old = dict(self._shown)
         self.track = track
-        moving = art.MOTION and art.anim_ms(450) > 0 and old and any(
+        moving = art.anim_ms(450) > 0 and old and any(
             new.get(k, 0) > old.get(k, 0) for k in new)
         if moving:
             self._from, self._to = old, new
@@ -276,9 +287,10 @@ def track_segments(track: list[dict], width, gap, shown: dict | None = None) -> 
     """The stages laid out over `width` (pure; the widget and the Theatre
     Ribbon share it): stage, x, w, status, frac, label, indeterminate."""
     by_stage = {t.get('stage'): t for t in track}
-    room = max(0.0, float(width) - gap * (len(pipeline.STAGES) - 1))
+    stages = pipeline.track_stages(track)
+    room = max(0.0, float(width) - gap * (len(stages) - 1))
     x, out = 0.0, []
-    for name, weight in pipeline.STAGES:
+    for name, weight in stages:
         t = by_stage.get(name) or {}
         status = t.get('status') or 'todo'
         text = LABELS[name] + (" –" if status == 'skipped' else '')
@@ -889,7 +901,8 @@ class PipelineCard(QFrame):
         title = c.get('title') or ''
         self.title.setText(title)
         self.title.setToolTip(title)
-        src = ["FitGirl"] if (row or {}).get('repack_bytes') or c.get('repack_bytes') else []
+        src = (["FitGirl"] if (row or {}).get('repack_bytes') or c.get('repack_bytes')
+               else [STORE_NAMES.get(c['store'], c['store'])] if c.get('store') else [])
         self.source.setText(" · ".join(src + ([client] if client else [])))
         self.art.set_game(title, game)
         what, fig, tag = state_line(c)

@@ -10,6 +10,7 @@ from PyQt6.QtCore import QEvent, QTimer
 from nexus import history, instance, paths as NX, platform, slowplay, steamlib, winfocus
 
 from .art import anim_ms
+from .motion import pulse
 from .common import alive
 
 
@@ -323,6 +324,7 @@ class PlayMixin:
         if self.details.game.get('slug') == slug:
             self.details.btn_play.setText(play_label(g))
             self.details.btn_play.setEnabled(play_enabled(g))
+            pulse(self.details.btn_play, g.get('launching') and not g.get('playing'))
         td = self.theatre.details
         if td.isVisible() and td.game.get('slug') == slug:
             td.set_play(g)

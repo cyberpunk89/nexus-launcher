@@ -510,15 +510,16 @@ def _finish_install(args, *, slug: str, display_name: str, game_dir: Path, wine_
         prev = {**prev, 'launch': prof}
         log.print(f"\nUsing your base launch profile: "
                   f"{format_launch_options(prof) or '(no options)'}")
-    play_proton = resolve_game_proton(prev, config) or proton
+    native = runner == 'native'          # a Linux build: no Proton, no prefix (w-209)
+    play_proton = None if native else resolve_game_proton(prev, config) or proton
     umu_gameid = prev.get('umu_gameid')
     if runner == 'umu' and not umu_gameid:
         umu_gameid = resolve_umu_gameid(display_name)
         if umu_gameid:
             log.print(f"  umu-protonfixes id: {umu_gameid}")
-    launch = write_launch_script(game_dir / 'launch.sh', game_dir, wine_prefix,
-                                 game_exe, slug, play_proton, display_name, runner=runner,
-                                 launch=prof, gameid=umu_gameid)
+    launch = write_launch_script(game_dir / 'launch.sh', None if native else game_dir,
+                                 wine_prefix or game_dir, game_exe, slug, play_proton,
+                                 display_name, runner=runner, launch=prof, gameid=umu_gameid)
 
     # 7. Integrations (Steam shortcut, desktop entry) — best-effort, never fatal
     artwork = None
@@ -543,7 +544,8 @@ def _finish_install(args, *, slug: str, display_name: str, game_dir: Path, wine_
         steam_appid_val = _best_effort(
             "The Steam shortcut", add_steam_shortcut_native,
             display_name, slug, game_exe, game_dir, play_proton, artwork,
-            launch_options=format_launch_options(prof) if profile_owns_options(prof) else None)
+            launch_options=format_launch_options(prof) if profile_owns_options(prof) else None,
+            native=native)
 
     desktop_path = None
     if not args.no_desktop and config.get('desktop', True):
@@ -551,7 +553,7 @@ def _finish_install(args, *, slug: str, display_name: str, game_dir: Path, wine_
                                     display_name, slug, launch, artwork)
 
     heroic_app_name = None
-    if not args.no_heroic and config.get('heroic', True):
+    if not args.no_heroic and config.get('heroic', True) and not native:
         heroic_app_name = _best_effort(
             "The Heroic entry", add_heroic_entry,
             display_name, slug, game_exe, wine_prefix, play_proton, artwork,
@@ -559,7 +561,8 @@ def _finish_install(args, *, slug: str, display_name: str, game_dir: Path, wine_
             launch=prof if profile_owns_options(prof) else None)
 
     register_game(
-        slug=slug, display_name=display_name, exe=game_exe, compatdata=game_dir,
+        slug=slug, display_name=display_name, exe=game_exe,
+        compatdata=None if native else game_dir,
         wine_prefix=wine_prefix, launcher=launch, source='install',
         install_base=install_base, steam_appid=steam_appid_val or prev.get('steam_appid'),
         has_desktop=bool(desktop_path), artwork_dir=ARTWORK_DIR / slug,

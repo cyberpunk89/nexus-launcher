@@ -1,68 +1,55 @@
-"""Seasons: a date table, and the pure rules for the festive offer (w-176).
+"""Seasons: the GUI side of theme events (w-176, generic since w-197).
 
-No Qt and no clock: every function takes `today`, so a test (or a widget) never
-depends on the real date. The window shows the offer and applies a Look; this
-module only decides.
+The events themselves (dates, files, the saved block) are nexus/events.py;
+this module adds what needs the looks: whether to offer an event now, what
+"Try it" keeps, and when the user's own look comes back. No Qt and no clock:
+every function takes `today`, and `seasons=` swaps the catalogue (tests).
 
-`library.json` keeps a `season` block (LibraryPrefs.season):
-    offered  the season key (the year it starts in) the offer was shown for
+The rules take library.json's `events` block (LibraryPrefs.events). They also
+still take the old Festive-only `season` block (LibraryPrefs.season, a view
+of `events`) and then answer in that shape:
+    offered  the window id (the year it starts in) the offer was shown for
     restore  the user's own look (the PRESET_KEYS part of the appearance)
     applied  the Look "Try it" applied; the restore only runs while the look
              still equals it
+Only one event look is borrowed at a time: no offer while a restore waits.
 """
 
-from dataclasses import dataclass
 from datetime import date
 
-from .theme import normalize_appearance, PRESET_KEYS, PRESETS
+from nexus import events
+from nexus.events import Event, end_text, status, window_id
 
-MONTHS = ("January", "February", "March", "April", "May", "June", "July",
-          "August", "September", "October", "November", "December")
+from .theme import normalize_appearance, PRESET_KEYS
 
-
-@dataclass(frozen=True)
-class Season:
-    key: str
-    name: str                 # what the UI calls it ("Festive")
-    start: tuple              # (month, day), the first day
-    end: tuple                # (month, day), the last day; before start = over the new year
-    look: str                 # the PRESETS key the offer applies
-
-    @property
-    def wraps(self) -> bool:
-        return self.end < self.start
+Season = Event
+SEASONS = events.bundled()
 
 
-SEASONS = (Season('festive', "Festive", (12, 1), (1, 6), 'festive'),)
+def current(today: date, seasons=SEASONS) -> Event | None:
+    """The first event `today` falls in (both ends included), or None."""
+    return next((s for s in seasons if status(s, today) == 'now'), None)
 
 
-def current(today: date, seasons=SEASONS) -> Season | None:
-    """The season `today` falls in (both ends included), or None."""
-    md = (today.month, today.day)
-    for s in seasons:
-        if (md >= s.start or md <= s.end) if s.wraps else s.start <= md <= s.end:
-            return s
-    return None
-
-
-def season_key(s: Season, today: date) -> int:
-    """The year the season started in: 2026 for 1 Dec 2026 to 6 Jan 2027."""
-    return today.year - 1 if s.wraps and (today.month, today.day) <= s.end else today.year
+def season_key(s: Event, today: date) -> int:
+    """The year the window started in: 2026 for 1 Dec 2026 to 6 Jan 2027."""
+    return window_id(s, today)
 
 
 def clean_season(raw) -> dict:
-    """The saved `season` block: junk and old files give the empty block."""
+    """The old `season` block: junk and old files give the empty block."""
     raw = raw if isinstance(raw, dict) else {}
     offered = raw.get('offered')
     out = {'offered': offered if isinstance(offered, int) and not isinstance(offered, bool)
            else None, 'restore': None, 'applied': None}
-    restore, applied = _look(raw.get('restore')), _look(raw.get('applied'))
+    restore, applied = clean_look(raw.get('restore')), clean_look(raw.get('applied'))
     if restore and applied:                  # one without the other can't be restored
         out['restore'], out['applied'] = restore, applied
     return out
 
 
-def _look(raw) -> dict | None:
+def clean_look(raw) -> dict | None:
+    """A saved look with valid values, or None for junk."""
     if not isinstance(raw, dict) or not raw:
         return None
     return look_part(normalize_appearance(raw))
@@ -73,66 +60,122 @@ def look_part(appearance: dict) -> dict:
     return {k: appearance[k] for k in PRESET_KEYS}
 
 
-def season_look(s: Season) -> dict:
-    return look_part(normalize_appearance(PRESETS[s.look][1]))
+def season_look(s: Event) -> dict:
+    """The event's first Look, the one "Try it" applies."""
+    return look_part(normalize_appearance(s.looks[0]))
 
 
-def should_offer(block: dict, appearance: dict, today: date) -> Season | None:
-    """The season to offer now: in one, not offered this year, and the look
-    isn't already its Look. (First-run setup and tests are the caller's.)"""
-    s = current(today)
-    if s is None or block.get('offered') == season_key(s, today):
+def _in(block: dict) -> tuple[dict, bool]:
+    """(the `events` block, whether `block` was the old `season` shape)."""
+    if 'by_key' in block:
+        return block, False
+    return events.with_legacy(events.clean_events(None), clean_season(block)), True
+
+
+def _out(block: dict, legacy: bool) -> dict:
+    return events.legacy_view(block) if legacy else block
+
+
+def _entry(block: dict, s: Event) -> dict:
+    return block['by_key'].get(s.key) or {'offered': None, 'tried': False, 'knobs': {}}
+
+
+def should_offer(block: dict, appearance: dict, today: date, seasons=SEASONS) -> Event | None:
+    """The event to offer now: the offers are on, no event look is borrowed,
+    it is on now, it wasn't offered this window and the look isn't already
+    its Look. (First-run setup, Theatre and tests are the caller's.)"""
+    block, _legacy = _in(block)
+    if not block['offer'] or block['borrowed']:
         return None
-    if look_part(normalize_appearance(appearance)) == season_look(s):
-        return None
-    return s
+    mine = look_part(normalize_appearance(appearance))
+    for s in seasons:
+        if status(s, today) == 'now' and _entry(block, s)['offered'] != window_id(s, today) \
+                and mine != season_look(s):
+            return s
+    return None
 
 
-def offer_text(s: Season) -> str:
-    month, day = s.end
-    return (f"Try the {s.name} look until {day} {MONTHS[month - 1]}? "
-            f"Your own look comes back after.")
+def _fill(text: str, s: Event) -> str:
+    return text.format(name=s.name, end=end_text(s), game=s.game or s.name)
 
 
-def after_try(block: dict, appearance: dict, s: Season, today: date) -> dict:
+def offer_text(s: Event) -> str:
+    return _fill(s.offer, s)
+
+
+def restored_text(s: Event) -> str:
+    return _fill(s.restored, s)
+
+
+def decline_text(s: Event) -> str:
+    return "Not this year" if s.recurring else "Not this time"
+
+
+def mark_offered(block: dict, s: Event, today: date) -> dict:
+    """The block once the offer is shown: asked once a window, whatever the answer."""
+    block, legacy = _in(block)
+    entry = {**_entry(block, s), 'offered': window_id(s, today)}
+    return _out({**block, 'by_key': {**block['by_key'], s.key: entry}}, legacy)
+
+
+def after_try(block: dict, appearance: dict, s: Event, today: date) -> dict:
     """The block once "Try it" is clicked: the user's look kept, the Look noted."""
-    return {'offered': season_key(s, today), 'restore': look_part(normalize_appearance(appearance)),
-            'applied': season_look(s)}
+    block, legacy = _in(mark_offered(block, s, today))
+    entry = {**_entry(block, s), 'tried': True}
+    return _out({**block, 'by_key': {**block['by_key'], s.key: entry},
+                 'borrowed': {'key': s.key, 'window': window_id(s, today),
+                              'restore': look_part(normalize_appearance(appearance)),
+                              'applied': season_look(s)}}, legacy)
 
 
-def restore_due(block: dict, today: date) -> bool:
-    """A restore is waiting and its season is over: today is outside every
-    season, or in a later year's."""
-    if not block.get('restore'):
+def _event(key, seasons) -> Event | None:
+    return next((s for s in seasons if s.key == key), None)
+
+
+def restore_due(block: dict, today: date, seasons=SEASONS) -> bool:
+    """A look is borrowed and its window is over: the event isn't on now, or
+    is on in a later window, or is gone from the catalogue."""
+    b = _in(block)[0]['borrowed']
+    if not b:
         return False
-    s = current(today)
-    return s is None or season_key(s, today) != block.get('offered')
+    s = _event(b['key'], seasons)
+    return s is None or status(s, today) != 'now' or window_id(s, today) != b['window']
 
 
-def settle(block: dict, appearance: dict, today: date) -> tuple[dict, dict | None, bool]:
+def settle(block: dict, appearance: dict, today: date,
+           seasons=SEASONS) -> tuple[dict, dict | None, bool]:
     """(the new block, the appearance to start with or None, whether the look
     came back). Restores only while the look still equals what Try it applied;
-    a look the user changed since stays, and the saved restore is dropped."""
-    if not restore_due(block, today):
+    a look the user changed since stays, and the saved restore is dropped.
+    With "Restore my own look" off the restore is dropped and the look stays."""
+    events_block, legacy = _in(block)
+    b = events_block['borrowed']
+    if b and not events_block['restore']:
+        return _out({**events_block, 'borrowed': None}, legacy), None, False
+    if not restore_due(events_block, today, seasons):
         return block, None, False
-    out = {**block, 'restore': None, 'applied': None}
+    out = _out({**events_block, 'borrowed': None}, legacy)
     ap = normalize_appearance(appearance)
-    if look_part(ap) != block['applied']:
+    if look_part(ap) != b['applied']:
         return out, None, False
-    return out, {**ap, **block['restore']}, True
+    return out, {**ap, **b['restore']}, True
 
 
-RESTORED_TEXT = "Your own look is back. The Festive look stays in Settings \u2192 Looks."
-
-
-def settle_prefs(prefs, today: date) -> bool:
+def settle_prefs(prefs, today: date, seasons=SEASONS) -> str | None:
     """Start-up (app.py), before the first stylesheet: bring the user's own
-    look back into `prefs.appearance` when the season is over, and save. True
-    when it came back (the window says so). Nothing is written otherwise."""
-    block, ap, back = settle(prefs.season, prefs.appearance, today)
-    if block != prefs.season:
-        prefs.season = block
+    look back into `prefs.appearance` when the event is over, and save. The
+    text to say so (the event's own), or None. Nothing is written otherwise.
+    Takes `prefs.events`, or an old-style `prefs.season`."""
+    attr = 'events' if hasattr(prefs, 'events') else 'season'
+    block = getattr(prefs, attr)
+    key = (_in(block)[0]['borrowed'] or {}).get('key')
+    new, ap, back = settle(block, prefs.appearance, today, seasons)
+    if new != block:
+        setattr(prefs, attr, new)
         if ap is not None:
             prefs.appearance = normalize_appearance(ap)
         prefs.save()
-    return back
+    if not back:
+        return None
+    s = _event(key, seasons)
+    return restored_text(s) if s else "Your own look is back."

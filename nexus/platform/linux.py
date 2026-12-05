@@ -377,7 +377,7 @@ def cli_command(repo: Path, same_python: bool) -> list[str]:
     return [sys.executable, script] if same_python else [script]
 
 
-def run_elevated(exe, args, cwd=None, quiet=False):
+def run_elevated(exe, args, cwd=None, quiet=False, hide=False):
     """Not used on Linux: setup.exe runs under Wine as the user."""
     raise NotImplementedError("run_elevated is Windows-only")
 
