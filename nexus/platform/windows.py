@@ -377,6 +377,31 @@ def processes():
     yield from out
 
 
+_STILL_ACTIVE = 259
+_k32.GetProcessTimes.argtypes = [wintypes.HANDLE, *[ctypes.POINTER(wintypes.FILETIME)] * 4]
+_k32.GetProcessTimes.restype = wintypes.BOOL
+
+
+def cpu_seconds(pid: int) -> 'float | None':
+    """CPU time (user + kernel) a running process has used so far; None
+    when it has ended or can't be asked (limited query rights reach an
+    elevated process of the same user)."""
+    h = _k32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+    if not h:
+        return None
+    try:
+        code = wintypes.DWORD()
+        if not _k32.GetExitCodeProcess(h, ctypes.byref(code)) or code.value != _STILL_ACTIVE:
+            return None
+        t = [wintypes.FILETIME() for _ in range(4)]
+        if not _k32.GetProcessTimes(h, *(ctypes.byref(x) for x in t)):
+            return None
+        ticks = sum((x.dwHighDateTime << 32) | x.dwLowDateTime for x in t[2:])
+        return ticks / 1e7                              # 100 ns units
+    finally:
+        _k32.CloseHandle(h)
+
+
 def new_group() -> dict:
     """Its own process group (Ctrl+C in our console doesn't reach it), and no
     console window of its own."""

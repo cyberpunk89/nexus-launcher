@@ -13,15 +13,16 @@ from PyQt6.QtGui import QColor, QDesktopServices, QPainter
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QSplitter, QSplitterHandle,
     QStackedWidget, QVBoxLayout, QWidget)
 
-from nexus import __version__, freebies, gamedb, paths as NX, platform, stats
+from nexus import __version__, events, freebies, gamedb, paths as NX, platform, stats
 from nexus.features import has
 
 from .. import smart, updates
 from .common import alive, CONFIG_PATH, HOME
 from .fmt import fmt_size
 from .restyle import Restyler
-from . import seasons
-from .theme import apply_appearance, FS, G, LOOK, normalize_appearance, P, scaled, SP
+from . import effects, seasons
+from .art import ART
+from .theme import apply_appearance, EVENT, FS, G, LOOK, normalize_appearance, P, scaled, SP
 from .topbar import _TabHandle, TopBar, Wordmark
 from .snow import SnowLayer
 from .win_library import LibraryMixin
@@ -81,6 +82,8 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self.config = load_config()
         self._theatre_wanted = False            # --theatre on a first run: after setup
         self.prefs = LibraryPrefs()
+        self._events_cat = seasons.SEASONS           # tests swap the catalogue
+        self._sync_event()
         self._disks = []
         self._loaded = False
         self._playing: set[str] = set()
@@ -893,7 +896,7 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
             LOOK['motion'] = new['motion']
             if save:
                 self.prefs.save()
-            self._sync_wordmarks()
+            self._sync_event()                     # also the wordmarks
             self._sync_ribbon()                    # also re-syncs the snow
             self._sync_snow()
             return
@@ -922,8 +925,56 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
             self._sync_selection()
         for w in app.allWidgets():
             w.update()
-        self._sync_wordmarks()
+        self._sync_event()                         # also the wordmarks
         self._sync_ribbon()                        # Glow Off and High contrast stop 'Moving'
+
+    def _sync_event(self):
+        """The one fan-out for the worn theme event: theme.EVENT (read by the
+        painters), then what draws it. The event is on while one of its Looks
+        is worn, whatever the date (seasons.worn)."""
+        got = seasons.worn(self.prefs.appearance, self.prefs.events, self._events_cat)
+        EVENT['key'] = got[0].key if got else None
+        EVENT['knobs'] = got[1] if got else {k: spec[0] for k, spec in events.KNOBS.items()}
+        from .theme import load_event_fonts
+        load_event_fonts(EVENT['knobs'] if got else None)   # w-225: lazily, once each
+        self._sync_wordmarks()                     # w-225: the logo knob
+        # w-223: the cover screen (ArtCache keys and the details hero carry it)
+        # and the background texture (baked into the background's base).
+        screen = None if LOOK['contrast'] else effects.SCREEN.get(EVENT['knobs'].get('cover_screen'))
+        if ART.set_screen(screen) and hasattr(self, 'details'):
+            # Tiles re-ask through ART._now when they repaint; the Library's
+            # cards and mosaics remember what they asked for: they forget it.
+            from .mosaic import _Mosaic
+            from .tiles import _Card
+            if self.page_built(self.LIBRARY):
+                lib = self.page_widget(self.LIBRARY)
+                for card in lib.findChildren(_Card):
+                    card._art_reset()
+                for m in lib.findChildren(QWidget):
+                    if isinstance(m, _Mosaic):
+                        m._keys, m._asked = {}, set()
+            for page in (self.stack.currentWidget(), getattr(self, 'theatre', None)):
+                if page is not None and page.isVisible():
+                    page.update()
+            hero = self.details.hero
+            if hero._keys['art'] is not None:
+                hero._load(hero._keys['art'][0])
+        self._sync_effects()
+
+    def set_event_knobs(self, key: str, knobs: dict):
+        """The user's own knob values for an event (the shared Customise panel):
+        valid ones for knobs the event lists are saved, then the fan-out. No
+        restyle: like snow and Motion, knobs are read at the point of use."""
+        ev = next((e for e in self._events_cat if e.key == key), None)
+        if ev is None:
+            return
+        mine = {k: v for k, v in knobs.items() if k in ev.knobs and events._valid_knob(k, v)}
+        block = self.prefs.events
+        entry = block['by_key'].get(key) or {'offered': None, 'tried': False, 'knobs': {}}
+        entry = {**entry, 'knobs': {**entry['knobs'], **mine}}
+        self.prefs.events = {**block, 'by_key': {**block['by_key'], key: entry}}
+        self.prefs.save()
+        self._sync_event()
 
     def _sync_wordmarks(self):
         for wm in self.findChildren(Wordmark):
@@ -1126,6 +1177,13 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
     def _theatre_setting(self, key: str, value):
         """A row of Theatre's settings changed: save it the way desktop
         Settings does, and show the same value there if it is built."""
+        if key.startswith('event.'):               # a knob of the worn event: no restyle
+            worn = seasons.worn(self.prefs.appearance, self.prefs.events, self._events_cat)
+            if worn:
+                self.set_event_knobs(worn[0].key, {key[6:]: value})
+            self.sounds.play('move')
+            self.theatre.refresh_ribbon()
+            return
         if key in APPEARANCE_KEYS:
             ap = {**(self._ap_pending or self.prefs.appearance), key: value}
             self._queue_appearance(ap)          # coalesced: a held D-pad restyles once

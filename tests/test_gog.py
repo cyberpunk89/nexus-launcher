@@ -309,6 +309,61 @@ class Rows(Home):
         src.owned()
         self.assertEqual(sorted(reads), sorted([GAMES_KEY, GOG_KEY]))
 
+    def test_key_whose_folder_is_gone_is_skipped(self):
+        """w-236: a game removed without GOG's uninstaller leaves its key;
+        no phantom installed row for it."""
+        inner = reader()
+        gone = str(FIXTURES / 'removed-game')
+
+        def with_stale(path):
+            keys = dict(inner(path))
+            if path == GAMES_KEY:
+                keys['1000005'] = {'gameID': '1000005', 'gameName': 'Gone', 'path': gone,
+                                   'exe': gone + '\\gone.exe', 'dependsOn': ''}
+            return keys
+        src = gog.Gog(reader=with_stale)
+        slugs = [g['slug'] for g in src.installed()]
+        self.assertEqual(slugs, ['gog-1000001', 'gog-1000004'])
+        self.assertEqual(src.count, 2)
+
+    def test_folder_gone_only_on_a_reachable_drive(self):
+        """w-236 review: an unplugged drive or a network share keeps its
+        rows; only a folder missing from a drive that is there is gone. A
+        UNC path is never probed (a dead share can stall)."""
+        asked = []
+
+        def isdir(path):
+            asked.append(path)
+            return path in {'C:\\', 'C:\\Games\\Here'}
+        self.assertFalse(gog._folder_gone(r'C:\Games\Here', isdir=isdir))
+        self.assertTrue(gog._folder_gone(r'C:\Games\Gone', isdir=isdir))
+        self.assertFalse(gog._folder_gone(r'E:\Games\Away', isdir=isdir))   # drive unplugged
+        self.assertNotIn(r'E:\Games\Away', asked)
+        asked.clear()
+        for unc in (r'\\nas\games\Lantern', '//nas/games/Lantern', r'\\?\UNC\nas\g\x'):
+            self.assertFalse(gog._folder_gone(unc, isdir=isdir))
+        self.assertEqual(asked, [])
+
+    def test_keys_of_a_nexus_install(self):
+        """w-236: which keys removing a Nexus store install may delete: the
+        game's id (and its DLC) whose path is that folder, nothing else."""
+        folder = r'D:\Games\sample-bento'
+        keys = {'1000002': {'gameID': '1000002', 'path': folder + '\\', 'dependsOn': ''},
+                '1000003': {'gameID': '1000003', 'path': 'd:/games/SAMPLE-BENTO', 'dependsOn': '1000002'},
+                '1000007': {'gameID': '1000007', 'path': folder, 'dependsOn': ''},
+                '1000008': {'gameID': '1000008', 'path': r'D:\Other', 'dependsOn': '1000002'}}
+        got = gog.install_keys('1000002', folder, reader=lambda path: keys if path == GAMES_KEY
+                               else {})
+        self.assertEqual(got, [GAMES_KEY + '\\1000002', GAMES_KEY + '\\1000003'])
+        # same id, another folder (GOG Galaxy's own copy): never touched
+        self.assertEqual(gog.install_keys('1000002', r'D:\Games\elsewhere',
+                                          reader=lambda path: keys), [])
+        self.assertEqual(gog.install_keys('', folder, reader=lambda path: keys), [])
+
+        def broken(path):
+            raise OSError('no')
+        self.assertEqual(gog.install_keys('1000002', folder, reader=broken), [])
+
     def test_dlc_entries_skipped(self):
         slugs = [g['slug'] for g in gog.Gog(reader=reader()).installed()]
         self.assertNotIn('gog-1000009', slugs)

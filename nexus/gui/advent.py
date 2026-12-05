@@ -26,7 +26,8 @@ from nexus.features import has
 
 from . import home_feed
 from .dashboard import _visible_games
-from .insight_widgets import _day, InsightWidget
+from .event_widget import EventWidget, Layout, layout
+from .insight_widgets import _day
 from .library import _pickable
 from .shelfedit import cover_thumb
 from .theme import FONTS, FS, G, P, R, scaled, SP
@@ -158,20 +159,20 @@ class DoorGrid(QWidget):
         pt.end()
 
 
-# ---- the widget ----
-class AdventWidget(InsightWidget):
+# ---- the layout (w-224: one of the event widget's layouts) ----
+@layout('advent')
+class AdventLayout(Layout):
     """Doors 1-24 and today's pick. Out of season it leaves Home (has_content);
     Customise still shows it, with the date it comes back."""
-    KIND, TITLE, GLYPH, GRAD, LINK = 'advent', "Advent picks", G['gift'], 'dusk', None
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
+    def __init__(self, w):
+        super().__init__(w)
         self._day = None             # the date the remembered pick belongs to
         self._stick: str | None = None
 
     # -- state --
     def today(self, hub) -> date:
-        return _day((self.data(hub) or {}).get('today')) or home_feed.today()
+        return _day((self.w.data(hub) or {}).get('today')) or home_feed.today()
 
     def _pool(self, hub, today: date) -> dict:
         get = getattr(hub, '_smart_facts', None)
@@ -203,18 +204,18 @@ class AdventWidget(InsightWidget):
         g = s['g']
         from .gameinfo import can_quick_play
         return (s['door'], g and (g['slug'], can_quick_play(g), bool(g.get('playtime_minutes'))),
-                s['other'], s['door'] is None and self.editing)
+                s['other'], s['door'] is None and self.w.editing)
 
     # -- build --
     def build(self, hub):
         s = self._state(hub)
         if s['door'] is None:
-            self.body.addWidget(label(OUT_OF_SEASON, "Muted", wrap=True))
+            self.w.body.addWidget(label(OUT_OF_SEASON, "Muted", wrap=True))
             return
         g = s['g']
         if g is None:
-            self.body.addWidget(label(tomorrow_text(s['door']), "Muted", wrap=True))
-            self.body.addWidget(self._doors(s['door']))
+            self.w.body.addWidget(label(tomorrow_text(s['door']), "Muted", wrap=True))
+            self.w.body.addWidget(self._doors(s['door']))
             return
         row = QHBoxLayout()
         row.setSpacing(SP['4'])
@@ -223,17 +224,17 @@ class AdventWidget(InsightWidget):
         col = QVBoxLayout()
         col.setSpacing(SP['1_5'])
         col.addWidget(label(kicker_text(s['door']), "AdventKicker"))
-        block = self.link_block(
+        block = self.w.link_block(
             [plain_label(g.get('display_name') or g['slug'], "DashTitle", wrap=True),
              label("From your backlog · " + ("started, not finished"
                                                    if g.get('playtime_minutes') else "never started"),
                    "Muted", wrap=True)],
-            lambda: self.open_page(hub, g))
+            lambda: self.w.open_page(hub, g))
         block.layout().setContentsMargins(0, 0, 0, 0)       # lines up with the kicker
         col.addWidget(block)
         buttons = QHBoxLayout()
         buttons.setSpacing(SP['2'])
-        buttons.addWidget(self.play_button(hub, g, "Play", "Open page"))
+        buttons.addWidget(self.w.play_button(hub, g, "Play", "Open page"))
         if s['other']:
             other = QPushButton("Another pick")
             other.setObjectName("Ghost")
@@ -249,7 +250,7 @@ class AdventWidget(InsightWidget):
                             "Muted", wrap=True))
         col.addStretch()
         row.addLayout(col, 1)
-        self.body.addLayout(row)
+        self.w.body.addLayout(row)
 
     @staticmethod
     def _doors(door: int) -> DoorGrid:
@@ -266,4 +267,11 @@ class AdventWidget(InsightWidget):
         nxt = pick_for(s['pool'], s['day'], s['g']['slug'])
         if nxt is not None and nxt != s['g']['slug']:
             self._stick = nxt
-            self.fill(hub)
+            self.w.fill(hub)
+
+
+class AdventWidget(EventWidget):
+    """The saved Home kind `advent` (w-178): the event widget with the Advent
+    layout pinned, so a saved Home keeps loading."""
+    KIND, TITLE, GLYPH, GRAD, LINK = 'advent', "Advent picks", G['gift'], 'dusk', None
+    LAYOUT = 'advent'

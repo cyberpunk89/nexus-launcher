@@ -468,6 +468,104 @@ class WindowsUninstall(Harness):
         self.assertTrue((self.game / 'bin' / 'TestGame.exe').exists())
         self.assertTrue(Path(fi.registry_get('test-game')['menu_entry']).exists())
 
+    def stuck_uninstall(self, cpu=lambda now: 1.0, alive=lambda now: True, gone_at=None):
+        """--uninstall with an Inno uninstaller whose first phase exits at
+        once and whose %TEMP% copy (/SECONDPHASE) is what `alive` and
+        `cpu` say at fake time `now`; it deletes unins000.exe at `gone_at`
+        (never by default). The clock is fake: no real waiting. ->
+        (exit code, output, fake seconds it took)."""
+        clock = {'now': 0.0}
+        unins = self.game / 'unins000.exe'
+
+        class FakeTime:
+            @staticmethod
+            def monotonic():
+                return clock['now']
+
+            @staticmethod
+            def sleep(s):
+                clock['now'] += s
+                if gone_at is not None and clock['now'] >= gone_at and unins.exists():
+                    unins.unlink()
+
+        def second_phase():
+            p = mock.Mock(pid=5000, ppid=4242, exe='')
+            p.name = '_iu14D2N.tmp'
+            p.cmdline = [r'C:\Users\me\AppData\Local\Temp\_iu14D2N.tmp',
+                         f'/SECONDPHASE={unins}', '/FIRSTPHASEWND=$1F0', '/VERYSILENT']
+            other = mock.Mock(pid=6000, ppid=1, exe='', cmdline=['explorer.exe'])
+            other.name = 'explorer'
+            return iter([other, *([p] if alive(clock['now']) else [])])
+
+        def cpu_seconds(pid):
+            self.assertEqual(pid, 5000)          # never the unrelated process
+            return cpu(clock['now'])
+        with mock.patch.object(platform, 'run_elevated',
+                               lambda exe, args, cwd=None: mock.Mock(
+                                   pid=4242, poll=lambda: 0, wait=lambda timeout=None: 0)), \
+                mock.patch.object(platform, 'processes', second_phase), \
+                mock.patch.object(platform, 'cpu_seconds', cpu_seconds), \
+                mock.patch.object(fi.uninstall, 'time', FakeTime):
+            code, out = self.uninstall()
+        return code, out, clock['now']
+
+    def test_idle_uninstaller_still_running_removes_nothing(self):
+        """w-235: the second phase sits at 0 CPU and never deletes itself
+        (seen over ssh). Nexus stops waiting long before the 30-minute
+        limit, but the process is still alive, so a Recycle Bin removal
+        could race it: nothing is removed, the game stays for a retry."""
+        code, out, took = self.stuck_uninstall()
+        self.assertEqual(code, 1, out)
+        self.assertLess(took, 600)
+        self.assertGreaterEqual(took, fi.uninstall.UNINSTALL_IDLE)
+        self.assertIn("unins000.exe has done nothing for", out)
+        self.assertIn("Task Manager", out)
+        self.assertNotIn("removing the folder instead", out)
+        self.assertEqual(self.trashed, [])
+        self.assertTrue((self.game / 'bin' / 'TestGame.exe').exists())
+        self.assertIsNotNone(fi.registry_get('test-game'))
+
+    def test_idle_uninstaller_that_ends_at_the_last_look_falls_back(self):
+        """Idle, and gone by the time Nexus looks again before removing:
+        the folder goes to the Recycle Bin."""
+        idle = fi.uninstall.UNINSTALL_IDLE
+        late = []                  # looks from the moment it gives up: the 2nd is the last
+
+        def alive(now):
+            if now >= idle:
+                late.append(now)
+            return len(late) < 2
+        code, out, took = self.stuck_uninstall(alive=alive)
+        self.assertEqual(code, 0, out)
+        self.assertIn("has done nothing for", out)
+        self.assertIn("removing the folder instead", out)
+        self.assertEqual(self.trashed, [self.game])
+
+    def test_busy_past_the_limit_removes_nothing(self):
+        code, out, took = self.stuck_uninstall(cpu=lambda now: now)
+        self.assertEqual(code, 1, out)
+        self.assertGreaterEqual(took, fi.uninstall.UNINSTALL_TIMEOUT)
+        self.assertIn("still there after 30 min", out)
+        self.assertEqual(self.trashed, [])
+        self.assertIsNotNone(fi.registry_get('test-game'))
+
+    def test_uninstaller_that_ended_without_removing_itself(self):
+        """Its processes are gone but unins000.exe is still there: no
+        waiting for the idle limit."""
+        code, out, took = self.stuck_uninstall(alive=lambda now: now < 20)
+        self.assertEqual(code, 0, out)
+        self.assertLess(took, 60)
+        self.assertIn("unins000.exe ended without removing itself", out)
+        self.assertEqual(self.trashed, [self.game])
+
+    def test_busy_uninstaller_is_waited_for(self):
+        """CPU time still growing is work, however long it takes."""
+        code, out, took = self.stuck_uninstall(cpu=lambda now: now, gone_at=900)
+        self.assertEqual(code, 0, out)
+        self.assertGreaterEqual(took, 900)
+        self.assertNotIn("done nothing", out)
+        self.assertNotIn("without removing itself", out)
+
     def test_no_uninstaller_removes_the_folder(self):
         (self.game / 'unins000.exe').unlink()
         code, out = self.uninstall()

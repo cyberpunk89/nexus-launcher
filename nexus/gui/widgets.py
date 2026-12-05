@@ -8,7 +8,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from PyQt6.QtCore import (pyqtSignal, QEasingCurve, QEvent, QObject, QPoint, QProcess,
+from PyQt6.QtCore import (pyqtSignal, QEasingCurve, QEvent, QObject, QPoint, QPointF, QProcess,
     QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation)
 from PyQt6.QtGui import (QBrush, QColor, QFont, QIcon, QImage, QLinearGradient, QPainter, QPen,
     QPixmap, QRadialGradient)
@@ -18,9 +18,10 @@ from PyQt6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QComboBo
 
 from nexus import paths as NX, platform
 
-from .common import ICON_PATH
+from .common import alive, ICON_PATH
 from .grid_flow import Card, flow
-from . import motion
+from .jobs import in_thread
+from . import effects, motion
 from .theme import FONTS, G, GLYPHS, GRAD, LOOK, MS, P, PAL, pill, pill_qss, SP
 
 
@@ -60,6 +61,7 @@ class PopupRounder(QObject):
 
 
 class GradientBackground(QWidget):
+    paints_backdrop = True              # motion.settle_in paints this behind a new page
     """Paints `effect.gradient.bg`: soft radial glows over the base colour.
 
     QSS carries only one background per widget, so the layered gradient is
@@ -93,6 +95,16 @@ class GradientBackground(QWidget):
     screensaver, no page over it), motion is on, Glow is on and High
     contrast is off. Otherwise it is stopped, not skipping, and the ribbon
     is still. Each tick updates the band only.
+
+    A theme event's texture (`set_layer`, w-223: grain, dots or a tint) is
+    baked into the cached base with the fixed glows, so it costs nothing
+    per frame; the plain and the textured base are both kept, so going
+    from Home to another page and back does not bake again.
+
+    Theatre's pressed record (`set_record`, w-225) is a placed image over
+    the glows: RecordBackdrop renders it on the worker; here it is only
+    drawn, and cross-fades (one QVariantAnimation, no timer of its own)
+    from the old one: two cached draws per paint while it fades, one after.
     """
 
     WASH_SIZE = (64, 36)          # painted this small and scaled up: it's all blur anyway
@@ -103,6 +115,7 @@ class GradientBackground(QWidget):
     MARKS_MS = 4000               # how long the marks drift
     LIVE_TICK = 66                # 'live': 15 frames a second
     LIVE_SPEED = 0.25             # phase per second
+    RECORD_ALPHA = (0.40, 0.30)   # the record over the base: dark, light themes
 
     def __init__(self):
         super().__init__()
@@ -115,6 +128,8 @@ class GradientBackground(QWidget):
         self._anim.setEasingCurve(QEasingCurve.Type.InOutQuad)
         self._anim.valueChanged.connect(self._step)
         self._base: tuple | None = None          # (key, pixmap): the layers that don't fade
+        self._bases: dict = {}                   # the last two bases (plain and textured)
+        self.layer: tuple | None = None          # (texture, strength) or None (w-223)
         self.wash = False
         self._wash_pm: tuple | None = None       # (key, small pixmap)
         self.ribbon = 'off'                      # 'off', 'still' or 'input' (w-108)
@@ -135,6 +150,64 @@ class GradientBackground(QWidget):
         self._live_timer = QTimer(self)          # runs only while _live_runs()
         self._live_timer.setInterval(self.LIVE_TICK)
         self._live_timer.timeout.connect(self._live_tick)
+        self.record: tuple | None = None         # (QImage, QRect): the record shown (w-225)
+        self._rec_old: tuple | None = None       # the one fading out under it
+        self._rec_t = 1.0
+        self._rec_anim = QVariantAnimation(self)
+        self._rec_anim.setStartValue(0.0)
+        self._rec_anim.setEndValue(1.0)
+        self._rec_anim.setEasingCurve(QEasingCurve.Type.InOutQuad)
+        self._rec_anim.valueChanged.connect(self._rec_step)
+        self._rec_anim.finished.connect(lambda: self._rec_step(1.0))
+
+    def set_record(self, img: QImage | None, rect: QRect | None, fade_ms: int = 0):
+        """Theatre's record (w-225): `img` at `rect` (logical px; the image
+        may be cut short at the bottom), or None. With `fade_ms` the old one
+        cross-fades out under it; 0 switches at once."""
+        new = (img, QRect(rect)) if img is not None and rect is not None else None
+        old = self.record
+        if new is None and old is None:
+            return
+        if new is not None and old is not None and new[1] == old[1] \
+                and new[0].cacheKey() == old[0].cacheKey():
+            return                               # the same record: nothing to fade
+        self._rec_anim.stop()
+        self.record = new
+        self._rec_old = old if fade_ms > 0 and old is not None and old is not new else None
+        dirty = QRect()
+        for r in (old, new):
+            if r is not None:
+                dirty = dirty.united(r[1])
+        if fade_ms > 0:
+            self._rec_t = 0.0
+            ms = int(fade_ms)                    # already anim_ms(MS['record'], 'fade') from the caller
+            self._rec_anim.setDuration(ms)
+            self._rec_anim.start()
+        else:
+            self._rec_t = 1.0
+        self.update(dirty.intersected(self.rect()))
+
+    def _rec_step(self, t):
+        self._rec_t = float(t)
+        if self._rec_t >= 1.0:
+            self._rec_old = None
+        dirty = QRect()
+        for r in (self._rec_old, self.record):
+            if r is not None:
+                dirty = dirty.united(r[1])
+        if not dirty.isNull():
+            self.update(dirty.intersected(self.rect()))
+
+    def _paint_record(self, pt: QPainter, clip: QRect):
+        """The kept images, nothing rendered: the old one fading out, the
+        new one fading in."""
+        a = self.RECORD_ALPHA[1 if LOOK['light'] else 0]
+        for rec, k in ((self._rec_old, 1.0 - self._rec_t), (self.record, self._rec_t)):
+            if rec is None or k <= 0 or not rec[1].intersects(clip):
+                continue
+            pt.setOpacity(a * k)
+            pt.drawImage(QPointF(rec[1].topLeft()), rec[0])
+        pt.setOpacity(1.0)
 
     def set_ribbon(self, mode: str, classic: bool = False):
         """Theatre's Ribbon layout: 'off' (none), 'still', 'input' (it
@@ -253,6 +326,18 @@ class GradientBackground(QWidget):
                                                   round(self._phase * 64) / 64, c, light, 2))
         return self._ribbon_img[1]
 
+    def set_layer(self, layer):
+        """A theme event's background texture: (preset, strength), e.g.
+        ('grain', 'subtle'), or None. Anything texture_tile can't draw
+        ('off', snow, unknown) paints plain."""
+        layer = tuple(layer) if layer else None
+        if layer is not None and (layer[0] not in effects.TEXTURES or len(layer) < 2
+                                  or layer[1] not in ('subtle', 'full')):
+            layer = None
+        if layer != self.layer:
+            self.layer = layer
+            self.update()
+
     def set_wash(self, on: bool):
         """Theatre's low, wide wash of the tint (w-65)."""
         if on != self.wash:
@@ -282,7 +367,7 @@ class GradientBackground(QWidget):
             return
         self._from, self._to = QColor(self._tint), target
         self._anim.stop()
-        self._anim.setDuration(anim_ms(800))
+        self._anim.setDuration(anim_ms(MS['tint']))
         if self._anim.duration() == 0:
             self._step(1.0)
         else:
@@ -302,14 +387,25 @@ class GradientBackground(QWidget):
         # each fade frame repaints the whole window).
         w, h = self.width(), self.height()
         k = LOOK['glow']
-        key = (w, h, k, P['bg'], P['accent'], GRAD['dusk'][1], PAL['pine'])
+        key = (w, h, k, P['bg'], P['accent'], GRAD['dusk'][1], PAL['pine'], P['text'],
+               self.layer)
         if self._base is None or self._base[0] != key:
-            pm = QPixmap(max(1, w), max(1, h))
-            bp = QPainter(pm)
-            bp.fillRect(pm.rect(), QColor(P['bg']))
-            if k > 0:
-                self._glows(bp, w, h, k, fixed=True)
-            bp.end()
+            pm = self._bases.pop(key, None)
+            if pm is None:
+                pm = QPixmap(max(1, w), max(1, h))
+                bp = QPainter(pm)
+                bp.fillRect(pm.rect(), QColor(P['bg']))
+                if k > 0:
+                    self._glows(bp, w, h, k, fixed=True)
+                tile = effects.texture_tile(self.layer[0], self.layer[1],
+                                            (P['text'], P['accent'], GRAD['dusk'][1])) \
+                    if self.layer else None
+                if tile is not None:
+                    bp.fillRect(pm.rect(), QBrush(tile))
+                bp.end()
+            self._bases[key] = pm
+            while len(self._bases) > 2:
+                self._bases.pop(next(iter(self._bases)))
             self._base = (key, pm)
         pt = QPainter(self)
         pt.drawPixmap(ev.rect(), self._base[1], ev.rect())
@@ -319,6 +415,9 @@ class GradientBackground(QWidget):
             if self.wash:
                 pt.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
                 pt.drawPixmap(QRect(0, 0, w, h), self._wash_pixmap())
+        if self.record is not None or self._rec_old is not None:
+            pt.setClipRect(ev.rect())
+            self._paint_record(pt, ev.rect())
         if self.ribbon != 'off':
             band = self._ribbon_band()
             if band.intersects(QRectF(ev.rect())):
@@ -378,6 +477,101 @@ class GradientBackground(QWidget):
         # Faint pools of the gradient partner and pine at the bottom.
         radial(w * 0.30, h * 1.15, 900, GRAD['dusk'][1], 0.05 * k, 0.60)
         radial(w * 1.05, h * 0.95, 800, PAL['pine'], 0.07 * k, 0.60)
+
+
+class RecordBackdrop(QObject):
+    """Theatre's "pressed record, setting sun" (w-225): the adapter between
+    the window and GradientBackground.set_record. effects.record_image runs
+    on the worker (QImage only); the results are kept in an LRU capped at
+    BUDGET bytes (sizeInBytes), keyed by (path, mtime, size, look), so moving
+    back to a game shows its record at once. A late result is kept but only
+    the one asked for last is shown. Resizes are debounced (RESIZE_MS, one
+    single-shot timer): the old record stays up until the new one lands."""
+
+    BUDGET = 48 << 20             # about six Ribbon records at 1080p, two at 4K
+    RESIZE_MS = 150
+
+    def __init__(self, bg: GradientBackground):
+        super().__init__(bg)
+        self.bg = bg
+        self._lru: dict = {}                     # key -> QImage; insertion order = recency
+        self._want = None                        # the key asked for last
+        self._args = None                        # (path, mode, inks, field, foot): for a resize
+        self._resize_timer = QTimer(self)
+        self._resize_timer.setSingleShot(True)
+        self._resize_timer.setInterval(self.RESIZE_MS)
+        self._resize_timer.timeout.connect(self._resized)
+        bg.installEventFilter(self)
+
+    def show(self, path: str | None, mode: str, inks, field, foot: int = 0, fade_ms: int = 0):
+        """The record of the art at `path` (None or unreadable: grooves only)
+        for the layout `mode` ('ribbon' or 'tabs'); `foot` is the hint bar's
+        height (the Ribbon's horizon)."""
+        self._args = (path, mode, tuple(QColor(c).name() for c in inks), QColor(field).name(),
+                      int(foot))
+        w, h = self.bg.width(), self.bg.height()
+        rect = effects.record_place(mode, w, h, h - int(foot))
+        if rect is None:
+            return
+        dpr = max(1.0, self.bg.devicePixelRatioF())
+        try:
+            mtime = Path(path).stat().st_mtime if path else 0
+        except OSError:
+            mtime = 0
+        side = round(rect.width() * dpr)
+        crop = round(min(rect.height(), h - rect.top()) * dpr)
+        key = (path, mtime, side, crop, dpr, self._args[2], self._args[3])
+        self._want = key
+        img = self._lru.pop(key, None)
+        if img is not None:
+            self._lru[key] = img
+            self.bg.set_record(img, rect, fade_ms)
+            return
+
+        def render(path=path, mtime=mtime, side=side, crop=crop, dpr=dpr, inks=self._args[2],
+                   field=self._args[3]):
+            art = QImage()
+            if path and mtime:
+                from PyQt6.QtGui import QImageReader
+                rd = QImageReader(path)
+                rd.setAutoTransform(True)
+                sz = rd.size()
+                if sz.isValid() and max(sz.width(), sz.height()) > side:
+                    rd.setScaledSize(sz.scaled(side, side,
+                                               Qt.AspectRatioMode.KeepAspectRatioByExpanding))
+                art = rd.read()
+            return effects.record_image(art if not art.isNull() else None, side, inks, field,
+                                        crop_h=crop, dpr=dpr)
+
+        in_thread(render, lambda img, _err, key=key, rect=rect, fade_ms=fade_ms:
+                  self._done(key, img, rect, fade_ms))
+
+    def _done(self, key, img, rect, fade_ms):
+        if img is None:
+            return
+        self._lru.pop(key, None)
+        self._lru[key] = img
+        used = sum(i.sizeInBytes() for i in self._lru.values())
+        while len(self._lru) > 1 and used > self.BUDGET:
+            used -= self._lru.pop(next(iter(self._lru))).sizeInBytes()
+        if key == self._want and alive(self.bg):
+            self.bg.set_record(img, rect, fade_ms)
+
+    def clear(self, fade_ms: int = 0):
+        """No record (the desktop, the knob off, Glow Off, High contrast)."""
+        self._want = self._args = None
+        self._resize_timer.stop()
+        self.bg.set_record(None, None, fade_ms)
+
+    def eventFilter(self, obj, ev):
+        if obj is self.bg and ev.type() == QEvent.Type.Resize and self._args is not None:
+            self._resize_timer.start()           # a drag or a fullscreen switch: once, at the end
+        return False
+
+    def _resized(self):
+        if self._args is not None:
+            path, mode, inks, field, foot = self._args
+            self.show(path, mode, inks, field, foot, 0)
 
 
 # --------------------------------------------------------------------------
@@ -1125,6 +1319,7 @@ class SegmentedControl(QWidget):
         self._badges: dict[str, QLabel] = {}
         self._current = ''
         self._thumb = QRectF()
+        self.move_ms = MS['segment']          # Theatre's tabs glide slower (MS['theatre_tab'])
         self._anim = QVariantAnimation(self)
         self._anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._anim.valueChanged.connect(self._set_thumb)
@@ -1243,7 +1438,7 @@ class SegmentedControl(QWidget):
         target = self._target(key)
         if animate and self.isVisible() and not self._thumb.isNull() and motion.on():
             self._anim.stop()
-            self._anim.setDuration(anim_ms(MS['base']))
+            self._anim.setDuration(anim_ms(self.move_ms))
             self._anim.setStartValue(QRectF(self._thumb))
             self._anim.setEndValue(target)
             self._anim.start()

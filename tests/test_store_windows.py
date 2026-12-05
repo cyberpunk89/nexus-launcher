@@ -382,5 +382,71 @@ class WindowsVerifyUpdate(WindowsBase, UpdateBase):
         self.assertNotIn('prefix', out.lower())
 
 
+class WindowsUninstall(WindowsBase):
+    """w-236: removing a Nexus store install also removes the GOG registry
+    key its script interpreter wrote (one elevated batch), and never a key
+    of a game Nexus didn't install."""
+
+    GAMES = r'SOFTWARE\WOW6432Node\GOG.com\Games'
+
+    def setUp(self):
+        super().setUp()
+        from nexus import platform
+        from nexus.cli import uninstall
+        code, out, err = self.install()
+        self.assertEqual(code, 0, out + err)
+        self.game = self.base / 'sample-bento'
+        win = str(self.game).replace('/', '\\')
+        self.keys = {'1000002': {'gameID': '1000002', 'path': win, 'dependsOn': ''},
+                     '1000003': {'gameID': '1000003', 'path': win, 'dependsOn': '1000002'},
+                     '1000009': {'gameID': '1000009', 'path': r'C:\GOG Games\Other',
+                                 'dependsOn': ''}}
+        self.batches.clear()
+        self.tools.clear()
+        for p in (mock.patch.object(platform, 'reg_subkeys',
+                                    lambda path: self.keys if path == self.GAMES else {}),
+                  mock.patch.object(platform, 'trash', lambda p: shutil.rmtree(p)),
+                  mock.patch.object(uninstall, 'game_has_steam_shortcut', return_value=False),
+                  mock.patch.object(uninstall, 'remove_heroic_entry')):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def uninstall(self):
+        return self.run_cli('--uninstall', 'sample-bento', '--yes')
+
+    def test_removes_its_gog_keys_behind_one_prompt(self):
+        code, out, err = self.uninstall()
+        self.assertEqual(code, 0, out + err)
+        self.assertIsNone(self.entry())
+        self.assertFalse(self.game.exists())
+        self.assertEqual(len(self.batches), 1)
+        deleted = [args[1] for _name, exe, args in self.tools]
+        self.assertTrue(all(str(exe).lower().endswith('reg.exe') for _n, exe, _a in self.tools))
+        self.assertEqual(deleted, ['HKLM\\' + self.GAMES + '\\1000002',
+                                   'HKLM\\' + self.GAMES + '\\1000003'])
+
+    def test_no_key_no_prompt(self):
+        self.keys.pop('1000002')
+        self.keys.pop('1000003')
+        code, out, err = self.uninstall()
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.batches, [])
+        self.assertIsNone(self.entry())
+
+    def test_galaxy_copy_elsewhere_is_left_alone(self):
+        self.keys['1000002']['path'] = r'C:\GOG Games\Sample Bento'
+        self.keys.pop('1000003')
+        code, out, err = self.uninstall()
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.batches, [])
+
+    def test_declined_prompt_keeps_the_key_with_a_note(self):
+        self.declined = True
+        code, out, err = self.uninstall()
+        self.assertEqual(code, 0, out + err)
+        self.assertIsNone(self.entry())               # the game itself is gone
+        self.assertIn("GOG's registry entry was left", out + err)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -9,10 +9,12 @@ from PyQt6.QtWidgets import QApplication, QLineEdit
 
 from nexus import platform, winfocus
 
-from .art import anim_ms
+from .art import anim_ms, art_source, HERO_KINDS
 from .common import alive
+from .effects import effect_mode, TEXTURES
 from .snow import snow_mode, SnowLayer
-from .theme import G, GLYPHS, LOOK
+from .theme import EVENT, G, GLYPHS, GRAD, LOOK, MS, P
+from .widgets import RecordBackdrop
 
 # Settings > Controls "Start Nexus in Theatre: On a TV": a screen this big or
 # bigger. EDID sizes outside 10-120" are made up (projectors report 0, some
@@ -104,7 +106,80 @@ class ControllerMixin:
         return bool(self._window_awake() and self._theatre_clear()
                     and th.pages.currentWidget() is th.ribbon)
 
-    def _sync_snow(self):
+    def _sync_effects(self):
+        """The theme effects' say-so (w-223): the worn event's background
+        texture, then the snow. Called on page and Theatre changes, the
+        window waking or sleeping, and by _sync_event."""
+        self._sync_texture()
+        self._sync_snow_layers()
+        self._sync_record()
+
+    _sync_snow = _sync_effects                  # the old name: callers and tests use it
+
+    def _sync_texture(self):
+        """The event's texture (grain, dots, tint) on the window's background,
+        baked into its cached base: on desk Home and in Theatre, plain on
+        every other page. Static, so reduced or no motion is the same still
+        frame ('still'); Glow Off and High contrast hide it."""
+        bg = getattr(self, 'background', None)
+        if bg is None or getattr(self, 'dashboard', None) is None:
+            return
+        kn = EVENT.get('knobs') or {}
+        preset = kn.get('background', 'none')
+        strength = kn.get('background_strength', 'subtle')
+        here = self._theatre or self.current() == self.HOME
+        on = preset in TEXTURES and strength in ('subtle', 'full') and here
+        self._bg_mode = effect_mode(on, self._window_awake(), motion=anim_ms(1) > 0,
+                                    glow=LOOK['glow'], contrast=LOOK['contrast'])
+        bg.set_layer((preset, strength) if self._bg_mode != 'none' else None)
+
+    RECORD_TABS_ART = 0.55           # Tabs (C Record): the spotlight art dimmed over the record
+    RECORD_FIELD_DARKER = 126        # the sun label: the accent, this much darker (QColor.darker)
+
+    def _sync_record(self):
+        """Theatre's pressed record (w-225, theatre_bg = 'record'): the art
+        of the game in focus, pressed into grooves in the Look's accent and
+        partner, behind Theatre only (the desktop never gets it). The Ribbon
+        sets it as a sun on the hint bar; Tabs puts it to the right (C
+        Record). It follows focus with a cross-fade of MS['record'] while
+        effects may move ('run'); a still frame switches at once; Glow Off
+        and High contrast hide it."""
+        bg, th = getattr(self, 'background', None), getattr(self, 'theatre', None)
+        if bg is None or th is None or not hasattr(self, 'hints'):
+            return
+        if getattr(self, '_record', None) is None:
+            self._record = RecordBackdrop(bg)
+            self._record_game = None
+            th.focus_game.connect(self._record_focus)
+        on = bool(self._theatre and (EVENT.get('knobs') or {}).get('theatre_bg') == 'record')
+        self._record_mode = effect_mode(on, self._window_awake(), motion=anim_ms(1) > 0,
+                                        glow=LOOK['glow'], contrast=LOOK['contrast'])
+        if self._record_mode == 'none':
+            self._record.clear()
+        else:
+            self._record_show(self._record_game)
+        tabs = self._record_mode != 'none' and th.layout_mode != 'ribbon'
+        th.set_art_alpha(self.RECORD_TABS_ART if tabs else 1.0)
+
+    def _record_focus(self, g):
+        """Theatre's focus rested on a game (the tint's signal): its record."""
+        if g is None:
+            return                               # a tab, a news card: the record stays
+        self._record_game = g
+        if self._theatre and getattr(self, '_record_mode', 'none') != 'none':
+            self._record_show(g)
+
+    def _record_show(self, g):
+        from PyQt6.QtGui import QColor
+        path = art_source(g, HERO_KINDS)[0] if g else None
+        mode = 'ribbon' if self.theatre.layout_mode == 'ribbon' else 'tabs'
+        moves = anim_ms(1) > 0 and self._window_awake()          # 'run', asked now
+        fade = anim_ms(MS['record'], 'fade') if moves else 0
+        field = QColor(P['accent']).darker(self.RECORD_FIELD_DARKER)
+        self._record.show(path, mode, (P['accent'], GRAD['dusk'][1]), field,
+                          foot=self.hints.sizeHint().height(), fade_ms=fade)
+
+    def _sync_snow_layers(self):
         """Snowfall (w-177): the Stage's layer on desk Home, Theatre's over its
         content. Each host's say-so goes to its layer, which owns the rest."""
         theatre_layer = getattr(self, '_snow_theatre', None)

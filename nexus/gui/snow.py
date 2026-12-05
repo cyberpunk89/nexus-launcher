@@ -19,6 +19,7 @@ from PyQt6.QtCore import QEvent, QPointF, QRect, QRectF, Qt, QTimer
 from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPixmap, QRadialGradient, QRegion
 from PyQt6.QtWidgets import QWidget
 
+from . import effects
 from .theme import P, R
 
 MAX_FLAKES = 90
@@ -31,10 +32,9 @@ R_MIN, R_MAX = 0.8, 3.2
 
 def snow_mode(on: bool, awake: bool, *, motion: bool, glow: float, contrast: bool) -> str:
     """'none': hidden (snow off, Glow off, High contrast). 'still': painted
-    once, no timer (reduced motion, or the host is not awake). 'run': falls."""
-    if not on or glow <= 0 or contrast:
-        return 'none'
-    return 'run' if motion and awake else 'still'
+    once, no timer (reduced motion, or the host is not awake). 'run': falls.
+    The shared gate of the effects engine (w-223), for snow."""
+    return effects.effect_mode(on, awake, motion=motion, glow=glow, contrast=contrast)
 
 
 class Flake:

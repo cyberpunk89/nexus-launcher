@@ -368,12 +368,16 @@ def _snapshot_ledger(games: list[dict]) -> None:
         pass
 
 
-def cmd_library(install_base: Path, as_json: bool = True, owned: bool = False) -> None:
+def cmd_library(install_base: Path, as_json: bool = True, owned: bool = False,
+                every_copy: bool = False) -> None:
     """Everything playable in one list: games installed by Nexus
     (kind 'nexus'), installed Steam games ('steam') and installed Heroic store
     games ('heroic'), plus disk usage for every drive they live on. With
     `owned`, also games owned but not installed (installed=False) and ones
-    Steam/Heroic are downloading (installing={done, total})."""
+    Steam/Heroic are downloading (installing={done, total}). One row per
+    game (nexus.dupes, the window's rule; the kept row's `dup_also` names
+    the other sources); `every_copy` keeps them all (the window asks so and
+    applies its own "show every copy" setting)."""
     from nexus import steamlib
     from nexus import repackfeed
     from nexus import sources
@@ -428,6 +432,10 @@ def cmd_library(install_base: Path, as_json: bool = True, owned: bool = False) -
             g['protongen_id'] = int(g['steam_appid']) & 0xFFFFFFFF
         elif g.get('heroic_app_name'):
             g['protongen_id'] = protongen_heroic_id(g['heroic_app_name'])
+
+    if not every_copy:
+        from nexus import dupes
+        games = dupes.one_per_game(games)
 
     disks, seen = [], set()
     for p in [install_base, *(Path(g['library']) for g in steam if g.get('library')),

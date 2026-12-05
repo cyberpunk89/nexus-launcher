@@ -29,8 +29,9 @@ from nexus.features import has
 from .common import alive
 from .fmt import fmt_duration, fmt_hours, fmt_relative, fmt_size
 from .overview import credits_text, overview_facts, overview_model, OverviewTiles, Tile, TierBadge
-from .motion import flash_on_press, pulse
-from .theme import G, LOOK, P, pill, R, SP
+from .motion import pulse
+from .theme import G, LOOK, MS, P, pill, R, SP
+from .ticket import TicketButton
 
 
 SECTIONS = (('overview', "Overview"), ('friends', "Friends"), ('media', "Media"),
@@ -861,11 +862,9 @@ class TheatreDetails(QWidget):
         self.expand()
 
     def _play_button(self, w, h) -> QPushButton:
-        b = QPushButton("Play")
-        b.setObjectName("PlayBig")
+        b = TicketButton("Play", game=lambda: self.game)
         set_glyph_icon(b, G['play'], int(h * 0.36), 'on_accent', hover_role=None)
         b.setFixedSize(w, h)
-        flash_on_press(b)
         b.clicked.connect(self._play)
         return b
 
@@ -1454,7 +1453,7 @@ class TheatreDetails(QWidget):
 
     def _slide_to(self, h: int):
         self._slide.stop()
-        self._slide.setDuration(anim_ms(260))
+        self._slide.setDuration(anim_ms(MS['details']))
         if self._slide.duration() == 0:
             self._slid(h)
             self._slide_done()

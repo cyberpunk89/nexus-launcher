@@ -18,8 +18,9 @@ from ..features import has
 from . import motion
 from .fmt import fmt_hours, fmt_relative, fmt_size
 from .widget_spec import VIBES
-from .theme import (collection_look, FS, G, GRAD, LOOK, P, pill_qss, R, scaled, SP, STAGE_BTN_H,
+from .theme import (collection_look, FS, G, GRAD, LOOK, MS, P, pill_qss, R, scaled, SP, STAGE_BTN_H,
     TILE_LIFT, TILE_W)
+from .ticket import TicketButton
 
 
 class _TileSignals:
@@ -748,7 +749,7 @@ class ShelfRow(QWidget):
 
     def scroll_to(self, value: int):
         self._anim.stop()
-        self._anim.setDuration(anim_ms(320))
+        self._anim.setDuration(anim_ms(MS['shelf']))
         if self._anim.duration() == 0:
             self.bar.setValue(value)
             return
@@ -1107,8 +1108,7 @@ class HeroCarousel(QWidget):
         row = self.actions = QHBoxLayout()
         row.setSpacing(SP['2'])
         btn_h = int(STAGE_BTN_H * scale)
-        self.btn = QPushButton("Play")
-        self.btn.setObjectName("PlayBig")
+        self.btn = TicketButton("Play", game=lambda: self.game)
         set_glyph_icon(self.btn, G['play'], int(20 * scale), 'on_accent', hover_role=None)
         self.btn.setMinimumSize(int(150 * scale), btn_h)
         self.btn.clicked.connect(lambda: self.play.emit(self.game))
@@ -1213,7 +1213,7 @@ class HeroCarousel(QWidget):
         if animate and self._cur is not None and motion.on():
             self._prev, self._cur, self._fade = self._cur, nxt, 0.0
             self._anim.stop()
-            self._anim.setDuration(anim_ms(450))
+            self._anim.setDuration(anim_ms(MS['hero']))
             self._anim.start()
         else:
             self._prev, self._cur, self._fade = None, nxt, 1.0

@@ -113,6 +113,12 @@ SPECS = (
     WidgetSpec('advent', "Advent picks", ('wide', 'full'), 'wide', True,
                feeds=('midnight', 'library'), group='play',
                note="Doors 1-24 December, one game a day"),
+    # The worn theme event's card (w-224): the record sleeve, or the Advent
+    # doors, by the event's home_widget knob. Add widgets only; it leaves Home
+    # when no event with a Home widget is worn.
+    WidgetSpec('event', "Special event", ('small', 'wide'), 'small', True,
+               feeds=('midnight', 'library'), group='play',
+               note="The worn event's card: upcoming show, or the doors"),
 )
 SPEC = {s.kind: s for s in SPECS}
 

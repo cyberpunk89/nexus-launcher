@@ -157,8 +157,8 @@ class Pages(unittest.TestCase):
         self.assertEqual(page.row_of[page.desktop].title.text(), "Start Menu shortcuts")
         self.assertEqual(page.row_of[page.agent].title.text(), "Start with Windows")
         self.assertTrue(page.row_of[page.agent].matches("startup"))
-        self.assertEqual(list(page.categories), ['look', 'library', 'playing', 'installing',
-                                                 'alerts', 'accounts', 'system'])
+        self.assertEqual(list(page.categories), ['look', 'events', 'library', 'playing',
+                                                 'installing', 'alerts', 'accounts', 'system'])
         self.assertTrue(page.categories['playing'].adv.isHidden())   # Runner only
         self.assertTrue(page.groups['playing.windows'].isHidden())
 
@@ -631,7 +631,7 @@ class SettingsCategories(unittest.TestCase):
     # Rows whose field is a one-off input, never saved (GOG's sign-in code).
     ONE_OFF_ROWS = {'accounts.gog_code'}
     # Rows whose only control is a button (they run something, not save).
-    ACTION_ROWS = {'library.fill_art', 'installing.torrent_test', 'alerts.test',
+    ACTION_ROWS = {'events.festive', 'library.fill_art', 'installing.torrent_test', 'alerts.test',
                    'system.backup', 'system.setup', 'system.version', 'system.update',
                    'system.check_updates', 'system.go_back', 'system.whats_new',
                    'system.config_file',
@@ -660,7 +660,8 @@ class SettingsCategories(unittest.TestCase):
         # w-186: Base launch profile (Playing; shown on Linux only)
         # w-191: "A new free game on your services" (Alerts)
         # w-201: GOG account, Sign in, Code from GOG, Sign out (Accounts)
-        self.assertEqual(len(page.rows), 88 + features.has('steam_log') + features.has('proton')
+        # w-226: Offer new events, Restore my own look, the Festive card (Special events)
+        self.assertEqual(len(page.rows), 91 + features.has('steam_log') + features.has('proton')
                          + features.has('native_games'))
         self.assertEqual(sorted(page.rows.values(), key=id), sorted(rows, key=id))
         for key, row in page.rows.items():
@@ -686,6 +687,7 @@ class SettingsCategories(unittest.TestCase):
             page.controls_changed.connect(lambda d: signals.append(('controls', d)))
             page.appearance.changed.connect(lambda d: signals.append(('look', d)))
             page.background_changed.connect(lambda k, on: signals.append((k, on)))
+            page.events_option.connect(lambda k, on: signals.append((k, on)))
             page.load()
             page.set_agent_status({'enabled': False, 'systemd': True})
             names = {id(v): k for obj in (page, page.appearance) for k, v in vars(obj).items()

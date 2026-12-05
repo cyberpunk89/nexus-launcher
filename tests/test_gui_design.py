@@ -2476,7 +2476,8 @@ class WidgetSpecTest(unittest.TestCase):
             ('milestones', ('small', 'wide'), 'small', True),
             ('backlog', ('small', 'wide'), 'small', True),
             ('spacemap', ('wide', 'full'), 'wide', True),
-            ('advent', ('wide', 'full'), 'wide', True)])
+            ('advent', ('wide', 'full'), 'wide', True),
+            ('event', ('small', 'wide'), 'small', True)])
         self.assertEqual(t['SIZES'], {k: s for k, s, _d, _h in t['KINDS']})
         self.assertEqual(t['DEFAULT_SIZE'], {k: d for k, _s, d, _h in t['KINDS']})
         self.assertEqual(t['OPTIONS'], {
@@ -2503,10 +2504,11 @@ class WidgetSpecTest(unittest.TestCase):
         self.assertEqual(dashboard.FORYOU_FEEDS,
                          {'stage', 'friends', 'system', 'deals', 'updates', 'smart'})
         self.assertEqual(t['FED_BY']['system'], {'foryou'})
-        self.assertEqual(t['FED_BY']['midnight'], {'week', 'onthisday', 'pick', 'heatmap', 'advent'})
+        self.assertEqual(t['FED_BY']['midnight'], {'week', 'onthisday', 'pick', 'heatmap', 'advent',
+                                                   'event'})
         self.assertEqual(t['FED_BY']['insights'], {'onthisday', 'pick', 'heatmap', 'milestones',
                                                    'backlog', 'spacemap'})
-        self.assertEqual(t['FED_BY']['library'], {'backlog', 'spacemap', 'advent'})
+        self.assertEqual(t['FED_BY']['library'], {'backlog', 'spacemap', 'advent', 'event'})
         self.assertEqual(t['FED_BY']['sessions'], {'week'})
         self.assertEqual(nx.DASH_KINDS, t['KINDS'])
         self.assertEqual(nx.DASH_OPTIONS, t['OPTIONS'])
@@ -2560,7 +2562,7 @@ class WidgetSpecTest(unittest.TestCase):
         from nexus.gui import dashboard
         self.assertEqual(dashboard.fed({'system'}), {'system', 'foryou'})
         self.assertEqual(dashboard.fed(['midnight']),
-                         {'midnight', 'week', 'onthisday', 'pick', 'heatmap', 'advent'})
+                         {'midnight', 'week', 'onthisday', 'pick', 'heatmap', 'advent', 'event'})
         self.assertEqual(dashboard.fed({'sessions', 'friends'}),
                          {'sessions', 'friends', 'week', 'foryou', 'deals'})
         self.assertEqual(dashboard.fed({'pick'}), {'pick'})
@@ -2591,3 +2593,118 @@ class WordmarkFlake(unittest.TestCase):
         wm.sync()
         self.assertEqual(wm.width(), flat)
         wm.grab()
+
+
+@unittest.skipIf(nx is None, "PyQt6 not available")
+class EventWordmark(unittest.TestCase):
+    """The worn event's logo knob on the wordmark (w-225): C 'vertical' is
+    NEXUS in the display face with ネクサス running down beside it, D 'seal'
+    is NEXUS and a ネクサス hanko seal. In Showroom and Poster (the test
+    fixture's Looks). NEXUS_RENDER_DIR saves the renders as PNGs."""
+
+    def setUp(self):
+        import os
+        from unittest import mock
+        from nexus import events as events_mod
+        from nexus.gui import theme
+        self.theme = theme
+        for name in ('THEMES', 'PRESETS', 'EVENT_LOOKS', 'EVENT'):
+            p = mock.patch.dict(getattr(theme, name))
+            p.start()
+            self.addCleanup(p.stop)
+        saved = (theme.FONTS.display, theme.FONTS.jp)
+        self.addCleanup(lambda: (setattr(theme.FONTS, 'display', saved[0]),
+                                 setattr(theme.FONTS, 'jp', saved[1])))
+        self.addCleanup(lambda: nx.apply_appearance(dict(theme.APPEARANCE_DEFAULT)))
+        self.cat = events_mod.catalogue(os.path.join(os.path.dirname(__file__), 'fixtures',
+                                                     'events'))
+        theme.register_event_looks(self.cat)
+
+    def wear(self, look, logo):
+        theme = self.theme
+        nx.apply_appearance({**theme.APPEARANCE_DEFAULT, **theme.PRESETS[look][1]})
+        knobs = {**self.cat[0].knobs, 'logo': logo}
+        theme.EVENT.update(key=self.cat[0].key, knobs=knobs)
+        theme.load_event_fonts(knobs)
+
+    def make(self, px=20):
+        from nexus.gui.topbar import Wordmark
+        wm = Wordmark("Nexus", px)
+        self.addCleanup(wm.deleteLater)
+        return wm
+
+    def inked(self, wm, x0=0):
+        img = wm.grab().toImage()
+        return [img.pixelColor(x, y) for x in range(x0, img.width())
+                for y in range(img.height()) if img.pixelColor(x, y).alpha() > 200]
+
+    def save(self, wm, name):
+        import os
+        out = os.environ.get('NEXUS_RENDER_DIR')
+        if out:
+            from PyQt6.QtCore import QPoint
+            from PyQt6.QtGui import QPainter
+            pm = QPixmap(wm.width() + 40, wm.height() + 24)
+            pm.fill(QColor(nx.P['bg']))
+            pt = QPainter(pm)
+            wm.render(pt, QPoint(20, 12))
+            pt.end()
+            pm.scaled(pm.width() * 4, pm.height() * 4).save(os.path.join(out, name))
+
+    def test_no_event_is_the_svg_lettering(self):
+        plain = self.make()
+        self.assertEqual(plain.logo, 'default')
+        self.wear('showroom-test', 'default')
+        wm = self.make()
+        self.assertEqual(wm.logo, 'default')
+        self.assertEqual(wm.size(), plain.size())
+
+    def test_vertical_runs_the_kana_down_beside_nexus(self):
+        for look in ('showroom-test', 'poster-test'):
+            self.wear(look, 'vertical')
+            wm = self.make()
+            self.assertEqual(wm.logo, 'vertical')
+            lw, kana = wm._lettering_size()[0], wm._kana_px()
+            self.assertGreaterEqual(wm.height(), 4 * kana)          # four kana, one above another
+            col = self.inked(wm, lw)
+            self.assertTrue(col, look)                              # the column is drawn
+            self.save(wm, f'wordmark-C-{look.split("-")[0]}.png')
+            big = self.make(30)                                     # Theatre's size
+            self.save(big, f'wordmark-C-{look.split("-")[0]}-theatre.png')
+
+    def test_seal_is_a_stamp_in_the_accent(self):
+        for look in ('showroom-test', 'poster-test'):
+            self.wear(look, 'seal')
+            wm = self.make()
+            self.assertEqual(wm.logo, 'seal')
+            accent = QColor(nx.P['accent'])
+            seal = [c for c in self.inked(wm, wm._lettering_size()[0])
+                    if abs(c.red() - accent.red()) + abs(c.green() - accent.green())
+                    + abs(c.blue() - accent.blue()) < 24]
+            self.assertGreater(len(seal), wm._seal_px() ** 2 // 4, look)
+            self.save(wm, f'wordmark-D-{look.split("-")[0]}.png')
+            self.save(self.make(30), f'wordmark-D-{look.split("-")[0]}-theatre.png')
+
+    def test_lettering_is_nexus_in_the_display_face(self):
+        self.wear('showroom-test', 'seal')
+        wm = self.make()
+        self.assertEqual(wm._event_font().family(), self.theme.FONTS.display)
+        self.assertEqual(wm._event_text(), 'NEXUS')
+
+    def test_sync_follows_the_knob(self):
+        wm = self.make()
+        flat = wm.size()
+        for logo in ('vertical', 'seal'):
+            self.wear('showroom-test', logo)
+            wm.sync()
+            self.assertEqual(wm.logo, logo)
+            self.assertNotEqual(wm.size(), flat)
+            wm.grab()
+        self.theme.EVENT.update(key=None, knobs={'logo': 'default'})
+        wm.sync()
+        self.assertEqual((wm.logo, wm.size()), ('default', flat))
+
+    def test_other_text_keeps_its_font(self):
+        self.wear('showroom-test', 'seal')
+        from nexus.gui.topbar import Wordmark
+        self.assertEqual(Wordmark("Other").logo, 'default')

@@ -1,0 +1,62 @@
+# Test fixture for the theme event kit (w-223..w-226). Not shipped: the real
+# event is w-199. Original palettes and a made-up game only.
+
+key = "showtime-test"
+name = "Showtime Test"
+start = 2027-02-10
+end = 2027-02-24
+game = "Neon Night Revue"
+appid = 424242
+release = 2027-02-12
+
+[[themes]]
+key = "showroom-test"
+name = "Showroom"
+base = "#100f14"
+surface = "#17151c"
+overlay = "#211e29"
+overlay_hi = "#322e3d"
+text = "#f5ead6"
+subtle = "#d8cdb8"
+muted = "#9a917f"
+
+[[themes]]
+key = "poster-test"
+name = "Poster"
+kind = "light"
+status = "dawn"
+base = "#f2e8d5"
+surface = "#fbf5e8"
+overlay = "#e6d9bf"
+overlay_hi = "#d6c6a5"
+text = "#1b2748"
+subtle = "#3a4668"
+muted = "#6b7391"
+
+[[looks]]
+key = "showroom-test"
+name = "Showroom"
+theme = "showroom-test"
+accent = "#e8692c"
+partner = "#e8b23a"
+glow = "vivid"
+corners = "sharp"
+
+[[looks]]
+key = "poster-test"
+name = "Poster"
+theme = "poster-test"
+accent = "#a94512"
+partner = "#24407e"
+glow = "subtle"
+corners = "sharp"
+
+[knobs]
+background = "grain"
+background_strength = "subtle"
+cover_screen = "subtle"
+home_widget = "countdown"
+theatre_bg = "record"
+play_ticket = true
+jp_accents = true
+logo = "vertical"

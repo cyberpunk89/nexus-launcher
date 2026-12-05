@@ -872,7 +872,7 @@ class Window(unittest.TestCase):
         from unittest import mock
         with tempfile.TemporaryDirectory() as d:
             cache = Path(d) / 'library.json'
-            args = ['--library', '--json'] + (['--owned'] if self.win.prefs.show_owned else [])
+            args = self.win._library_args()
             cache.write_text(json.dumps({'args': args,
                                          'data': {'games': fake_games(), 'disks': []}}))
             with mock.patch.object(nx.MainWindow, 'LIB_CACHE', cache):
@@ -10785,7 +10785,8 @@ def tearDownModule():
 
 
 class MotionNav(unittest.TestCase):
-    """w-218: a page change cross-fades, and nothing waits on the fade."""
+    """A page change settles in (motion.settle_in, 2026-12-05; was the w-218
+    ghost): the old page is gone at once, nothing is grabbed, nothing waits."""
     setUpClass = classmethod(Window.setUpClass.__func__)
     tearDownClass = classmethod(Window.tearDownClass.__func__)
     setUp = Window.setUp
@@ -10794,20 +10795,26 @@ class MotionNav(unittest.TestCase):
     def ghosts(self):
         from nexus.gui import motion as motion_mod
         QApplication.sendPostedEvents(None, 52)         # DeferredDelete
-        return self.win.findChildren(motion_mod._Ghost)
+        return (self.win.findChildren(motion_mod._Ghost)
+                + self.win.findChildren(motion_mod._Cover))
 
     def test_go_focus_lands_at_once_with_fade(self):
         from nexus.gui import motion as motion_mod
         w = self.win
         w.go(w.HOME)
-        with mock.patch.object(motion_mod, 'MOTION', True):
+        with mock.patch.object(motion_mod, 'MOTION', True), \
+                mock.patch.object(QWidget, 'grab', side_effect=AssertionError('grabbed')):
             w.go(w.LIBRARY)
-            self.assertIs(w.stack.currentWidget(), w.page_widget(w.LIBRARY))
-            (g,) = self.ghosts()
-            self.assertIs(g.parentWidget(), w.stack.parentWidget())
-            self.assertIsNot(QApplication.focusWidget(), g)
-            w.go(w.LIBRARY)                              # same page: no new fade
+            page = w.page_widget(w.LIBRARY)
+            self.assertIs(w.stack.currentWidget(), page)
+            (c,) = self.ghosts()
+            self.assertIsInstance(c, motion_mod._Cover)
+            self.assertIs(c.parentWidget(), w.stack)
+            self.assertIsNot(QApplication.focusWidget(), c)
+            w.go(w.LIBRARY)                              # same page: no new settle
             self.assertEqual(len(self.ghosts()), 1)
+            c.finish()                                   # the page is back home
+            self.assertEqual(page.geometry(), w.stack.rect())
 
     def test_go_without_motion_has_no_ghost(self):
         w = self.win
@@ -10828,6 +10835,71 @@ class MotionNav(unittest.TestCase):
         w = self.win
         for i in range(w.stack.count()):
             self.assertIsNone(w.stack.widget(i).graphicsEffect())
+
+
+class EventSync(unittest.TestCase):
+    """Theme event kit F3: wearing an event Look sets theme.EVENT; changing a
+    knob saves it and fans out without a restyle."""
+    setUpClass = classmethod(Window.setUpClass.__func__)
+    tearDownClass = classmethod(Window.tearDownClass.__func__)
+    FIXTURE = os.path.join(os.path.dirname(__file__), 'fixtures', 'events')
+
+    def setUp(self):
+        from nexus import events as events_mod
+        from nexus.gui import theme
+        Window.setUp(self)
+        self.theme = theme
+        self.cat = events_mod.catalogue(self.FIXTURE)
+        for name in ('THEMES', 'PRESETS', 'EVENT_LOOKS'):
+            p = mock.patch.dict(getattr(theme, name))
+            p.start()
+            self.addCleanup(p.stop)
+        theme.register_event_looks(self.cat)
+        self.win._events_cat = self.cat
+        self.win.prefs.events = events_mod.clean_events(None)
+        self.addCleanup(lambda: theme.EVENT.update(key=None, knobs={}))
+
+    tearDown = Window.tearDown
+
+    def wear(self, look):
+        ap = {**self.win.prefs.appearance, **self.theme.PRESETS[look][1]}
+        self.win.set_appearance(ap, save=False)
+
+    def test_wearing_festive_sets_event(self):
+        w = self.win
+        self.assertIsNone(self.theme.EVENT['key'])
+        self.wear('poster-test')
+        self.assertEqual(self.theme.EVENT['key'], 'showtime-test')
+        self.assertEqual(self.theme.EVENT['knobs']['background'], 'grain')
+        self.assertIs(self.theme.EVENT['knobs']['play_ticket'], True)
+        self.wear('showroom-test')                         # the event's other Look
+        self.assertEqual(self.theme.EVENT['key'], 'showtime-test')
+        w.set_appearance({**w.prefs.appearance, 'theme': 'moon', 'accent': 'iris',
+                          'partner': 'none', 'glow': 'subtle', 'corners': 'round',
+                          'snow': False}, save=False)
+        self.assertIsNone(self.theme.EVENT['key'])         # own look: off
+        self.assertEqual(self.theme.EVENT['knobs']['background'], 'none')   # defaults
+
+    def test_fonts_and_motion_tokens(self):
+        self.assertEqual(self.theme.FONTS.display, self.theme.FONTS.ui)
+        self.assertEqual((self.theme.MS['ticket'], self.theme.MS['record']), (220, 300))
+
+    def test_set_event_knobs_saves_without_restyle(self):
+        w = self.win
+        self.wear('showroom-test')
+        with mock.patch.object(w.restyler, 'restyle') as restyle, \
+                mock.patch.object(w.prefs, 'save') as save, \
+                mock.patch.object(w, 'set_appearance') as set_ap:
+            w.set_event_knobs('showtime-test', {'background_strength': 'full', 'logo': 'seal',
+                                                'confetti': True, 'jp_accents': 'x'})
+        restyle.assert_not_called()
+        set_ap.assert_not_called()
+        save.assert_called_once()
+        saved = w.prefs.events['by_key']['showtime-test']['knobs']
+        self.assertEqual(saved, {'background_strength': 'full', 'logo': 'seal'})   # valid only
+        self.assertEqual(self.theme.EVENT['knobs']['background_strength'], 'full')
+        self.assertEqual(self.theme.EVENT['knobs']['logo'], 'seal')
+        self.assertIs(self.theme.EVENT['knobs']['jp_accents'], True)               # event's own
 
 
 class MotionPlay(unittest.TestCase):
@@ -10875,3 +10947,40 @@ class MotionPlay(unittest.TestCase):
         w = self.win
         self.assertIsNotNone(w.details.btn_play.findChild(
             __import__('nexus.gui.motion', fromlist=['_Pulse'])._Pulse))
+
+
+class TicketPlay(unittest.TestCase):
+    """w-224: the Play buttons are tickets while the event's play_ticket knob is on."""
+    setUpClass = classmethod(Window.setUpClass.__func__)
+    tearDownClass = classmethod(Window.tearDownClass.__func__)
+    setUp = Window.setUp
+    tearDown = Window.tearDown
+
+    def buttons(self):
+        td = self.win.theatre.details
+        hero = nx.HeroCarousel()
+        self.addCleanup(hero.deleteLater)
+        return [self.win.details.btn_play, td.btn_play, td.band_play, td.rail_play, hero.btn]
+
+    def test_knob_turns_play_into_ticket(self):
+        from nexus.gui.theme import EVENT
+        from nexus.gui.ticket import TicketButton
+        w = self.win
+        w.go(w.LIBRARY)
+        w.selected = ['alpha']
+        w._sync_selection()
+        for b in self.buttons():
+            self.assertIsInstance(b, TicketButton)
+            self.assertEqual(b.objectName(), "PlayBig")
+            self.assertFalse(b.ticketed())
+        with mock.patch.dict(EVENT['knobs'], {'play_ticket': True}):
+            for b in self.buttons():
+                self.assertTrue(b.ticketed())
+                self.assertEqual(b.face().label, "Play")
+                self.assertEqual(b.face().stub, "ADMIT ONE")
+            b = w.details.btn_play
+            w._begin_launch(w.game('alpha'))
+            w._apply_running({'alpha'})
+            QApplication.processEvents()
+            self.assertEqual(b.face().label, "NOW PLAYING")
+            self.assertEqual(b.accessibleName().split(',')[0], "Now playing")

@@ -61,15 +61,16 @@ class TilePress(unittest.TestCase):
         QTest.mousePress(t, Qt.MouseButton.LeftButton, pos=self.pos)
         self.assertEqual(self.seen, ['selected'])               # the emit is unchanged
         self.assertEqual(self.anim().endValue(), 1.0)
-        self.assertEqual(self.anim().duration(), 90)
+        self.assertEqual(self.anim().duration(), 280)            # MS['tile_press']
         self.anim().setCurrentTime(self.anim().duration())      # the end of the tween
         self.assertAlmostEqual(t.pressT, 1.0)
         base = t._art_scale()
         QTest.mouseRelease(t, Qt.MouseButton.LeftButton, pos=self.pos)
         self.assertEqual(self.anim().endValue(), 0.0)
+        self.assertEqual(self.anim().duration(), 400)            # MS['tile_release']
         self.anim().setCurrentTime(self.anim().duration())
         self.assertAlmostEqual(t.pressT, 0.0)
-        self.assertAlmostEqual(base, 1.0 + 0.04 * t._hover - 0.02)   # 1 + 0.04*hover - 0.02*press
+        self.assertAlmostEqual(base, 1.0 - 0.015)   # hover is a glow now: no zoom, press 0.985
 
     def test_right_and_middle_press_do_nothing(self):
         for btn in (Qt.MouseButton.RightButton, Qt.MouseButton.MiddleButton):

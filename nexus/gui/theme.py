@@ -43,7 +43,19 @@ ICON_FALLBACK_STACK = ['Symbols Nerd Font', 'Symbols Nerd Font Mono',
 
 # The faces in use; resolve_fonts() fills them in at startup. One shared
 # namespace (FONTS.ui, not a FONTS.ui global) so every module sees the result.
-FONTS = SimpleNamespace(ui='Noto Sans', mono='Noto Sans Mono', icon='lucide')
+FONTS = SimpleNamespace(ui='Noto Sans', mono='Noto Sans Mono', icon='lucide',
+                        display='Noto Sans',      # display: an event's own face, else the UI's
+                        jp='Noto Sans')           # jp: the event's Japanese subset, else the UI's
+
+# Theme event faces (w-225), loaded lazily by load_event_fonts, once each,
+# only while a worn event needs them. Oswald (OFL) is the display face once
+# it is bundled (tools/subset_event_fonts.py --oswald); until then, and if
+# the file is ever missing, the UI face (Lexend) stands in.
+OSWALD_TTF = FONT_DIR / 'oswald.ttf'
+JP_TTF = FONT_DIR / 'noto-sans-jp-subset.ttf'
+JP_FAMILY = 'Noto Sans JP Subset'
+JP_LOGOS = ('vertical', 'seal')                   # logo knob values that draw ネクサス
+_EVENT_FONTS: dict = {}                           # file -> its family, or None (tried once)
 
 
 def _first_installed(candidates: list[str], fallback: str) -> str:
@@ -62,6 +74,7 @@ def resolve_fonts() -> None:
         QFontDatabase.addApplicationFont(str(ttf))
     FONTS.ui = _first_installed(SANS_STACK, QFont().defaultFamily())
     FONTS.mono = _first_installed(MONO_STACK, 'monospace')
+    FONTS.display = FONTS.jp = FONTS.ui
     fid = QFontDatabase.addApplicationFont(str(ICON_TTF))
     fams = QFontDatabase.applicationFontFamilies(fid) if fid >= 0 else []
     FONTS.icon = fams[0] if fams else 'lucide'
@@ -69,6 +82,35 @@ def resolve_fonts() -> None:
     fallback = _first_installed(ICON_FALLBACK_STACK, '')
     if fallback:
         QFont.insertSubstitution(FONTS.icon, fallback)
+
+
+def _event_font(path: Path) -> str | None:
+    """The family in `path`, added to Qt's font database the first time;
+    None (logged once) when the file is missing or Qt can't read it."""
+    key = str(path)
+    if key not in _EVENT_FONTS:
+        fams = []
+        if Path(path).is_file():
+            fid = QFontDatabase.addApplicationFont(key)
+            fams = QFontDatabase.applicationFontFamilies(fid) if fid >= 0 else []
+        if not fams:
+            log.info("event font %s not available: the UI face stands in", Path(path).name)
+        _EVENT_FONTS[key] = fams[0] if fams else None
+    return _EVENT_FONTS[key]
+
+
+def needs_jp(knobs: dict | None) -> bool:
+    """Whether an event's knobs draw Japanese: JP accents, or a logo with ネクサス."""
+    return bool(knobs) and (knobs.get('jp_accents') is True or knobs.get('logo') in JP_LOGOS)
+
+
+def load_event_fonts(knobs: dict | None) -> None:
+    """The worn event's faces (w-225): FONTS.display (Oswald, else the UI
+    face) while an event is worn, FONTS.jp (the Japanese subset, else the
+    UI face) while its knobs draw Japanese. `knobs` None: no event, both
+    are the UI face and nothing is loaded. Each file is read once."""
+    FONTS.display = (_event_font(OSWALD_TTF) if knobs is not None else None) or FONTS.ui
+    FONTS.jp = (_event_font(JP_TTF) if needs_jp(knobs) else None) or FONTS.ui
 
 
 # --- Design tokens (Rosé Pine) ---------------------------------------------
@@ -248,6 +290,10 @@ PRESETS = {
 EVENT_LOOKS = {}                  # Look key -> the event it came from
 LOOK = {'glow': 1.0, 'art_tint': True, 'light': False, 'scale': 1.0,   # read by the painters
         'contrast': False, 'snow': False, 'motion': 'full'}
+# The worn theme event and its resolved knobs, read by the painters like LOOK.
+# MainWindow._sync_event keeps it; with no event worn the key is None and the
+# knobs are the defaults.
+EVENT = {'key': None, 'knobs': {k: spec[0] for k, spec in events.KNOBS.items()}}
 
 
 def is_light() -> bool:
@@ -508,9 +554,21 @@ def qss_grad(name: str, x2: float = 1.0, y2: float = 0.0, lighten: float = 1.0) 
             f" stop:0 {a.name()}, stop:1 {b.name()})")
 
 
-# Motion durations (ms), all under 300. nexus.gui.motion.anim_ms scales them by
-# the Motion level; named MS so it does not clash with the MOTION flag.
-MS = {'fast': 120, 'base': 180, 'slow': 280, 'page': 220, 'press': 90, 'exit': 120}
+# Motion durations (ms). nexus.gui.motion.anim_ms scales them by the Motion
+# level; named MS so it does not clash with the MOTION flag. The calm set
+# (2026-12-05, picked in the Motion Lab): big moves are slow and soft, but the
+# new picture is always there on the first frame, so nothing waits on them.
+# Popups, toast, focus ring and the Play button keep the quick 1x values.
+MS = {'fast': 120, 'base': 180, 'slow': 280, 'press': 90, 'exit': 120,
+      'page': 480,            # page switch: the new page fades and rises in
+      'theatre_tab': 640,     # Theatre tabs: underline glide and page settle
+      'theatre_lag': 160,     # ... the page follows the underline this late
+      'switch': 480, 'segment': 360,
+      'hover': 480,           # tile hover glow
+      'tile_press': 280, 'tile_release': 400,
+      'shelf': 640, 'hero': 900, 'ribbon': 664, 'details': 520,
+      'tint': 1600, 'progress': 900, 'wheel': 4800,
+      'ticket': 220, 'record': 300}   # event kit: ticket stub reveal, record backdrop fade
 EASE_IN = QEasingCurve.Type.InCubic
 EASE_OUT = QEasingCurve.Type.OutCubic
 

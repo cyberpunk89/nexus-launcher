@@ -188,8 +188,8 @@ class Gallery(unittest.TestCase):
         g.sync(_items(hidden={'stage', 'save', 'heatmap', 'backlog'}))
         self.assertEqual(self.counts()['stage'], "1 of 3 on Home")      # For you now
         self.assertEqual(self.counts()['stats'], "3 of 5 on Home")
-        self.assertEqual(g.filter.item('all').text(), "All 20")
-        self.assertEqual(g.filter.item('on').text(), "On Home 16")
+        self.assertEqual(g.filter.item('all').text(), f"All {len(SPECS)}")
+        self.assertEqual(g.filter.item('on').text(), f"On Home {len(SPECS) - 4}")
         self.assertEqual(g.filter.item('off').text(), "Not added 4")
         self.assertTrue(g.tile('week').tick.isVisibleTo(g.tile('week')))
         self.assertFalse(g.tile('heatmap').tick.isVisibleTo(g.tile('heatmap')))
@@ -219,7 +219,7 @@ class Gallery(unittest.TestCase):
         self.assertEqual(vis(), set())
         self.assertTrue(g.empty.isVisibleTo(g))
         g.search.setText("")
-        self.assertEqual(len(vis()), 20)
+        self.assertEqual(len(vis()), len(SPECS))
 
     def test_merged_note_shown(self):
         g = self.g

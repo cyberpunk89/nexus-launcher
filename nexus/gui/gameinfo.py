@@ -3,6 +3,8 @@
 import html
 from datetime import datetime
 
+from nexus.dupes import is_installed  # noqa: F401  (the duplicate rule's own)
+
 from .fmt import steam_install_text
 from .theme import is_light, P
 
@@ -80,10 +82,6 @@ def compat_facts(tips: dict) -> tuple[list[tuple[str, str | None, bool]], str]:
 # --------------------------------------------------------------------------
 # Game menu — the one place every per-game action lives (⋮ and right-click)
 # --------------------------------------------------------------------------
-
-def is_installed(g: dict) -> bool:
-    return g.get('installed', True) is not False
-
 
 def install_fraction(g: dict) -> float | None:
     """How far Steam is with a download (None: unknown or not downloading)."""

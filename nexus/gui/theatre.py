@@ -1,9 +1,10 @@
 """Theatre mode: full screen, controller first, for the TV."""
 
 import random
-import re
 from datetime import date, datetime
 from typing import NamedTuple
+
+from nexus.dupes import SEARCH_JUNK as _SEARCH_JUNK, norm as _search_norm  # noqa: F401
 
 from PyQt6.QtCore import (pyqtSignal, QEvent, QObject, QPoint, QRectF, Qt, QTimer, QUrl,
     QVariantAnimation)
@@ -13,7 +14,8 @@ from PyQt6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout, QPr
     QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from .common import alive, COLLECTION_NAMES, MAX_COLLECTION_NAME
-from .theme import build_stylesheet, collection_look, FONTS, FS, G, P, SP
+from .motion import settle_in
+from .theme import build_stylesheet, collection_look, FONTS, FS, G, MS, P, SP
 # The spotlight subclasses Home's carousel, so this one is needed up front
 # (library.py imports nothing from here).
 from .library import FollowHero
@@ -21,13 +23,6 @@ from .pipeline_view import StageTrack
 
 
 THEATRE_SCALE = 1.4
-
-
-_SEARCH_JUNK = re.compile(r"[™®©:'’\-_.,!?]+")
-
-
-def _search_norm(text: str) -> str:
-    return ' '.join(_SEARCH_JUNK.sub(' ', (text or '').lower()).split())
 
 
 def search_games(games: list[dict], query: str, limit: int = 18) -> list[dict]:
@@ -748,6 +743,7 @@ class TheatreView(QWidget):
         self.crumb.hide()
         top.addWidget(self.crumb)
         self.tabs = SegmentedControl('underline', 56)
+        self.tabs.move_ms = MS['theatre_tab']   # the underline leads, the page follows
         self.tabs.add('home', "Home")
         self.tabs.add('library', "Library")
         self.tabs.add('discover', "Discover")
@@ -1722,14 +1718,24 @@ class TheatreView(QWidget):
         if cur is None and prev is None:
             return
         pt = QPainter(self)
+        pt.setOpacity(self.art_alpha)
         y = -self.home.verticalScrollBar().value()
         if prev is not None and h._fade < 1.0:
             pt.drawPixmap(0, y, self._masked(prev, w, ht))
         if cur is not None:
-            pt.setOpacity(h._fade if prev is not None else 1.0)
+            pt.setOpacity(self.art_alpha * (h._fade if prev is not None else 1.0))
             pt.drawPixmap(0, y, self._masked(cur, w, ht))
             pt.setOpacity(1.0)
         pt.end()
+
+    art_alpha = 1.0               # the spotlight art's opacity (w-225: lower under an event record)
+
+    def set_art_alpha(self, a: float):
+        """Tabs with a theme event's pressed record: the spotlight art is
+        dimmed so the record behind it reads (w-225)."""
+        if a != self.art_alpha:
+            self.art_alpha = a
+            self.update()
 
     def _masked(self, frame: QPixmap, w: int, h: int) -> QPixmap:
         """The spotlight frame with its left scrim (the text side) and its
@@ -2240,7 +2246,14 @@ class TheatreView(QWidget):
                 self._ribbon_tab(key)
             return
         self._drop_category()                   # LB/RB, Home: the page is left behind
-        self.pages.setCurrentWidget(self._pages[key])
+        page, old = self._pages[key], self.pages.currentWidget()
+        self.pages.setCurrentWidget(page)
+        if old is not page and old in self._pages.values():
+            # Focus-led: the underline glides (tabs.move_ms) and the page
+            # follows a beat later from the side it was asked for.
+            keys = list(self._pages)
+            d = 1 if keys.index(key) > list(self._pages.values()).index(old) else -1
+            settle_in(page, MS['theatre_tab'], (12 * d, 0), MS['theatre_lag'])
         if key == 'discover':
             self.discover_shown.emit()
         self._sync_art()

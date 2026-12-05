@@ -451,6 +451,8 @@ def build_parser() -> argparse.ArgumentParser:
     g2.add_argument('--owned', action='store_true',
                     help='With --library: also games you own but have not installed '
                          '(Steam via Game-db, Epic/GOG via Heroic)')
+    g2.add_argument('--every-copy', action='store_true', dest='every_copy',
+                    help=argparse.SUPPRESS)          # the window: its own duplicate setting
     g2.add_argument('--running', action='store_true',
                     help='Internal (used by the app): which library games are running right now')
     g2.add_argument('--open-url', metavar='URL', dest='open_url',
@@ -1167,7 +1169,8 @@ COMMANDS = (
     ('cleanup_scan', lambda a, base: cmd_cleanup_scan(base, a.json)),
     ('cleanup', lambda a, base: cmd_cleanup(base, a.cleanup, a.forever, a.yes)),
     ('quarantine_restore', lambda a, base: cmd_quarantine_restore(a.quarantine_restore)),
-    ('library', lambda a, base: cmd_library(base, as_json=a.json, owned=a.owned)),
+    ('library', lambda a, base: cmd_library(base, as_json=a.json, owned=a.owned,
+                                            every_copy=a.every_copy)),
     ('running', lambda a, base: cmd_running(base, a.json)),
     ('open_url', lambda a, base: cmd_open_url(a.open_url)),
     ('update_fetch', _cmd_update_fetch),

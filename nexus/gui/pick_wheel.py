@@ -7,10 +7,10 @@ from PyQt6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
 from PyQt6.QtWidgets import QWidget
 
 from .art import anim_ms
-from .theme import FONTS, FS, P, scaled
+from .theme import FONTS, FS, MS, P, scaled
 
 SEGMENTS = 8                              # games on the wheel
-SPIN_MS = 2400                            # the spin, before the Motion setting
+SPIN_MS = MS['wheel']                           # the spin, before the Motion setting
 TURNS = 3                                 # whole turns before it settles
 
 

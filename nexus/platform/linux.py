@@ -170,6 +170,22 @@ class Proc:
         return out
 
 
+def cpu_seconds(pid: int) -> 'float | None':
+    """CPU time (user + system) a running process has used so far, from
+    /proc/<pid>/stat; None when it has ended (a zombie counts as ended)."""
+    try:
+        with open(f'/proc/{int(pid)}/stat', 'rb') as f:
+            fields = f.read().rsplit(b')', 1)[1].split()
+    except (OSError, IndexError):
+        return None
+    try:
+        if fields[0] in (b'Z', b'X'):
+            return None
+        return (int(fields[11]) + int(fields[12])) / os.sysconf('SC_CLK_TCK')
+    except (IndexError, ValueError):
+        return None
+
+
 def processes():
     try:
         with os.scandir('/proc') as it:

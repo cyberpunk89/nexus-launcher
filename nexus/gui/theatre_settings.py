@@ -16,7 +16,8 @@ from PyQt6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QVBoxLayout, QWidg
 
 from .actions import ActionSheet
 from .common import ATTRACT_MINUTES, THEATRE_STARTS, VOLUME_STEPS
-from .theme import G, LOOK, P, SP, THEMES
+from nexus import events
+from .theme import EVENT, G, LOOK, P, SP, THEMES
 
 SWITCH = ((False, "Off"), (True, "On"))
 
@@ -198,6 +199,7 @@ class TheatreSettings(ActionSheet):
         self.panel.setFixedWidth(sc(620))
         self.title.setText("Settings")
         self.sub.setText("Changes are saved as you make them.")
+        self._scale = scale
         self.rows_by_key: dict[str, CouchRow] = {}
         self._last: str | None = None            # the row used last (this session)
         self.sound_problem = ''                  # why sounds can't play (w-73), for the help line
@@ -213,6 +215,12 @@ class TheatreSettings(ActionSheet):
             row.focused.connect(self._row_focused)
             self.rows.addWidget(row)
             self.rows_by_key[key] = row
+        self.events_cat = None                   # None: the bundled events (tests swap it)
+        self.event_help: dict[str, str] = {}
+        self.event_box = QVBoxLayout()           # the worn event's rows, rebuilt on open
+        self.event_box.setContentsMargins(0, 0, 0, 0)
+        self.event_box.setSpacing(0)
+        self.rows.addLayout(self.event_box)
         self.rows.addStretch()
         self.help = label("", "CouchHelp", wrap=True)
         lay = self.panel.layout()
@@ -238,10 +246,46 @@ class TheatreSettings(ActionSheet):
             focus_and_reveal(t)
 
     def sync(self, controls: dict, appearance: dict):
-        """The rows' values from the prefs (no `changed`)."""
+        """The rows' values from the prefs (no `changed`). The Event group is
+        rebuilt: only while an event Look is worn, one row per knob the event
+        lists (theme.EVENT, kept by MainWindow._sync_event)."""
+        self._build_event_rows()
         for key, row in self.rows_by_key.items():
-            row.set_value((appearance if key in APPEARANCE_KEYS else controls).get(key))
+            if key.startswith('event.'):
+                row.set_value(EVENT['knobs'].get(key[6:]))
+            else:
+                row.set_value((appearance if key in APPEARANCE_KEYS else controls).get(key))
         self._sync_volume()
+
+    def _build_event_rows(self):
+        from .event_panel import panel_rows
+        from . import seasons
+        for key in [k for k in self.rows_by_key if k.startswith('event.')]:
+            del self.rows_by_key[key]
+        self.event_help.clear()
+        if self._last and self._last.startswith('event.'):
+            self._last = None
+        while self.event_box.count():
+            w = self.event_box.takeAt(0).widget()
+            if w is not None:
+                w.hide()
+                w.deleteLater()
+        cat = self.events_cat if self.events_cat is not None else seasons.SEASONS
+        ev = next((e for e in cat if e.key == EVENT['key']), None)
+        rows = panel_rows(ev, EVENT['knobs']) if ev is not None else []
+        if not rows:
+            return
+        scale = self._scale
+        self.event_box.addSpacing(int(SP['2'] * scale))
+        self.event_box.addWidget(label(f"EVENT \u00b7 {ev.name.upper()}", "SheetSection"))
+        for r in rows:
+            row = CouchRow(f'event.{r.key}', r.title, SWITCH if r.switch else r.choices, scale)
+            row.stepped.connect(self._stepped)
+            row.focused.connect(self._row_focused)
+            row.setEnabled(r.enabled)
+            self.event_box.addWidget(row)
+            self.rows_by_key[row.key] = row
+            self.event_help[row.key] = r.help
 
     def _sync_volume(self):
         """Volume is greyed while sounds are off, the Ribbon's background
@@ -259,7 +303,7 @@ class TheatreSettings(ActionSheet):
     def _row_focused(self, row: CouchRow):
         self._last = row.key
         sound = row.key in ('sounds', 'volume') and self.sound_problem
-        self.help.setText(sound or HELP.get(row.key, ''))
+        self.help.setText(sound or HELP.get(row.key) or self.event_help.get(row.key, ''))
 
     def _all(self):
         self.close_sheet(restore=False)

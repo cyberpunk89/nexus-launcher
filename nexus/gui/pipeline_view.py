@@ -20,7 +20,7 @@ from nexus import pipeline
 
 from . import art
 from .fmt import fmt_bytes, fmt_eta
-from .theme import _mix, FONTS, FS, G, GRAD, P, PILL_H, R, scaled, SP
+from .theme import _mix, FONTS, FS, G, GRAD, MS, P, PILL_H, R, scaled, SP
 
 LABELS = {'download': "Download", 'verify': "Verify", 'install': "Install", 'finish': "Finish",
           'prepare': "Prepare"}
@@ -233,12 +233,12 @@ class StageTrack(QWidget):
         new = {t.get('stage'): float(t.get('frac') or 0) for t in track}
         old = dict(self._shown)
         self.track = track
-        moving = art.anim_ms(450) > 0 and old and any(
+        moving = art.anim_ms(MS['progress']) > 0 and old and any(
             new.get(k, 0) > old.get(k, 0) for k in new)
         if moving:
             self._from, self._to = old, new
             self._anim.stop()
-            self._anim.setDuration(art.anim_ms(450))
+            self._anim.setDuration(art.anim_ms(MS['progress']))
             self._anim.start()
         else:
             self._anim.stop()

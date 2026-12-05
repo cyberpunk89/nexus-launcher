@@ -14,6 +14,7 @@ except ImportError:             # run as tests.<module>
     from tests.test_gui_layout import nx, flush_deletes
 from tests.patching import set_gui  # noqa: E402
 
+from nexus import events as events_mod  # noqa: E402
 from nexus.gui import seasons  # noqa: E402
 from nexus.gui.theme import APPEARANCE_DEFAULT, normalize_appearance, PRESETS  # noqa: E402
 
@@ -153,6 +154,100 @@ class Restore(unittest.TestCase):
 
 
 @unittest.skipIf(nx is None, "PyQt6 not installed")
+class Worn(unittest.TestCase):
+    """seasons.worn: the event is active while one of its Looks is worn."""
+    FEST_AP = {**APPEARANCE_DEFAULT, **FESTIVE}
+
+    def test_festive_look_is_worn(self):
+        ev, knobs = seasons.worn(self.FEST_AP, seasons.events.clean_events(None))
+        self.assertEqual(ev.key, 'festive')
+        self.assertEqual(set(knobs), set(seasons.events.KNOBS))
+        other = seasons.SEASONS[0].looks[1]                 # Frost, the second Look
+        frost = {**APPEARANCE_DEFAULT, **seasons.look_part(normalize_appearance(other))}
+        self.assertEqual(seasons.worn(frost, seasons.events.clean_events(None))[0].key, 'festive')
+
+    def test_user_knob_wins(self):
+        cat = (seasons.events.Event('k', "K", (1, 1), (1, 2), seasons.SEASONS[0].looks,
+                                    knobs={'background': 'snow', 'logo': 'seal'}),)
+        block = seasons.events.clean_events(None)
+        block['by_key']['k'] = {'offered': None, 'tried': False, 'knobs': {'logo': 'vertical',
+                                                                           'background': 'lasers'}}
+        _, knobs = seasons.worn(self.FEST_AP, block, cat)
+        self.assertEqual((knobs['logo'], knobs['background']), ('vertical', 'snow'))
+
+    def test_own_look_is_none(self):
+        self.assertIsNone(seasons.worn(normalize_appearance({}), seasons.events.clean_events(None)))
+        self.assertIsNone(seasons.worn(self.FEST_AP, seasons.events.clean_events(None), ()))
+        # the old Festive-only `season` block shape works too
+        self.assertEqual(seasons.worn(self.FEST_AP, EMPTY)[0].key, 'festive')
+
+    def test_snow_or_glow_changed_is_still_worn(self):
+        block = seasons.events.clean_events(None)
+        for extra in ({'snow': not self.FEST_AP['snow']}, {'glow': 'off'}, {'glow': 'subtle'}):
+            ap = {**self.FEST_AP, **extra}
+            self.assertEqual(seasons.worn(ap, block)[0].key, 'festive', extra)
+        self.assertIsNone(seasons.worn({**self.FEST_AP, 'accent': 'teal'}, block))
+
+
+class Sections(unittest.TestCase):
+    """w-226: the Special events cards by state."""
+    FIX = events_mod.catalogue(os.path.join(os.path.dirname(__file__), 'fixtures', 'events'))
+    CAT = seasons.SEASONS + FIX
+
+    def keys(self, today, state):
+        return [s.key for s, _l, _o in seasons.event_sections(self.CAT, EMPTY, today)[state]]
+
+    def test_now_coming_past(self):
+        self.assertEqual(self.keys(date(2026, 12, 5), 'now'), ['festive'])
+        self.assertEqual(self.keys(date(2026, 12, 5), 'coming'), ['showtime-test'])
+        self.assertEqual(self.keys(date(2027, 3, 1), 'past'), ['showtime-test'])
+        self.assertEqual(self.keys(date(2027, 3, 1), 'coming'), ['festive'])   # every year
+        self.assertEqual(self.keys(date(2027, 2, 12), 'now'), ['showtime-test'])
+
+    def test_coming_is_a_teaser_with_name_and_date(self):
+        got = seasons.event_sections(self.CAT, EMPTY, date(2026, 12, 20))
+        (ev, line, can_open), = got['coming']
+        self.assertEqual((ev.name, line, can_open), ("Showtime Test", "Opens 10 Feb 2027", False))
+        self.assertTrue(got['now'][0][2])
+        self.assertEqual(got['now'][0][1], "Until 6 January")
+
+    def test_past_offers_its_look_and_dates(self):
+        (ev, line, can_open), = seasons.event_sections(
+            self.CAT, EMPTY, date(2027, 3, 1))['past']
+        self.assertTrue(can_open)
+        self.assertEqual(line, "Ran 10 Feb to 24 Feb 2027")
+        self.assertEqual(seasons.dates_text(seasons.SEASONS[0], date(2026, 12, 5)),
+                         "1 Dec to 6 Jan")
+
+    def test_coming_is_in_date_order(self):
+        early = events_mod.Event('early', "Early", date(2027, 1, 5), date(2027, 1, 9),
+                                 seasons.SEASONS[0].looks)
+        got = seasons.event_sections(self.FIX + (early,), EMPTY, date(2026, 12, 20))['coming']
+        self.assertEqual([e.key for e, _l, _o in got], ['early', 'showtime-test'])
+
+
+class Back(unittest.TestCase):
+    def test_back_restores_the_own_look_and_clears_the_borrow(self):
+        s = seasons.SEASONS[0]
+        block = seasons.after_try(seasons.events.clean_events(None),
+                                  normalize_appearance({}), s, date(2026, 12, 3))
+        self.assertTrue(seasons.can_go_back(block, 'festive'))
+        self.assertFalse(seasons.can_go_back(block, 'other'))
+        worn = {**normalize_appearance({}), **FESTIVE, 'scale': 1.25}
+        new, ap = seasons.back_to_mine(block, worn)
+        self.assertIsNone(new['borrowed'])
+        self.assertEqual(seasons.look_part(ap), OWN)
+        self.assertEqual(ap['scale'], 1.25)                  # only the Look part goes back
+
+    def test_nothing_borrowed_is_none_and_old_shape_works(self):
+        block = seasons.events.clean_events(None)
+        self.assertEqual(seasons.back_to_mine(block, {}), (block, None))
+        old = {'offered': 2026, 'restore': OWN, 'applied': FESTIVE}
+        new, ap = seasons.back_to_mine(old, {**normalize_appearance({}), **FESTIVE})
+        self.assertEqual(new, {'offered': 2026, 'restore': None, 'applied': None})
+        self.assertEqual(seasons.look_part(ap), OWN)
+
+
 class Window(unittest.TestCase):
     """The offer in the real window, offscreen: once, and Try it restyles once."""
 

@@ -1,0 +1,237 @@
+"""The Customise panel and the event page (w-226, Settings › Special events).
+
+One pure table (`panel_rows`) says which rows an event gets: only the knobs
+its data file lists, with one set of labels. The desktop panel (`EventPanel`,
+SegmentedControl and Switch rows) and Theatre's Event group (CouchRows) both
+draw from it, and a change goes out as `changed(key, value)` for
+MainWindow.set_event_knobs: no restyle.
+
+`EventPage` is the page behind a card or the Looks row's "Customise ›": the
+Looks as colour chips, the dates, what the event changes, the action (Try it
+or Use this look; Using it with Back to my look) and the panel."""
+
+from dataclasses import dataclass
+
+from PyQt6.QtCore import pyqtSignal, QRectF, Qt
+from PyQt6.QtGui import QColor, QPainter
+from PyQt6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
+
+from nexus import events
+
+from .settings import SegmentedControl, SettingRow, SettingsSection, Switch
+from .theme import G, P, SP, THEMES
+from .widgets import label
+
+SWITCH = ((False, "Off"), (True, "On"))
+
+# knob: (title, help, {value: text}); bool knobs are switches.
+LABELS = {
+    'background': ("Background", "What is drawn behind Home and Theatre.",
+                   {'none': "None", 'snow': "Snow", 'grain': "Grain", 'dots': "Dots",
+                    'tint': "Tint"}),
+    'background_strength': ("Background strength", "How strong the background is.",
+                            {'off': "Off", 'subtle': "Subtle", 'full': "Full"}),
+    'cover_screen': ("Cover screen", "A fine screen over game covers, so they match.",
+                     {'off': "Off", 'subtle': "Subtle"}),
+    'home_widget': ("Home widget", "What the event adds to Home.",
+                    {'none': "None", 'advent': "Advent", 'countdown': "Countdown"}),
+    'theatre_bg': ("Theatre background", "What Theatre shows behind the games.",
+                   {'none': "None", 'record': "Record"}),
+    'play_ticket': ("Ticket Play button", "Play (and Buy) drawn as a ticket.", None),
+    'jp_accents': ("Japanese accents", "A few headings with Japanese lettering.", None),
+    'logo': ("Logo", "How the Nexus wordmark is drawn.",
+             {'default': "Default", 'vertical': "Vertical", 'seal': "Seal"}),
+    'sounds': ("Event sounds", "Sounds that belong to the event.", None),
+    'confetti': ("Confetti", "A burst when you start a game.", None),
+}
+STRENGTH_ON = ('grain', 'dots', 'tint')
+
+
+@dataclass(frozen=True)
+class PanelRow:
+    key: str                  # the knob
+    title: str
+    help: str
+    choices: tuple            # (value, text)
+    value: object
+    switch: bool
+    enabled: bool = True
+
+
+def panel_rows(ev, knobs: dict) -> list[PanelRow]:
+    """A row per knob the event lists, in KNOBS order, valued from `knobs`
+    (resolve_knobs). The strength row is greyed unless the background is a
+    texture."""
+    out = []
+    for k, spec in events.KNOBS.items():
+        if k not in ev.knobs or k not in LABELS:
+            continue
+        title, help_, texts = LABELS[k]
+        choices = SWITCH if texts is None else tuple((v, texts.get(v, str(v))) for v in spec[1])
+        value = knobs.get(k, spec[0])
+        out.append(PanelRow(k, title, help_, choices, value, texts is None,
+                            k != 'background_strength' or knobs.get('background') in STRENGTH_ON))
+    return out
+
+
+def what_it_changes(ev, knobs: dict) -> str:
+    """One plain line: the Looks and the knobs that are on."""
+    parts = [f"Looks: {', '.join(lk['name'] for lk in ev.looks)}"]
+    parts += [f"{r.title}: {dict(r.choices)[r.value]}" for r in panel_rows(ev, knobs)
+              if r.value not in (False, 'none', 'off', 'default')]
+    return ". ".join(parts) + "."
+
+
+class Chip(QWidget):
+    """A Look as colour chips: base, text, accent and partner."""
+
+    def __init__(self, look: dict):
+        super().__init__()
+        t = look['theme']
+        pal = THEMES.get(t, ('', {}))[1]
+        self.colours = [pal.get('base', '#000000'), pal.get('text', '#ffffff'),
+                        look['accent'], look['partner']]
+        self.setFixedSize(112, 40)
+        self.setToolTip(look['name'])
+
+    def paintEvent(self, ev):
+        pt = QPainter(self)
+        pt.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pt.setPen(Qt.PenStyle.NoPen)
+        w = self.width() / len(self.colours)
+        for i, c in enumerate(self.colours):
+            pt.setBrush(QColor(c))
+            pt.drawRect(QRectF(i * w, 0, w + 1, self.height()))
+        pt.end()
+
+
+class EventPanel(SettingsSection):
+    """The shared Customise panel: rows from panel_rows. A change emits
+    changed(knob, value); `load` shows values without emitting."""
+    changed = pyqtSignal(str, object)
+
+    def __init__(self):
+        super().__init__('customise', "Customise", 'customise',
+                         "Your own choices for this event. They save as you click.")
+        self.ev = None
+        self.controls: dict[str, object] = {}
+        self.row_for: dict[str, SettingRow] = {}
+        self._loading = False
+
+    def load(self, ev, knobs: dict):
+        self._loading = True
+        for row in self.rows:
+            row.hide()
+            self.body.removeWidget(row)
+            row.deleteLater()
+        self.rows.clear()
+        self.controls.clear()
+        self.row_for.clear()
+        self.ev = ev
+        for r in panel_rows(ev, knobs):
+            if r.switch:
+                ctl = Switch()
+                ctl.setChecked(bool(r.value))
+                ctl.toggled.connect(lambda on, k=r.key: self._emit(k, on))
+            else:
+                ctl = SegmentedControl('pill', 32)
+                for v, text in r.choices:
+                    ctl.add(str(v), text)
+                ctl.set_current(str(r.value), animate=False)
+                ctl.changed.connect(lambda s, k=r.key, ch=r.choices: self._emit(
+                    k, next(v for v, _t in ch if str(v) == s)))
+            ctl.setEnabled(r.enabled)
+            row = SettingRow(r.title, r.help, ctl, key=r.key)
+            self.add(row)
+            self.controls[r.key], self.row_for[r.key] = ctl, row
+        self.setVisible(bool(self.rows))
+        self._loading = False
+
+    def _emit(self, key, value):
+        if not self._loading:
+            self.changed.emit(key, value)
+
+
+def dates_line(ev, today=None) -> str:
+    from . import seasons
+    return seasons.dates_text(ev, today)
+
+
+class EventPage(QWidget):
+    """The event's page: crumb, name, dates, Looks, what it changes, the
+    action and the Customise panel. Actions go out as `act('try'|'use'|
+    'back')`; the window applies them."""
+    back = pyqtSignal()
+    act = pyqtSignal(str, str)           # (event key, 'try' | 'use' | 'back')
+    knob = pyqtSignal(str, str, object)  # (event key, knob, value)
+
+    def __init__(self):
+        super().__init__()
+        self.ev = None
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(SP['3'])
+        crumbs = QHBoxLayout()
+        crumbs.setSpacing(0)
+        self.crumb = QPushButton("Special events")
+        self.crumb.setObjectName("LaunchLinkMuted")
+        self.crumb.setToolTip("Back to Settings › Special events")
+        self.crumb.clicked.connect(self.back)
+        crumbs.addWidget(self.crumb)
+        self.crumb_tail = label("", "LaunchHint")
+        crumbs.addWidget(self.crumb_tail)
+        crumbs.addStretch(1)
+        outer.addLayout(crumbs)
+        self.title = label("", "CategoryTitle")
+        outer.addWidget(self.title)
+        self.dates = label("", "Muted", wrap=True)
+        outer.addWidget(self.dates)
+        self.chips = QHBoxLayout()
+        self.chips.setSpacing(SP['2'])
+        holder = QWidget()
+        holder.setLayout(self.chips)
+        outer.addWidget(holder)
+        self.changes = label("", "Muted", wrap=True)
+        outer.addWidget(self.changes)
+        acts = QHBoxLayout()
+        acts.setSpacing(SP['2'])
+        self.btn = QPushButton()
+        self.btn.setObjectName("Primary")
+        self.btn.clicked.connect(self._act)
+        self.btn_back = QPushButton("Back to my look")
+        self.btn_back.clicked.connect(lambda: self.act.emit(self.ev.key, 'back'))
+        self.state = label("", "Muted")
+        for w in (self.btn, self.btn_back, self.state):
+            acts.addWidget(w)
+        acts.addStretch(1)
+        outer.addLayout(acts)
+        self.panel = EventPanel()
+        self.panel.changed.connect(lambda k, v: self.knob.emit(self.ev.key, k, v))
+        outer.addWidget(self.panel)
+        outer.addStretch(1)
+        self._action = 'try'
+
+    def load(self, ev, knobs: dict, state: str, using: bool, can_back: bool, today=None):
+        """`state`: now / coming / past; `using`: one of its Looks is worn."""
+        self.ev = ev
+        self.crumb_tail.setText(f"› {ev.name}")
+        self.title.setText(ev.name)
+        self.dates.setText(dates_line(ev, today))
+        while self.chips.count():
+            w = self.chips.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+        for lk in ev.looks:
+            self.chips.addWidget(Chip(lk))
+        self.chips.addStretch(1)
+        self.changes.setText(what_it_changes(ev, knobs))
+        self._action = 'try' if state == 'now' else 'use'
+        self.btn.setText("Try it" if state == 'now' else "Use this look")
+        self.btn.setVisible(not using and state != 'coming')
+        self.state.setText("Using it" if using else "")
+        self.state.setVisible(using)
+        self.btn_back.setVisible(using and can_back)
+        self.panel.load(ev, knobs)
+
+    def _act(self):
+        self.act.emit(self.ev.key, self._action)

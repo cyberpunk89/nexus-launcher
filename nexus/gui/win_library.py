@@ -780,7 +780,9 @@ class LibraryMixin:
         cli_json(self._library_args(), self._on_library)
 
     def _library_args(self):
-        return ['--library', '--json'] + (['--owned'] if self.prefs.show_owned else [])
+        # Every copy: the window applies its own "show it once" setting.
+        return (['--library', '--json', '--every-copy']
+                + (['--owned'] if self.prefs.show_owned else []))
 
     # The last scan, painted at start-up while the real one runs: the window
     # shows the library at once instead of "Loading…". Games from it can't

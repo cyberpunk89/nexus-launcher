@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLineEdit, QPushB
 from nexus.icons import COLLECTION_ICONS, ICONS
 from ..features import has
 from .common import WORDMARK_SVG
-from .theme import ACCENTS, collection_look, FONTS, FS, G, GRAD, LOOK, P, pill, SP
+from .theme import ACCENTS, collection_look, EVENT, FONTS, FS, G, GRAD, LOOK, P, pill, SP
 from .widgets import SegmentedControl
 
 
@@ -19,10 +19,22 @@ class Wordmark(QWidget):
     """"Nexus" in the dusk gradient (the accent and its partner colour, so it
     follows Settings → Appearance): the lettering from assets/wordmark.svg,
     used as a mask. `px` is the height of the old text wordmark it replaces;
-    without QtSvg (or the file) it falls back to the text in the UI font."""
+    without QtSvg (or the file) it falls back to the text in the UI font.
+
+    A worn theme event's `logo` knob (w-225, read from theme.EVENT at sync)
+    swaps the lettering for NEXUS in the event's display face and adds
+    ネクサス in its Japanese face: 'vertical' (logo C) runs it down beside
+    the lettering in the partner colour, 'seal' (logo D) cuts it out of a
+    small hanko seal in the accent. Other text keeps its font."""
 
     LETTER_H = 0.72                 # the lettering's height, as a share of px
     FLAKE_H = 0.65                  # the Festive snowflake, as a share of px (w-177)
+    EVENT_H = 1.0                   # NEXUS in the display face: its pixel size, share of px
+    KANA = 'ネクサス'
+    KANA_H = 0.42                   # 'vertical': one kana, as a share of px
+    SEAL_H = 1.3                    # 'seal': the seal's side, as a share of px
+    SEAL_TURN = -4.0                # degrees: stamped by hand
+    LOGOS = ('vertical', 'seal')
 
     def __init__(self, text="Nexus", px=20):
         super().__init__()
@@ -31,14 +43,48 @@ class Wordmark(QWidget):
         self.font_.setPixelSize(px)
         self._svg = _wordmark_renderer() if text == "Nexus" else None
         self._mask: QImage | None = None
+        self._seal: tuple | None = None         # (key, image)
         self.px = px
+        self.logo = 'default'
         self.sync()
 
     def _flake_px(self) -> int:
         return round(self.px * self.FLAKE_H)
 
+    def _kana_px(self) -> int:
+        return max(8, round(self.px * self.KANA_H))
+
+    def _seal_px(self) -> int:
+        return round(self.px * self.SEAL_H)
+
+    def _gap(self) -> int:
+        return max(3, round(self.px * 0.22))
+
+    def _event_logo(self) -> str:
+        if self.text != "Nexus" or EVENT.get('key') is None:
+            return 'default'
+        v = (EVENT.get('knobs') or {}).get('logo')
+        return v if v in self.LOGOS else 'default'
+
+    def _event_text(self) -> str:
+        return self.text.upper()
+
+    def _event_font(self) -> QFont:
+        f = QFont(FONTS.display, -1, QFont.Weight.Bold)
+        f.setPixelSize(round(self.px * self.EVENT_H))
+        f.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 104)
+        return f
+
+    def _jp_font(self, px: int) -> QFont:
+        f = QFont(FONTS.jp, -1, QFont.Weight.Bold)
+        f.setPixelSize(px)
+        return f
+
     def _lettering_size(self) -> tuple[int, int]:
-        """The lettering's own box (without the snowflake)."""
+        """The lettering's own box (without the snowflake, kana or seal)."""
+        if self.logo != 'default':
+            fm = QFontMetrics(self._event_font())
+            return fm.horizontalAdvance(self._event_text()) + 4, fm.height() + 4
         if self._svg is not None:
             vb = self._svg.viewBoxF()
             h = round(self.px * self.LETTER_H)
@@ -48,9 +94,19 @@ class Wordmark(QWidget):
 
     def sync(self):
         """Size for the look: Festive and Frost (snowfall on) add a small
-        snowflake after the lettering (w-177), still, whatever the gate says."""
+        snowflake after the lettering (w-177), still, whatever the gate says;
+        a worn event's logo knob adds its kana or seal (w-225)."""
+        self.logo = self._event_logo()
         w, h = self._lettering_size()
-        if LOOK['snow']:
+        if self.logo == 'vertical':
+            k = self._kana_px()
+            w += self._gap() + k + 2
+            h = max(h, len(self.KANA) * k + 4)
+        elif self.logo == 'seal':
+            sp = self._seal_px()
+            w += self._gap() + sp + 4
+            h = max(h, sp + 4)
+        elif LOOK['snow']:
             w += self._flake_px() - 2
         if self.size() != QSize(w, h):
             self.setFixedSize(w, h)
@@ -74,15 +130,54 @@ class Wordmark(QWidget):
             self._mask = img
         return self._mask
 
+    def _seal_image(self) -> QImage:
+        """The hanko: a rounded square in the accent, ネクサス cut out of it
+        in two columns read right to left (ネク, then サス), inside a cut
+        border. Kept for its size, colour and screen."""
+        sp, dpr = self._seal_px(), max(1.0, self.devicePixelRatioF())
+        key = (sp, P['accent'], dpr, FONTS.jp)
+        if self._seal is not None and self._seal[0] == key:
+            return self._seal[1]
+        n = round(sp * dpr)
+        img = QImage(n, n, QImage.Format.Format_ARGB32_Premultiplied)
+        img.fill(Qt.GlobalColor.transparent)
+        img.setDevicePixelRatio(dpr)
+        pt = QPainter(img)
+        pt.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pt.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        r = QRectF(0, 0, sp, sp)
+        pt.setPen(Qt.PenStyle.NoPen)
+        pt.setBrush(QColor(P['accent']))
+        pt.drawRoundedRect(r, sp * 0.12, sp * 0.12)
+        pt.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut)
+        pen = QPen(QColor(0, 0, 0))
+        pen.setWidthF(max(1.0, sp * 0.045))
+        pt.setPen(pen)
+        pt.setBrush(Qt.BrushStyle.NoBrush)
+        inset = sp * 0.09
+        pt.drawRoundedRect(r.adjusted(inset, inset, -inset, -inset), sp * 0.07, sp * 0.07)
+        pt.setFont(self._jp_font(max(6, round(sp * 0.36))))
+        half, top = (sp - 2 * inset) / 2, inset + sp * 0.02
+        for col, chars in enumerate((self.KANA[:2], self.KANA[2:])):     # right column first
+            x = sp - inset - (col + 1) * half
+            for row, ch in enumerate(chars):
+                pt.drawText(QRectF(x, top + row * half * 0.98, half, half * 0.98),
+                            Qt.AlignmentFlag.AlignCenter, ch)
+        pt.end()
+        self._seal = (key, img)
+        return img
+
     def paintEvent(self, ev):
-        lw = self._lettering_size()[0]
+        lw, lh = self._lettering_size()
         g = QLinearGradient(0.0, 0.0, float(lw), 0.0)
         a, b = (QColor(c) for c in GRAD['dusk'])
         g.setColorAt(0.0, a)
         g.setColorAt(1.0, b)
         pt = QPainter(self)
         pt.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if self._svg is not None:
+        if self.logo != 'default':
+            self._paint_event_logo(pt, g, lw, lh, b)
+        elif self._svg is not None:
             img = QImage(self._letters())
             ip = QPainter(img)
             ip.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
@@ -94,7 +189,7 @@ class Wordmark(QWidget):
             fm = QFontMetrics(self.font_)
             path.addText(QPointF(2.0, float(fm.ascent() + 2)), self.font_, self.text)
             pt.fillPath(path, QBrush(g))
-        if LOOK['snow']:
+        if LOOK['snow'] and self.logo == 'default':
             f = QFont(FONTS.icon)
             f.setPixelSize(self._flake_px())
             pt.setFont(f)
@@ -102,6 +197,33 @@ class Wordmark(QWidget):
             pt.drawText(QRectF(lw - 2.0, 0.0, self._flake_px() + 2.0, self.height() * 0.6),
                         Qt.AlignmentFlag.AlignCenter, ICONS['snowflake'])
         pt.end()
+
+    def _paint_event_logo(self, pt: QPainter, g: QLinearGradient, lw: int, lh: int,
+                          partner: QColor):
+        """NEXUS in the display face, centred on the widget's height, then
+        the kana column (C) or the seal (D)."""
+        f = self._event_font()
+        fm = QFontMetrics(f)
+        path = QPainterPath()
+        base = (self.height() - fm.height()) / 2 + fm.ascent()
+        path.addText(QPointF(2.0, base), f, self._event_text())
+        pt.fillPath(path, QBrush(g))
+        x = lw + self._gap()
+        if self.logo == 'vertical':
+            k = self._kana_px()
+            pt.setFont(self._jp_font(k))
+            pt.setPen(partner)
+            y0 = (self.height() - len(self.KANA) * k) / 2
+            for i, ch in enumerate(self.KANA):
+                pt.drawText(QRectF(x, y0 + i * k, k + 2, k), Qt.AlignmentFlag.AlignCenter, ch)
+        else:
+            sp = self._seal_px()
+            pt.save()
+            pt.translate(x + sp / 2 + 1, self.height() / 2)
+            pt.rotate(self.SEAL_TURN)
+            pt.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            pt.drawImage(QPointF(-sp / 2, -sp / 2), self._seal_image())
+            pt.restore()
 
 
 _WORDMARK = []

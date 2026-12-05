@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import QWidget
 
 from .ribbon_model import (clamp, column, columns, crumbs, current, find, nav, rail_pos,
                            resolve, RibbonState, steps_in_place)
-from .theme import ACCENTS, FONTS, FS, G, GRAD, LOOK, P, R
+from .theme import ACCENTS, FONTS, FS, G, GRAD, LOOK, MS, P, R
 
 
 # ---- the background's ribbon ----
@@ -352,7 +352,7 @@ class RibbonView(QWidget):
     moved = pyqtSignal(int)                      # a move happened: +1 right/down, -1 left/up
     category_changed = pyqtSignal(str)
     stepped = pyqtSignal(object, int)            # Item, -1 / +1: Left/Right in a settings group (w-145)
-    MOVE_MS = 166
+    MOVE_MS = MS['ribbon']
     PAINT_BEFORE, PAINT_AFTER = 2, 7             # items painted around the focused one
     PREFETCH = 3                                 # art decoded ahead either side
 

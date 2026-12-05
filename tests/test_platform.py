@@ -140,6 +140,27 @@ class Processes(unittest.TestCase):
                       {Path(sys.executable).resolve(),
                        Path(getattr(sys, '_base_executable', sys.executable)).resolve()})
 
+    def test_cpu_seconds_grow_while_working(self):
+        """w-235: how the uninstall wait tells a stuck uninstaller from a
+        busy one."""
+        before = platform.cpu_seconds(os.getpid())
+        self.assertIsInstance(before, float)
+        end = time.process_time() + 0.3
+        while time.process_time() < end:
+            pass
+        self.assertGreater(platform.cpu_seconds(os.getpid()), before)
+
+    def test_cpu_seconds_of_a_finished_process_is_none(self):
+        proc = subprocess.Popen([sys.executable, '-c', 'pass'])
+        proc.wait()
+        self.assertIsNone(platform.cpu_seconds(proc.pid))
+
+    def test_reg_delete_command(self):
+        exe, *args = platform.reg_delete_command(r'SOFTWARE\WOW6432Node\GOG.com\Games\1')
+        self.assertTrue(exe.lower().endswith(r'\system32\reg.exe'), exe)
+        self.assertEqual(args, ['delete', r'HKLM\SOFTWARE\WOW6432Node\GOG.com\Games\1', '/f',
+                                '/reg:64'])
+
     def test_a_name_scan_stays_cheap(self):
         # gui/config.steam_running runs this every few seconds on the GUI
         # thread: names only, no cmdline/exe reads. A few ms on a desktop;

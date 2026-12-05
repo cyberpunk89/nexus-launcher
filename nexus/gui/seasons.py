@@ -65,6 +65,27 @@ def season_look(s: Event) -> dict:
     return look_part(normalize_appearance(s.looks[0]))
 
 
+def worn(appearance: dict, block: dict, seasons=SEASONS) -> tuple[Event, dict] | None:
+    """(the event, its knobs) while one of the event's Looks is worn, whatever
+    the date; None for the user's own look. Knobs: the event's, then the
+    user's own values saved for it (events.resolve_knobs)."""
+    block = _in(block)[0]
+    mine = _identity(normalize_appearance(appearance))
+    for s in seasons:
+        if any(mine == _identity(normalize_appearance(lk)) for lk in s.looks):
+            return s, events.resolve_knobs(s, _entry(block, s)['knobs'])
+    return None
+
+
+WORN_KEYS = ('theme', 'accent', 'partner', 'corners')
+
+
+def _identity(appearance: dict) -> dict:
+    """What makes a Look that Look for worn(): snow and glow may be changed
+    while it is worn (look_part stays whole for restore and offers)."""
+    return {k: appearance[k] for k in WORN_KEYS}
+
+
 def _in(block: dict) -> tuple[dict, bool]:
     """(the `events` block, whether `block` was the old `season` shape)."""
     if 'by_key' in block:
@@ -179,3 +200,63 @@ def settle_prefs(prefs, today: date, seasons=SEASONS) -> str | None:
         return None
     s = _event(key, seasons)
     return restored_text(s) if s else "Your own look is back."
+
+
+# --- Settings › Special events (w-226) ---------------------------------------
+
+_MON = tuple(m[:3] for m in events.MONTHS)
+
+
+def _day(d: date, year: bool = False) -> str:
+    return f"{d.day} {_MON[d.month - 1]}" + (f" {d.year}" if year else "")
+
+
+def _span(s: Event, today: date) -> tuple[date, date]:
+    """(first, last day) of the window `today` is in, or of the next one."""
+    if not s.recurring:
+        return s.start, s.end
+    wid = window_id(s, today)
+    first = events._on(wid, s.start)
+    return first, events.window_end(s, today)
+
+
+def dates_text(s: Event, today: date | None = None) -> str:
+    """"1 Dec to 6 Jan" (every year) or "10 Feb to 24 Feb 2027" (fixed)."""
+    first, last = _span(s, today or date.today())
+    return f"{_day(first)} to {_day(last, not s.recurring)}"
+
+
+def event_sections(evs, block: dict, today: date) -> dict:
+    """The cards of Settings › Special events: {'now', 'coming', 'past'} to
+    lists of (event, line, can_open). A coming event is a teaser (its name
+    and date, nothing opens); a past one offers "Use this look"."""
+    out = {'now': [], 'coming': [], 'past': []}
+    for s in evs:
+        st = status(s, today)
+        first, last = _span(s, today)
+        if st == 'now':
+            line = f"Until {end_text(s)}"
+        elif st == 'coming':
+            line = f"Opens {_day(first, not s.recurring)}"
+        else:
+            line = f"Ran {dates_text(s, today)}"
+        out[st].append((s, line, st != 'coming'))
+    out['coming'].sort(key=lambda t: _span(t[0], today)[0])
+    return out
+
+
+def can_go_back(block: dict, key: str | None = None) -> bool:
+    b = _in(block)[0]['borrowed']
+    return bool(b) and (key is None or b['key'] == key)
+
+
+def back_to_mine(block: dict, appearance: dict) -> tuple[dict, dict | None]:
+    """(the new block, the appearance to go back to). The borrowed look is
+    dropped; the user's own look comes back whatever they changed since. With
+    nothing borrowed the answer is (block, None)."""
+    events_block, legacy = _in(block)
+    b = events_block['borrowed']
+    if not b:
+        return block, None
+    ap = {**normalize_appearance(appearance), **b['restore']}
+    return _out({**events_block, 'borrowed': None}, legacy), normalize_appearance(ap)

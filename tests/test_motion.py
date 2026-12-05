@@ -76,11 +76,21 @@ class Level(unittest.TestCase):
 
 @unittest.skipIf(nx is None, 'PyQt6 missing')
 class Tokens(unittest.TestCase):
-    def test_every_token_under_300ms(self):
-        self.assertEqual(set(MS), {'fast', 'base', 'slow', 'page', 'press', 'exit'})
-        for k, v in MS.items():
+    QUICK = {'fast', 'base', 'slow', 'press', 'exit'}     # popups, toast, focus, Play: 1x
+
+    def test_quick_tokens_stay_under_300ms(self):
+        self.assertLessEqual(self.QUICK, set(MS))
+        for k in self.QUICK:
             with self.subTest(token=k):
-                self.assertLess(v, 300)
+                self.assertLess(MS[k], 300)
+
+    def test_calm_set_is_the_picked_one(self):
+        # The Motion Lab picks (2026-12-05): 4x for big switches, 2x for most others.
+        self.assertEqual({k: MS[k] for k in set(MS) - self.QUICK}, {
+            'page': 480, 'theatre_tab': 640, 'theatre_lag': 160, 'switch': 480, 'segment': 360,
+            'hover': 480, 'tile_press': 280, 'tile_release': 400, 'shelf': 640, 'hero': 900,
+            'ribbon': 664, 'details': 520, 'tint': 1600, 'progress': 900, 'wheel': 4800,
+            'ticket': 220, 'record': 300})     # event kit (w-224/w-225): the spec's own timings
 
 
 if nx is not None:
@@ -343,7 +353,7 @@ class SwitchSlide(unittest.TestCase):
             anim = sw.findChild(QPropertyAnimation, 'motion:t')
             self.assertIsNotNone(anim)
             self.assertEqual(anim.endValue(), 1.0)
-            self.assertEqual(anim.duration(), MS['fast'])
+            self.assertEqual(anim.duration(), MS['switch'])
             self.assertTrue(sw.isChecked())
             sw.setChecked(False)                        # snaps and stops a running slide
             self.assertEqual(sw.t, 0.0)

@@ -138,6 +138,26 @@ class Dates(unittest.TestCase):
 
 
 
+class Parse(unittest.TestCase):
+    """Optional appid and release on an event file (w-223..w-226 kit)."""
+
+    def test_appid_and_release_optional(self):
+        ev = one(event_toml())
+        self.assertEqual((ev.appid, ev.release), (None, None))
+        ev = one(event_toml(extra='appid = 2345\nrelease = 2027-02-12'))
+        self.assertEqual((ev.appid, ev.release), (2345, date(2027, 2, 12)))
+
+    def test_bad_appid_ignored_with_log(self):
+        for bad in ('appid = "12"', 'appid = true', 'appid = -3', 'appid = 1.5'):
+            with self.assertLogs('nexus.events', 'WARNING') as logs:
+                ev = one(event_toml(extra=bad))
+            self.assertIsNone(ev.appid, bad)
+            self.assertIn('e.toml', logs.output[0])
+        with self.assertLogs('nexus.events', 'WARNING'):
+            ev = one(event_toml(extra='release = "soon"'))
+        self.assertIsNone(ev.release)
+
+
 class Knobs(unittest.TestCase):
     EV = events.Event('k', "K", (1, 1), (1, 2), FIXED.looks,
                       knobs={'background': 'snow', 'confetti': True, 'logo': 'seal'})
@@ -157,6 +177,20 @@ class Knobs(unittest.TestCase):
                          ('snow', True, 'seal'))
         self.assertEqual(events.resolve_knobs(self.EV, 'junk'),
                          events.resolve_knobs(self.EV, {}))
+
+    def test_background_presets_validate(self):
+        spec = events.KNOBS['background']
+        for v in ('none', 'snow', 'grain', 'dots', 'tint'):        # only grows
+            self.assertIn(v, spec[1])
+        self.assertEqual(spec[0], 'none')
+        self.assertEqual(events.KNOBS['background_strength'], ('subtle', ('off', 'subtle', 'full')))
+        ev = one(event_toml(extra='[knobs]\nbackground = "grain"\nbackground_strength = "full"'))
+        self.assertEqual(ev.knobs, {'background': 'grain', 'background_strength': 'full'})
+        self.assertEqual(events.resolve_knobs(ev, {'background_strength': 'off'})
+                         ['background_strength'], 'off')
+        self.assertEqual(events.resolve_knobs(ev, {'background_strength': 'max'})
+                         ['background_strength'], 'full')           # unknown falls back
+        self.assertEqual(events.resolve_knobs(self.EV, {})['background_strength'], 'subtle')
 
     def test_knob_event_does_not_support_ignored(self):
         got = events.resolve_knobs(self.EV, {'sounds': True, 'cover_screen': 'subtle'})

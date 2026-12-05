@@ -42,6 +42,9 @@ processes
                                             name without .exe) .cmdline (list)
                                             .exe .ppid and .environ() (Linux
                                             only; {} on Windows). Read lazily.
+    cpu_seconds(pid) -> float | None        CPU time a running process has
+                                            used so far; None once it has ended
+                                            or can't be asked
     new_group()                             Popen kwargs: the child leads its
                                             own process group
     spawn_detached(cmd, **popen_kwargs)     start and forget: own group, stdio
@@ -85,6 +88,9 @@ running our own CLI
                                             nexus/cli/__main__.py, on Windows
 
 elevation (Windows: FitGirl's setup.exe needs admin)
+    reg_delete_command(path) -> argv        reg.exe deleting the HKLM key
+                                            `path` (64-bit view), for an
+                                            elevated batch (run_tools_elevated)
     run_elevated(exe, args, cwd=None, quiet=False, hide=False)
                                             start it through the UAC prompt;
                                             returns a Popen-like handle (pid,
@@ -216,6 +222,7 @@ file locks
 """
 
 import contextlib
+import os
 import re
 import subprocess
 import sys
@@ -253,6 +260,7 @@ reg_subkeys = _impl.reg_subkeys
 default_install_base = _impl.default_install_base
 install_base_warnings = _impl.install_base_warnings
 processes = _impl.processes
+cpu_seconds = _impl.cpu_seconds
 new_group = _impl.new_group
 kill_tree = _impl.kill_tree
 stop_process = _impl.stop_process
@@ -323,6 +331,14 @@ def edid_size_mm(blob: bytes) -> tuple[int, int] | None:
     if blob[21] and blob[22]:
         return blob[21] * 10, blob[22] * 10
     return None
+
+
+def reg_delete_command(path: str) -> list[str]:
+    """argv for reg.exe deleting HKLM\\`path` and everything under it.
+    Pure (the caller runs it elevated); the 64-bit view, so a WOW6432Node
+    path means just that."""
+    system = os.environ.get('SystemRoot', r'C:\Windows').rstrip('\\')
+    return [system + r'\System32\reg.exe', 'delete', 'HKLM\\' + path, '/f', '/reg:64']
 
 
 def spawn_detached(cmd, **kw) -> subprocess.Popen:

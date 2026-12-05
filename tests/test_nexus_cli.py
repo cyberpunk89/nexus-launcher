@@ -1328,6 +1328,22 @@ class Sandbox(unittest.TestCase):
         self.assertEqual([g['source'] for g in data['games']], ['nexus'])
         self.assertTrue(data['disks'])
 
+    def test_library_json_one_row_per_game(self):
+        """w-236: the same game from two sources is one row (the GUI's
+        mark_duplicates rule: Nexus before Steam); --every-copy, which the
+        GUI asks with, keeps them all for its own setting."""
+        apps = self.steam / 'steamapps'
+        apps.mkdir(parents=True, exist_ok=True)
+        (apps / 'appmanifest_10.acf').write_text(
+            '"AppState"\n{\n"appid" "10"\n"name" "Test Game"\n"StateFlags" "4"\n'
+            '"installdir" "TestGame"\n}\n')
+        games = json.loads(self.cli('--library', '--json').stdout)['games']
+        self.assertEqual([(g['slug'], g.get('dup_also')) for g in games],
+                         [('test-game', ['steam'])])
+        games = json.loads(self.cli('--library', '--json', '--every-copy').stdout)['games']
+        self.assertEqual(sorted(g['slug'] for g in games), ['steam-10', 'test-game'])
+        self.assertFalse(any('dup_of' in g or 'dup_also' in g for g in games))
+
     def test_library_play_time_adds_heroic_minutes(self):
         # A Nexus game added to Heroic gets Heroic's timed minutes on top of
         # its own (--launch) seconds; last played is the later of the two.

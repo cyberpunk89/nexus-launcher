@@ -18,8 +18,9 @@ from nexus.features import has
 
 from .common import alive, HOME, MAX_NOTE
 from .fmt import fmt_ago, fmt_hours, fmt_relative, fmt_size
-from .motion import flash_on_press, pulse
+from .motion import pulse
 from .theme import G, LOOK, P, pill, PILL_H, pill_qss, R, SP
+from .ticket import TicketButton
 
 
 def _hero_art(game: dict) -> str | None:
@@ -118,7 +119,10 @@ class HeroBanner(QWidget):
             st = os.stat(path) if path else None
         except OSError:
             st = None
-        key = (path, st.st_mtime_ns, st.st_size) if st else None
+        # The art carries the worn cover screen (w-223): a look change decodes
+        # it again. Logos are never screened.
+        screen = ART.screen if which == 'art' else None
+        key = (path, st.st_mtime_ns, st.st_size, screen) if st else None
         if key == self._keys[which]:
             return                              # already shown (or decoding)
         self._keys[which] = key
@@ -131,10 +135,10 @@ class HeroBanner(QWidget):
             self._RECENT[cache] = self._RECENT.pop(cache)       # most recent last
             self._set(which, self._RECENT[cache])
         elif key[2] <= self.SYNC_BYTES:
-            self._decoded(which, key, cache, fit_image(path, w, h, which == 'art'))
+            self._decoded(which, key, cache, fit_image(path, w, h, which == 'art', screen))
         else:
             self._set(which, None, pending=True)   # placeholder until it's decoded
-            in_thread(lambda: fit_image(path, w, h, which == 'art'),
+            in_thread(lambda: fit_image(path, w, h, which == 'art', screen),
                       lambda img, _e: self._decoded(which, key, cache, img))
 
     def _decoded(self, which, key, cache, img):
@@ -991,11 +995,9 @@ class DetailsPanel(QFrame):
         # ---- the one action, at the same height for every game ----
         prow = QHBoxLayout()
         prow.setSpacing(SP['2'])
-        self.btn_play = QPushButton("Play")
-        self.btn_play.setObjectName("PlayBig")
+        self.btn_play = TicketButton("Play", game=lambda: self.game)
         set_glyph_icon(self.btn_play, G['play'], 18, 'on_accent', hover_role=None)
         self.btn_play.setFixedHeight(46)
-        flash_on_press(self.btn_play)
         self.btn_play.clicked.connect(lambda: self.play.emit(self.game))
         prow.addWidget(self.btn_play, 1)
         self.btn_fav = icon_button(G['star_outline'], "Add to favourites", 46, "QuickAction",

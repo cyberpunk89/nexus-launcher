@@ -10,11 +10,12 @@ import os
 from contextlib import contextmanager
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEasingCurve, QEvent, QPropertyAnimation, QRectF, Qt, QTimer, pyqtProperty
-from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath
+from PyQt6.QtCore import (QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, QRectF,
+    QSequentialAnimationGroup, Qt, QTimer, pyqtProperty)
+from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPixmap, QRegion
 from PyQt6.QtWidgets import QWidget
 
-from .theme import EASE_OUT, LOOK, MS, R
+from .theme import EASE_OUT, LOOK, MS, P, R
 
 MOTION = os.environ.get('NEXUS_NO_MOTION') != '1'
 
@@ -110,7 +111,7 @@ class _Ghost(QWidget):
 
 
 @contextmanager
-def crossfade(host, ms: int = MS['page']):
+def crossfade(host, ms: int = MS['base']):
     """`with crossfade(host): <change state>`. The state changes at once (focus
     and the final picture are never delayed); a picture of the host from before
     fades out above it. Skipped, with no grab at all, when motion is off or the
@@ -129,6 +130,110 @@ def crossfade(host, ms: int = MS['page']):
     finally:
         if ghost is not None and not sip.isdeleted(ghost):
             ghost.start(host.geometry() if not sip.isdeleted(host) else ghost.geometry())
+
+
+def _backdrop(parent, rect: QRect) -> QPixmap:
+    """What shows behind `rect` of `parent` with no page in it: the nearest
+    ancestor marked `paints_backdrop` (the window's GradientBackground),
+    rendered without its children. A flat P['bg'] when there is none."""
+    dpr = parent.devicePixelRatioF()
+    pix = QPixmap(max(1, int(rect.width() * dpr)), max(1, int(rect.height() * dpr)))
+    pix.setDevicePixelRatio(dpr)
+    pix.fill(QColor(P['bg']))
+    w = parent
+    while w is not None and not getattr(w, 'paints_backdrop', False):
+        w = w.parentWidget()
+    if w is not None:
+        top_left = parent.mapTo(w, rect.topLeft())
+        w.render(pix, QPoint(), QRegion(QRect(top_left, rect.size())),
+                 w.RenderFlag.DrawWindowBackground)
+    return pix
+
+
+class _Cover(QWidget):
+    """The backdrop painted over a page that just arrived, fading away so the
+    live page fades in beneath it (no grab of any page). A child of the page's
+    parent, raised, click-through and NoFocus. It holds `lag` ms, then fades
+    over `ms`; with a shift it also slides the page from home+shift to home.
+    A resize of the parent, or a newer settle on it, ends it at once."""
+
+    def __init__(self, parent, host, ms, lag, shift):
+        super().__init__(parent)
+        self.setObjectName('motionCover')
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._pix = _backdrop(parent, parent.rect())
+        self._host, self._home, self._shift, self._t = host, host.pos(), shift, 0.0
+        self.setGeometry(parent.rect())
+        self._group = QSequentialAnimationGroup(self)
+        if lag > 0:
+            self._group.addPause(lag)
+        a = QPropertyAnimation(self, b'progress', self)
+        a.setDuration(ms)
+        a.setStartValue(0.0)
+        a.setEndValue(1.0)
+        a.setEasingCurve(QEasingCurve(EASE_OUT))
+        self._group.addAnimation(a)
+        self._group.finished.connect(self.finish)
+        parent.installEventFilter(self)
+        self._apply()
+        self.raise_()
+        self.show()
+        self._group.start()
+
+    def _get_t(self):
+        return self._t
+
+    def _set_t(self, v):
+        self._t = v
+        self._apply()
+        self.update()
+    progress = pyqtProperty(float, _get_t, _set_t)
+
+    def _apply(self):
+        if self._shift and not sip.isdeleted(self._host):
+            k = 1.0 - self._t
+            self._host.move(self._home + QPoint(int(self._shift[0] * k), int(self._shift[1] * k)))
+
+    def eventFilter(self, obj, ev):
+        if ev.type() == QEvent.Type.Resize:
+            self.finish()
+        return False
+
+    def finish(self):
+        if sip.isdeleted(self):
+            return
+        self._group.stop()
+        parent = self.parentWidget()
+        if parent is not None:
+            parent.removeEventFilter(self)
+        if self._shift and not sip.isdeleted(self._host):
+            self._host.move(self._home)
+        self.hide()
+        self.deleteLater()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setOpacity(max(0.0, min(1.0, 1.0 - self._t)))
+        p.drawPixmap(self.rect(), self._pix)
+
+
+def settle_in(host, ms: int = MS['page'], shift=(0, 8), lag: int = 0):
+    """The page `host` has just been made current: let it fade in (and, at
+    Full, glide in from `shift` px away) over `ms`, after `lag`. The old page
+    is already gone and the new one is live and focused at once; nothing is
+    grabbed. A fade, so Reduced keeps it without the glide; Off does nothing."""
+    d = anim_ms(ms, 'fade')
+    if d <= 0 or host is None or sip.isdeleted(host) or not host.isVisible():
+        return None
+    parent = host.parentWidget()
+    if parent is None or parent.width() <= 0 or parent.height() <= 0:
+        return None
+    for old in parent.findChildren(_Cover, 'motionCover', Qt.FindChildOption.FindDirectChildrenOnly):
+        old.finish()
+    moves = anim_ms(ms, 'move') > 0 and shift and any(shift)
+    return _Cover(parent, host, d, anim_ms(lag, 'fade'), tuple(shift) if moves else None)
 
 
 class _Pulse(QWidget):
@@ -263,8 +368,8 @@ def press(obj, down: bool = True):
         if has_prop:
             tween(obj, 'pressT', 0.0, MS['press'])
         return
-    if has_prop:
-        tween(obj, 'pressT', 1.0 if down else 0.0, MS['press'])
+    if has_prop:                                  # tiles: a slow, soft settle
+        tween(obj, 'pressT', 1.0 if down else 0.0, MS['tile_press' if down else 'tile_release'])
     elif down and isinstance(obj, QWidget):
         _pulse_of(obj, make=True).flash()
 

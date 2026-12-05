@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import QAbstractScrollArea, QApplication, QScrollBar, QWidg
 
 from nexus.features import has
 
-from .motion import crossfade
+from .motion import settle_in
 
 
 class NavigationMixin:
@@ -170,12 +170,14 @@ class NavigationMixin:
                 self.toast(f"Not saved — {self.settings.unsaved_reason()}", 'warn',
                            [("Fix it", lambda: self._open_settings(*self.settings.unsaved_at())),
                             ("Discard", self.settings.load)], 10000)
-        # A cross-fade from the page left; nothing waits on it, and Theatre (its
-        # own pages) or a hidden window skip it.
+        # The page left is gone at once; the new one is live and focused at
+        # once and fades and rises in over it (motion.settle_in, no grab).
+        # Theatre (its own pages), a hidden window and the same page skip it.
         target = self.page_widget(page)
         fade = not self._theatre and self.isVisible() and self.stack.currentWidget() is not target
-        with crossfade(self.stack if fade else None):
-            self.stack.setCurrentWidget(target)
+        self.stack.setCurrentWidget(target)
+        if fade:
+            settle_in(target)
         self.tabs.set_current(page if page in self.TABS else None)
         for p, b in self.icons.items():
             b.setChecked(p == page)

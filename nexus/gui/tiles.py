@@ -51,7 +51,7 @@ class _PressIn:
             self._pressT = 0.0
 
     def _press_scale(self) -> float:
-        return 1.0 - 0.02 * self._pressT
+        return 1.0 - 0.015 * self._pressT
 
 
 class GameTile(QFrame, _PressIn):
@@ -316,13 +316,22 @@ class GameTile(QFrame, _PressIn):
     hoverT = pyqtProperty(float, _get_hover, _set_hover)
     pressT = pyqtProperty(float, _PressIn._get_press, _PressIn._set_press)
 
+    # Hover is a glow, not a lift (2026-12-05 Motion Lab pick): the art stays
+    # put and the accent edge brightens. True brings the old lift and zoom back.
+    HOVER_LIFT = False
+
+    def _top(self) -> float:
+        """Where the art's top sits in the TILE_LIFT room above it."""
+        return TILE_LIFT - (TILE_LIFT * self._hover if self.HOVER_LIFT else 0.0)
+
     def _art_scale(self) -> float:
-        return 1.0 + 0.04 * self._hover - 0.02 * self._pressT
+        zoom = 0.04 * self._hover if self.HOVER_LIFT else 0.0
+        return 1.0 + zoom - 0.015 * self._pressT
 
     def _place_buttons(self):
         if self._buttons is None:
             return
-        top = TILE_LIFT - TILE_LIFT * self._hover
+        top = self._top()
         cy = self.th * (0.42 if self.kind == 'cover' else 0.40)
         self.btn_play.move((self.tw - self._pb) // 2, int(top + cy - self._pb / 2))
         self.btn_more.move(self.tw - 28 - SP['2'], int(top + SP['2']))
@@ -351,7 +360,7 @@ class GameTile(QFrame, _PressIn):
             self._hover = to
             return
         anim = self._hover_anim()
-        anim.setDuration(anim_ms(MS['fast']))      # read now: the Motion level can change live
+        anim.setDuration(anim_ms(MS['hover']))     # read now: the Motion level can change live
         anim.setStartValue(self._hover)
         anim.setEndValue(to)
         anim.start()
@@ -452,7 +461,7 @@ class GameTile(QFrame, _PressIn):
         pt.setRenderHint(QPainter.RenderHint.Antialiasing)
         pt.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
 
-        top = TILE_LIFT - TILE_LIFT * self._hover
+        top = self._top()
         body = QRectF(0, top, self.tw, self.th)
         rad = R['tile']
         clip = QPainterPath()
@@ -525,8 +534,8 @@ class GameTile(QFrame, _PressIn):
             pt.setPen(QPen(QBrush(g), 2.5))
             pt.drawRoundedRect(body.adjusted(1.25, 1.25, -1.25, -1.25), rad - 1, rad - 1)
         elif self._hover > 0.01 and not self.hasFocus():   # focus: the FocusRing
-            ring = QColor(P['accent']); ring.setAlphaF(min(0.6, self._hover))
-            pt.setPen(QPen(ring, 1.5))
+            ring = QColor(P['accent']); ring.setAlphaF(min(0.85, self._hover))
+            pt.setPen(QPen(ring, 2.0))
             pt.drawRoundedRect(body.adjusted(1, 1, -1, -1), rad - 1, rad - 1)
         else:
             hair = QColor(P['on_art']); hair.setAlphaF(0.06)

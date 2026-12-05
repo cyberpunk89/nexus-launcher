@@ -821,8 +821,8 @@ class InTheRegistry(unittest.TestCase):
         ids = [i['id'] for i in out]
         for kind in ('onthisday', 'heatmap', 'milestones', 'backlog', 'spacemap', 'advent'):
             self.assertTrue(next(i for i in out if i['id'] == kind)['hidden'])
-        self.assertEqual(ids[-6:], ['onthisday', 'heatmap', 'milestones', 'backlog',
-                                    'spacemap', 'advent'])   # last, hidden
+        self.assertEqual(ids[-7:], ['onthisday', 'heatmap', 'milestones', 'backlog',
+                                    'spacemap', 'advent', 'event'])   # last, hidden
         self.assertEqual(D.DASH_VERSION, 2)
 
     def test_cinematic_preset_is_unchanged(self):

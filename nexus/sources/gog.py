@@ -9,6 +9,8 @@ exception's text or the CLI's output."""
 
 import json
 import logging
+import ntpath
+import os
 import re
 import time
 from pathlib import Path
@@ -309,6 +311,54 @@ def _row(game_id: str, title: str, **kw) -> dict:
             'cover_url': None, 'hero_url': None, 'wide_url': None, 'logo_url': None, **kw}
 
 
+def _same_folder(a: str, b: str) -> bool:
+    """Two Windows paths name the same folder (case, slashes and a
+    trailing backslash aside). Pure: compared as Windows paths anywhere."""
+    def norm(p):
+        return ntpath.normcase(ntpath.normpath(p)).rstrip('\\') if p else ''
+    return bool(a and b) and norm(a) == norm(b)
+
+
+def _folder_gone(folder: str, isdir=None) -> bool:
+    """A game's folder was removed (w-236): its drive is there and the
+    folder isn't. An unplugged drive keeps the game (no root, no verdict),
+    and a network path (UNC) is never probed: a dead share can stall the
+    library scan for long."""
+    isdir = isdir or (lambda p: os.path.isdir(platform.long_path(p)))
+    p = folder.replace('/', '\\')
+    if p.startswith('\\\\'):
+        if p[:4] in ('\\\\?\\', '\\\\.\\') and p[5:6] == ':':
+            p = p[4:]                               # \\?\C:\... is a local path
+        else:
+            return False                            # \\server\share, \\?\UNC\...
+    drive = ntpath.splitdrive(p)[0]
+    if drive and not isdir(drive + '\\'):
+        return False
+    return not isdir(folder if not drive else p)
+
+
+def install_keys(game_id: str, folder: str, reader=None) -> list[str]:
+    """The GOG registry keys (HKLM paths under GAMES_KEY) that a Nexus
+    store install of `game_id` in `folder` left: GOG's script interpreter
+    writes one for the game and one per DLC (dependsOn). Only keys whose
+    `path` is that folder: a copy GOG Galaxy installed elsewhere is never
+    touched. [] when the key can't be read."""
+    game_id = str(game_id or '')
+    if not game_id or not folder:
+        return []
+    try:
+        keys = (reader or platform.reg_subkeys)(GAMES_KEY)
+    except OSError:
+        return []
+    out = []
+    for key, v in sorted((keys or {}).items()):
+        if not isinstance(v, dict) or not _same_folder(v.get('path') or '', folder):
+            continue
+        if key == game_id or (v.get('dependsOn') or '').strip() == game_id:
+            out.append(GAMES_KEY + '\\' + key)
+    return out
+
+
 class Gog:
     """The GOG source. `reader(path)` lists a registry key's subkeys with
     their values (platform.reg_subkeys; {} on Linux, where Heroic keeps
@@ -349,6 +399,8 @@ class Gog:
             folder = v.get('path') or ''
             if not game_id.isdigit() or not folder:
                 continue
+            if _folder_gone(folder):
+                continue                            # removed without GOG's uninstaller (w-236)
             title = v.get('gameName') or v.get('startMenu') or game_id
             task = _play_task(folder, game_id)
             if task is None:

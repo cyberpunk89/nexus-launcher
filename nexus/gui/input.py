@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractScroll
 
 from .common import alive
 from . import motion
-from .theme import GLYPHS, GRAD, MS, pill, R, SP, TILE_LIFT
+from .theme import GLYPHS, GRAD, MS, pill, R, SP
 
 
 def _native_arrows(w: QWidget, key) -> bool:
@@ -673,7 +673,7 @@ class FocusRing(QWidget):
                 return None
             r = QRectF(w.rect())
             if isinstance(w, GameTile):              # the art, not the lift room
-                top = TILE_LIFT - TILE_LIFT * w._hover
+                top = w._top()
                 r = QRectF(0, top, w.tw, w.th)
             pad = self.PAD * self.scale
             tl = QPointF(w.mapTo(self.win, r.topLeft().toPoint()))

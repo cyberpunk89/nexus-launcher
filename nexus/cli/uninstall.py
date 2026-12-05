@@ -57,13 +57,44 @@ def _owned_artwork_dir(entry: dict, slug: str) -> Path | None:
 
 
 UNINSTALL_TIMEOUT = 1800        # a big game's uninstaller can take a while
+UNINSTALL_IDLE = 180            # ...but not this long with no CPU used at all
+_POLL = 2
+
+
+def _uninstaller_tree(unins: Path, first_pid, first_running: bool = True) -> list:
+    """The uninstaller's processes now: the one we started (while it runs:
+    its pid may be reused after), Inno's %TEMP% copy (its command line
+    names this unins000.exe after /SECONDPHASE=, or its parent is the one
+    we started) and everything they started."""
+    want = str(unins).replace('/', '\\').lower()
+    procs = list(platform.processes())
+    tree = set()
+    for p in procs:
+        if (p.pid == first_pid and first_running) or p.ppid == first_pid:
+            tree.add(p.pid)
+            continue
+        for a in p.cmdline or ():
+            if a.upper().startswith('/SECONDPHASE='):
+                if a.split('=', 1)[1].strip('"').replace('/', '\\').lower() == want:
+                    tree.add(p.pid)
+    grew = True
+    while grew:
+        more = {p.pid for p in procs if p.ppid in tree and p.pid not in tree}
+        tree |= more
+        grew = bool(more)
+    return sorted(tree)
 
 
 def _run_uninstaller(unins: Path) -> bool:
     """A Windows game's Inno uninstaller, silently, as administrator. Inno
-    copies it to %TEMP% and runs the copy, so the process we start exits at
-    once; the uninstall is over when unins000.exe itself is gone. False when
-    the admin prompt was declined (nothing removed then)."""
+    copies it to %TEMP% and runs the copy (/SECONDPHASE), so the process we
+    start exits at once; the uninstall is over when unins000.exe itself is
+    gone. It is also over when its processes are all gone, or have used no
+    CPU for UNINSTALL_IDLE seconds (w-235: over ssh the second phase sat
+    idle for good). What's left of the folder is removed then, but only
+    once none of its processes is alive. False when the admin prompt was
+    declined, or when it gave up on an uninstaller that still runs:
+    nothing else is removed then, so the user can retry."""
     print(f"Running {unins.name} (Windows asks for admin)...")
     try:
         proc = platform.run_elevated(unins, ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'],
@@ -74,14 +105,70 @@ def _run_uninstaller(unins: Path) -> bool:
     except OSError as e:
         print(f"  [!] Couldn't run {unins.name} ({e}); removing the folder instead.")
         return True
-    proc.wait()
-    deadline = time.monotonic() + UNINSTALL_TIMEOUT
-    while unins.exists() and time.monotonic() < deadline:
-        time.sleep(1)
-    if unins.exists():
-        print(f"  [!] {unins.name} is still there after {UNINSTALL_TIMEOUT // 60} min; "
-              f"removing what's left anyway.")
+    start = time.monotonic()
+    deadline = start + UNINSTALL_TIMEOUT
+    used, idle_since, gone = None, start, 0
+    why = None
+    while unins.exists():
+        now = time.monotonic()
+        if now >= deadline:
+            why = f"is still there after {UNINSTALL_TIMEOUT // 60} min"
+            break
+        first_running = proc.poll() is None
+        tree = _uninstaller_tree(unins, getattr(proc, 'pid', None), first_running)
+        if not tree and not first_running:
+            gone += 1               # twice in a row: not just between its two phases
+            if gone >= 2:
+                why = "ended without removing itself"
+                break
+        else:
+            gone = 0
+        times = [platform.cpu_seconds(pid) for pid in tree]
+        now_used = (tuple(tree), sum(t for t in times if t is not None))
+        if (used is None or now_used != used or first_running
+                or (tree and all(t is None for t in times))):
+            used, idle_since = now_used, now     # working, or we can't tell
+        elif now - idle_since >= UNINSTALL_IDLE:
+            why = f"has done nothing for {UNINSTALL_IDLE // 60} min"
+            break
+        time.sleep(_POLL)
+    if why and not why.startswith('ended') \
+            and _uninstaller_tree(unins, getattr(proc, 'pid', None), proc.poll() is None):
+        # Still alive (elevated): removing the folder now would race it.
+        print(f"  [!] {unins.name} {why} and is still running, so nothing else was "
+              f"removed. End it in Task Manager (an _iu*.tmp process), then uninstall "
+              f"again.", file=sys.stderr)
+        return False
+    if why:
+        print(f"  [!] {unins.name} {why}; removing the folder instead.")
     return True
+
+
+def _remove_gog_keys(entry: dict) -> None:
+    """A Nexus store install's GOG registry keys (w-236): GOG's script
+    interpreter wrote HKLM\\...\\GOG.com\\Games\\<id> for the game, which
+    outlives a folder-only removal and would show as an installed GOG game.
+    Only keys of this game id whose path is this install's folder
+    (sources.gog.install_keys), deleted behind one admin prompt; declined
+    or failed, they stay and the log says so."""
+    from nexus.sources import gog
+    from . import install_win
+    from .runner import Tool
+    keys = gog.install_keys(entry.get('store_id'), entry.get('install_dir') or '')
+    if not keys:
+        return
+    print("Removing GOG's registry entry for this game (Windows asks for admin)...")
+    tools = []
+    for k in keys:
+        exe, *args = platform.reg_delete_command(k)
+        tools.append(Tool("GOG registry entry " + k.split('\\')[-1], Path(exe), args))
+    rcs = install_win.run_tools_elevated(tools)
+    if rcs is None:
+        print("  [i] The admin prompt was declined: GOG's registry entry was left; "
+              "the GOG list skips it while the folder is gone.")
+    elif any(rc != 0 for rc in rcs):
+        print(f"  [!] Couldn't remove GOG's registry entry (exit {max(rcs)}); "
+              f"the GOG list skips it while the folder is gone.")
 
 
 def _save_lookup(entry: dict, owned_dir: Path, **index) -> tuple:
@@ -291,6 +378,8 @@ def cmd_uninstall(install_base: Path, slug: str, yes: bool = False,
         print(f"Partially removed '{slug}' — fix the permissions and run --uninstall "
               f"again.", file=sys.stderr)
         sys.exit(1)
+    if windows and entry.get('store') == 'gog':
+        _remove_gog_keys(entry)
     try:
         baseline.unlink(missing_ok=True)
     except OSError as e:

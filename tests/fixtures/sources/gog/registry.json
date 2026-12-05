@@ -1,7 +1,7 @@
 {"SOFTWARE\\WOW6432Node\\GOG.com\\Games": {
    "1000001": {"gameID": "1000001", "gameName": "Sample Lantern", "path": "INSTALL", "exe": "INSTALL\\Lantern.exe", "workingDir": "INSTALL", "dependsOn": ""},
    "1000009": {"gameID": "1000009", "gameName": "Sample Lantern - Soundtrack", "path": "INSTALL", "exe": "", "dependsOn": "1000001"},
-   "1000004": {"gameID": "1000004", "gameName": "Old Relay", "path": "INSTALL\\..\\OldRelay", "exe": "INSTALL\\..\\OldRelay\\relay.exe", "workingDir": "", "dependsOn": ""}
+   "1000004": {"gameID": "1000004", "gameName": "Old Relay", "path": "INSTALL", "exe": "INSTALL\\relay.exe", "workingDir": "", "dependsOn": ""}
  },
  "SOFTWARE\\WOW6432Node\\GOG.com": {"Games": {}, "GalaxyClient": {"clientExecutable": "GalaxyClient.exe"}}
 }

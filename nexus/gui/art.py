@@ -109,9 +109,11 @@ def logo_lightness(path: str | None) -> float | None:
     return out
 
 
-def fit_image(path: str, w: int, h: int, cover: bool) -> QImage | None:
+def fit_image(path: str, w: int, h: int, cover: bool,
+              screen: float | None = None) -> QImage | None:
     """The image at `path` decoded at about w x h, aspect kept: covering the
-    box (cover=True) or fitting inside it. No crop. Worker-safe (QImage)."""
+    box (cover=True) or fitting inside it. No crop. Worker-safe (QImage).
+    `screen`: the worn event's cover screen, for covering art only (w-223)."""
     reader = QImageReader(path)
     reader.setAutoTransform(True)
     size = reader.size()
@@ -122,7 +124,9 @@ def fit_image(path: str, w: int, h: int, cover: bool) -> QImage | None:
             reader.setScaledSize(QSize(max(1, round(size.width() * k)),
                                        max(1, round(size.height() * k))))
     img = reader.read()
-    return None if img.isNull() else img
+    if img.isNull():
+        return None
+    return _screened(img, screen) if cover else img
 
 
 def screen_pixmap(path: str | None, widget) -> QPixmap | None:
@@ -456,9 +460,36 @@ class ArtCache(QObject):
         while self.used > self.budget and len(self.pix) > 1:
             self.used -= pixmap_bytes(self.pix.pop(next(iter(self.pix))))
 
+    # The cover screen (w-223) worn now: None, or its strength. One look at a
+    # time for the whole process, so a class attribute the static key() reads.
+    screen: float | None = None
+
+    def set_screen(self, strength: float | None) -> bool:
+        """The worn event's cover screen (None: off). Keys carry it in their
+        last slot, so a change misses the cache and decodes again (async);
+        decodes for any other screen are dropped at once (nothing asks for
+        them any more). True if changed."""
+        strength = strength or None
+        if strength == ArtCache.screen:
+            return False
+        ArtCache.screen = strength
+        for k in [k for k in self.pix if len(k) == 8 and k[7] != strength]:
+            self.used -= pixmap_bytes(self.pix.pop(k))
+        self.used = max(0, self.used)
+        return True
+
+    @staticmethod
+    def _now(key):
+        """A key as it is for the look worn now: a key a widget held from
+        before a look change asks for the current screen, not the old one."""
+        if key is not None and len(key) == 8 and key[7] != ArtCache.screen:
+            return key[:7] + (ArtCache.screen,)
+        return key
+
     def get(self, key) -> QPixmap | None:
         """The pixmap decoded for key (see key()), now the most recent; None
         if it isn't decoded (or was dropped). Cheap: no file access."""
+        key = self._now(key)
         pm = self.pix.pop(key, None)
         if pm is not None:
             self.pix[key] = pm
@@ -471,27 +502,40 @@ class ArtCache(QObject):
         return self.used + self.queued < self.budget * 3 // 4
 
     @staticmethod
-    def key(path, w, h, grey=False):
+    def key(path, w, h, grey=False, screen=True):
         """The cache key of path decoded at w x h logical px (None: no such
         file). It holds the file's mtime, so a newly picked image replaces
-        the old one."""
-        return ArtCache._key(path, w, h, 0, grey)
+        the old one. key() is what the cover and hero widgets use (tiles,
+        mosaics, ribbon, Theatre panel), so by default it carries an 8th slot,
+        the cover screen worn now; screen=False gives a 7-slot key that is
+        never screened (avatars, news and deal images go through request()
+        and peek(), which never screen)."""
+        return ArtCache._key(path, w, h, 0, grey, screen)
 
     @staticmethod
-    def _key(path, w, h, radius, grey):
+    def _key(path, w, h, radius, grey, screen=False):
         try:
-            return (path, Path(path).stat().st_mtime, w, h, radius, grey, screen_dpr())
+            key = (path, Path(path).stat().st_mtime, w, h, radius, grey, screen_dpr())
         except (OSError, TypeError):
             return None
+        return key + (ArtCache.screen,) if screen else key
 
-    def peek(self, path: str, w: int, h: int, grey: bool = False) -> QPixmap | None:
-        """Already decoded? (No decoding here.)"""
-        key = self._key(path, w, h, 0, grey)
-        return self.get(key) if key else None
+    def peek(self, path: str, w: int, h: int, grey: bool = False,
+             screen: bool = False) -> QPixmap | None:
+        """Already decoded? (No decoding here.) Unscreened unless asked."""
+        key = self._key(path, w, h, 0, grey, screen)
+        if not key:
+            return None
+        pm = self.get(key)
+        if pm is None and ArtCache.screen is None:
+            pm = self.get(key[:7]) if len(key) == 8 else None   # pixmap()'s 7-slot keys
+        return pm
 
-    def request(self, path: str, w: int, h: int, callback, grey: bool = False):
-        """Decode on the thread pool, then callback(pixmap or None) here."""
-        key = self._key(path, w, h, 0, grey)
+    def request(self, path: str, w: int, h: int, callback, grey: bool = False,
+                screen: bool = False):
+        """Decode on the thread pool, then callback(pixmap or None) here.
+        Never screened unless asked (avatars, news, deals, install covers)."""
+        key = self._key(path, w, h, 0, grey, screen)
         if key is None:
             callback(None)
             return
@@ -499,7 +543,9 @@ class ArtCache(QObject):
 
     def request_key(self, key, callback=None):
         """request() for a key from key(); no callback: just decode it into
-        the cache (decoding ahead)."""
+        the cache (decoding ahead). The cover screen goes on in the worker,
+        after the disk thumb (which stays clean)."""
+        key = self._now(key)
         first = key not in self.queue
         cbs = self.queue.setdefault(key, [])
         if callback is not None:
@@ -507,15 +553,17 @@ class ArtCache(QObject):
         if first:
             self.queued += _device(key[2], key[6]) * _device(key[3], key[6]) * 4
             thumbs = self.thumbs
-            in_thread(lambda k=key: thumb_image(k[0], k[1], _device(k[2], k[6]),
-                                                _device(k[3], k[6]), k[5], thumbs),
+            in_thread(lambda k=key: _screened(thumb_image(k[0], k[1], _device(k[2], k[6]),
+                                                          _device(k[3], k[6]), k[5], thumbs),
+                                              k[7] if len(k) > 7 else None),
                       lambda img, _err, k=key: self._decoded(k, img))
 
     def _decoded(self, key, img):
         cbs = self.queue.pop(key, [])
         self.queued = max(0, self.queued - _device(key[2], key[6]) * _device(key[3], key[6]) * 4)
         pm = hidpi_pixmap(img, key[6]) if img is not None else None
-        if pm is not None:
+        # Decoded for a screen no longer worn: handed to the callers, not kept.
+        if pm is not None and not (len(key) == 8 and key[7] != ArtCache.screen):
             self._keep(key, pm)
         for cb in cbs:
             try:
@@ -570,6 +618,13 @@ class ArtCache(QObject):
 ART = ArtCache()
 
 
+def _screened(img: QImage | None, strength: float | None) -> QImage | None:
+    """The cover screen over a decoded image (worker side, QImage only)."""
+    if img is None or not strength:
+        return img
+    return effects.screen_image(img, strength)
+
+
 def return_freed_images():
     """Linux (glibc): give a freed decoded image's memory back to the system
     at once. glibc raises its mmap threshold after the first big free, so
@@ -591,3 +646,4 @@ def return_freed_images():
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
 from .jobs import in_thread  # noqa: E402
+from . import effects  # noqa: E402

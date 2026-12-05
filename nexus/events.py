@@ -19,6 +19,7 @@ File format (see festive.toml):
     start, end         "MM-DD" strings: every year, may wrap over the new
                        year (never past); or TOML dates: a fixed range
     game               optional, the game's title as plain text
+    appid, release     optional: the game's app id (int) and release day (TOML date)
     offer, restored    optional toast texts; {name}, {end} and {game} fill in
     [[themes]]         palettes it adds (key, name, base, surface, overlay,
                        overlay_hi, text, subtle, muted; kind = "light";
@@ -49,7 +50,8 @@ RESTORED_TEXT = "Your own look is back. The {name} look stays in Settings → Lo
 # Knob: (default, the values it takes). An event lists the knobs it supports
 # with its own value; the user's value wins, and only for a knob the event has.
 KNOBS = {
-    'background':   ('none', ('none', 'snow')),
+    'background':   ('none', ('none', 'snow', 'grain', 'dots', 'tint')),
+    'background_strength': ('subtle', ('off', 'subtle', 'full')),
     'cover_screen': ('off', ('off', 'subtle')),
     'home_widget':  ('none', ('none', 'advent', 'countdown')),
     'theatre_bg':   ('none', ('none', 'record')),
@@ -81,6 +83,8 @@ class Event:
     game: str | None = None
     offer: str = OFFER_TEXT
     restored: str = RESTORED_TEXT
+    appid: int | None = None          # the game's Steam app id (price lookup)
+    release: date | None = None       # the game's release day (countdown, sleeve)
 
     @property
     def recurring(self) -> bool:
@@ -151,7 +155,9 @@ def _parse(raw: dict, fname: str) -> Event:
             raise ValueError(f"{k} has a bad {{field}}: {e!r}") from None
         texts[k] = v
     return Event(key, name.strip(), start, end, looks, themes,
-                 _knobs(raw.get('knobs'), fname), _game(raw.get('game'), fname), **texts)
+                 _knobs(raw.get('knobs'), fname), _game(raw.get('game'), fname), **texts,
+                 appid=_appid(raw.get('appid'), fname),
+                 release=_release(raw.get('release'), fname))
 
 
 def _dates(start, end) -> tuple:
@@ -236,6 +242,24 @@ def _game(raw, fname) -> str | None:
         log.warning("event file %s: game must be a plain title, ignored", fname)
         return None
     return text
+
+
+def _appid(raw, fname) -> int | None:
+    if raw is None:
+        return None
+    if type(raw) is int and raw > 0:
+        return raw
+    log.warning("event file %s: appid must be a positive whole number, ignored", fname)
+    return None
+
+
+def _release(raw, fname) -> date | None:
+    if raw is None:
+        return None
+    if type(raw) is date:
+        return raw
+    log.warning("event file %s: release must be a TOML date, ignored", fname)
+    return None
 
 
 # --- Dates -------------------------------------------------------------------
