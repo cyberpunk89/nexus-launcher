@@ -340,11 +340,164 @@ class Secret(unittest.TestCase):
                 net.get(self.URL, secret=True)
         self.assertNotIn('SECRET123', str(cm.exception))
 
+    def test_post_secret_hides_url_and_keeps_4xx_body(self):
+        import io
+        import urllib.error
+        body = b'{"error":"invalid_grant"}'
+        err = urllib.error.HTTPError(self.URL, 400, 'Bad Request', {}, io.BytesIO(body + b'z' * 9000))
+        with self.failing(err):
+            with self.assertRaises(net.NetError) as cm:
+                net.post(self.URL, b'code=1', secret=True)
+        self.assertEqual(cm.exception.status, 400)
+        self.assertNotIn('SECRET123', str(cm.exception))
+        self.assertIn('cdn.example', str(cm.exception))
+        self.assertTrue(cm.exception.body.startswith(body))
+        self.assertEqual(len(cm.exception.body), 4096)
+        for exc in (OSError(f'cannot reach {self.URL}'), ValueError(f'bad {self.URL}')):
+            with self.failing(exc), self.assertRaises(net.NetError) as cm:
+                net.post(self.URL, b'x', secret=True)
+            self.assertNotIn('SECRET123', str(cm.exception))
+            self.assertEqual(cm.exception.body, b'')
+        with self.assertRaises(net.NetError) as cm:
+            net.post(self.URL.replace('https', 'http'), b'x', secret=True)
+        self.assertNotIn('SECRET123', str(cm.exception))
+        # without `secret` the URL is still named, and `limit` bounds the reply
+        with self.failing(OSError('boom')), self.assertRaises(net.NetError) as cm:
+            net.post('https://x.example/p', b'x')
+        self.assertIn('https://x.example/p', str(cm.exception))
+        resp = mock.MagicMock()
+        resp.__enter__.return_value.read.return_value = b'ok'
+        with mock.patch.object(net, '_open', return_value=resp):
+            self.assertEqual(net.post(self.URL, b'x', secret=True, limit=10), b'ok')
+        resp.__enter__.return_value.read.assert_called_once_with(10)
+
     def test_get_without_secret_still_names_the_url(self):
         with self.failing(OSError('boom')):
             with self.assertRaises(net.NetError) as cm:
                 net.get('https://x.example/f')
         self.assertIn('https://x.example/f', str(cm.exception))
+
+
+class Pool(unittest.TestCase):
+    """net.Pool against a local plain-HTTP server that counts connections:
+    the pool is https-only by URL, so its connect step is swapped for one
+    that reaches the test server."""
+
+    def setUp(self):
+        import http.client
+        import http.server
+        import threading
+        test = self
+        self.connections, self.requests = 0, []
+        self.lock = threading.Lock()
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                with test.lock:
+                    test.requests.append((self.headers.get('Host'), self.path))
+                if self.path.startswith('/gone'):
+                    body, code = b'not here at all', 404
+                elif self.path.startswith('/big'):
+                    body, code = b'x' * 100, 200
+                else:
+                    body, code = b'data:' + self.path.encode(), 200
+                self.send_response(code)
+                self.send_header('Content-Length', str(len(body)))
+                if self.path.startswith('/once'):
+                    self.send_header('Connection', 'close')
+                self.end_headers()
+                self.wfile.write(body)
+
+        class Server(http.server.ThreadingHTTPServer):
+            daemon_threads = True
+
+            def get_request(self):
+                got = super().get_request()
+                with test.lock:
+                    test.connections += 1
+                return got
+
+        self.server = Server(('127.0.0.1', 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        port = self.server.server_address[1]
+        self.opened = []
+
+        def connect(host, hostport, timeout):
+            c = http.client.HTTPConnection('127.0.0.1', port, timeout=timeout)
+            self.opened.append(host)
+            return c
+        patch = mock.patch.object(net, '_connect', connect)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_one_connection_per_worker_and_host(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        pool = net.Pool()
+        self.addCleanup(pool.close)
+        barrier = threading.Barrier(4)
+
+        def work(i):
+            barrier.wait(5)                 # four workers alive at once
+            out = []
+            for n in range(5):
+                for host in ('a.example', 'b.example'):
+                    out.append(pool.get(f'https://{host}/f{i}-{n}?sig=1'))
+            return out
+        with ThreadPoolExecutor(4) as ex:
+            results = list(ex.map(work, range(4)))
+        self.assertEqual(results[2][3], b'data:/f2-1?sig=1')
+        self.assertEqual(self.connections, 8)           # 4 workers x 2 hosts, not 40 requests
+        self.assertEqual(sorted(self.opened), ['a.example'] * 4 + ['b.example'] * 4)
+        self.assertEqual(len(self.requests), 40)
+
+    def test_reopens_after_the_server_hangs_up(self):
+        pool = net.Pool()
+        self.addCleanup(pool.close)
+        self.assertEqual(pool.get('https://a.example/once1'), b'data:/once1')
+        self.assertEqual(pool.get('https://a.example/after'), b'data:/after')
+        self.assertEqual(pool.get('https://a.example/after2'), b'data:/after2')
+        self.assertEqual(self.connections, 2)
+
+    def test_https_only_and_secret_errors(self):
+        pool = net.Pool(secret=True)
+        self.addCleanup(pool.close)
+        with self.assertRaises(net.NetError) as cm:
+            pool.get('http://cdn.example/TOKEN123/f')
+        self.assertNotIn('TOKEN123', str(cm.exception))
+        self.assertEqual(self.connections, 0)
+        with self.assertRaises(net.NetError) as cm:
+            pool.get('https://cdn.example/gone/TOKEN123?t=TOKEN123')
+        self.assertEqual(cm.exception.status, 404)
+        text = str(cm.exception)
+        self.assertEqual(text, 'https://cdn.example: HTTP 404')
+        # the connection is still good after a 4xx
+        self.assertEqual(pool.get('https://cdn.example/ok'), b'data:/ok')
+        self.assertEqual(self.connections, 1)
+        with self.assertRaises(net.NetError) as cm:
+            pool.get('https://cdn.example/big/TOKEN123', limit=10)
+        self.assertNotIn('TOKEN123', str(cm.exception))
+        # a connect failure names neither the address nor the token
+        with mock.patch.object(net, '_connect', side_effect=OSError('refused 10.9.8.7:443 TOKEN123')):
+            with self.assertRaises(net.NetError) as cm:
+                pool.get('https://cdn.example/TOKEN123')
+        self.assertNotIn('10.9.8.7', str(cm.exception))
+        self.assertNotIn('TOKEN123', str(cm.exception))
+        self.assertIn('cdn.example', str(cm.exception))
+
+    def test_a_plain_pool_names_the_url(self):
+        pool = net.Pool()
+        self.addCleanup(pool.close)
+        with self.assertRaises(net.NetError) as cm:
+            pool.get('https://cdn.example/gone')
+        self.assertIn('https://cdn.example/gone', str(cm.exception))
 
 
 class Helpers(unittest.TestCase):

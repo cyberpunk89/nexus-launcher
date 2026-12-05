@@ -1,0 +1,619 @@
+"""Epic's content system (w-230): the build manifest of an Epic game turned
+into a depot.Manifest for the store-neutral engine (nexus/depot.py), plus
+the chunk decoder and the CDN fetcher. Written from the published format
+facts in the vault (Exploration - Epic Games install flow), not from any
+other client's code.
+
+Secrets: the bearer token goes only in a header to Epic's API hosts. A
+manifest URL carries a per-CDN token query, and decryption keys arrive in
+the build record: both live in memory only, are requested with net's
+`secret=True`, and never reach a log, an exception or argv. Every error
+raised here is an EpicError raised `from None`, with no address, query or
+key in its text."""
+
+import base64
+import hashlib
+import json
+import logging
+import re
+import struct
+import threading
+import tomllib
+import zlib
+from dataclasses import dataclass, field
+from urllib.parse import urlencode, urlsplit
+
+from .. import crypto, depot, net, paths
+
+log = logging.getLogger(__name__)
+
+MANIFEST_MAGIC = 0x44BEC00C
+CHUNK_MAGIC = 0xB1FE3AA2
+MAX_VERSION = 22                # newest manifest version this reads
+BODY_MAX = 512 << 20            # bytes a manifest body may inflate to
+_HEAD = 41                      # manifest header bytes (more from version 22 / encrypted)
+_PLAIN_KEY = 'plain'
+API = 'https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/public'
+MANIFEST_MAX = 64 << 20         # bytes a downloaded manifest may be
+RETRY_STATUS = (403, 404)       # these, and any 5xx or no connection: try the next CDN
+_ID = re.compile(r'[A-Za-z0-9_.-]{1,64}')
+
+FORMAT = "Epic changed its format"
+
+
+class EpicError(Exception):
+    """kind: 'format' (Epic changed it), 'manifest' (unreadable), 'hash',
+    'preload' (key not released yet), 'unsupported' (no AES-GCM), 'path',
+    'network', 'auth', 'missing', 'input'."""
+
+    def __init__(self, message: str, kind: str = 'manifest'):
+        super().__init__(message)
+        self.kind = kind
+        self.status = None      # the HTTP status, for depot.run's final/retry reading
+
+
+@dataclass(frozen=True)
+class EChunk:
+    key: str                    # the GUID as four 8-digit hex words
+    hash: int                   # the rolling hash (part of the chunk's file name)
+    sha1: str
+    group: int
+    window: int                 # bytes once decoded
+    size: int                   # bytes to download
+    secret: str = ''            # hex GUID of the key for an encrypted chunk
+    tag: bytes = b''
+
+
+@dataclass(frozen=True)
+class EFile:
+    name: str
+    sha1: str
+    parts: tuple                # (chunk key, offset in the chunk, size)
+    exec: bool = False
+    link: str = ''
+    tags: tuple = ()
+    md5: str | None = None
+    sha256: str | None = None
+
+
+@dataclass(frozen=True)
+class Manifest:
+    version: int
+    app_name: str
+    build_version: str
+    launch_exe: str
+    launch_command: str
+    prereq_ids: tuple
+    prereq_name: str
+    prereq_path: str
+    prereq_args: str
+    chunks: dict
+    files: tuple
+    custom: dict = field(default_factory=dict)
+    uninstall: tuple = ('', '')
+
+
+def _bad() -> EpicError:
+    return EpicError("Epic's file list wasn't readable", 'manifest')
+
+
+class _R:
+    """A bounds-checked little-endian reader; any overrun raises ValueError."""
+
+    def __init__(self, data: bytes, pos: int = 0):
+        self.d, self.p = data, pos
+
+    def take(self, n: int) -> bytes:
+        if n < 0 or self.p + n > len(self.d):
+            raise ValueError('short')
+        out = self.d[self.p:self.p + n]
+        self.p += n
+        return out
+
+    def u8(self):
+        return self.take(1)[0]
+
+    def u32(self):
+        return struct.unpack('<I', self.take(4))[0]
+
+    def count(self, each: int = 1) -> int:
+        n = self.u32()
+        if n * each > len(self.d) - self.p:
+            raise ValueError('count')
+        return n
+
+    def string(self) -> str:
+        n = struct.unpack('<i', self.take(4))[0]
+        if n == 0:
+            return ''
+        if n > 0:
+            return self.take(n).rstrip(b'\0').decode('utf-8')
+        return self.take(-n * 2).decode('utf-16-le').rstrip('\0')
+
+    def block(self):
+        """A section: (reader over its bytes, data version); skips to its end."""
+        start = self.p
+        size = self.u32()
+        if size < 5 or start + size > len(self.d):
+            raise ValueError('block')
+        self.p = start + size
+        r = _R(self.d[:start + size], start + 4)
+        return r, r.u8()
+
+
+def _guid(raw: bytes) -> str:
+    return ''.join('%08X' % w for w in struct.unpack('<4I', raw))
+
+
+def _key_of(secrets, guid_hex: str) -> bytes | None:
+    """The AES key (bytes) for a secret GUID from the build record's map."""
+    want = guid_hex.replace('-', '').lower()
+    for k, v in (secrets or {}).items():
+        if str(k).replace('-', '').lower() == want:
+            try:
+                return bytes.fromhex(str(v))
+            except ValueError:
+                return None
+    return None
+
+
+def _need_key(secrets, guid_hex: str, plain: bool = False) -> bytes:
+    """The key or an EpicError: no AES-GCM here ('unsupported'), or Epic
+    hasn't released the key yet ('preload')."""
+    if not crypto.available():
+        raise EpicError("This Epic build is encrypted, which this system can't read yet",
+                        'unsupported')
+    key = _key_of(secrets, guid_hex)
+    if key is None:
+        raise EpicError("This build is a preload: Epic hasn't released its key yet", 'preload')
+    return key
+
+
+def _read_meta(r: _R, dv: int) -> dict:
+    r.u32()                         # feature level
+    r.u8()                          # is-file-data
+    r.u32()                         # app id
+    out = {'app_name': r.string(), 'build_version': r.string(), 'launch_exe': r.string(),
+           'launch_command': r.string()}
+    out['prereq_ids'] = tuple(r.string() for _ in range(r.count(4)))
+    out['prereq_name'], out['prereq_path'], out['prereq_args'] = r.string(), r.string(), r.string()
+    if dv >= 1:
+        r.string()                  # build id
+    out['uninstall'] = (r.string(), r.string()) if dv >= 2 else ('', '')
+    return out
+
+
+def _read_chunks(r: _R, dv: int) -> dict:
+    n = r.count(16 + 8 + 20 + 1 + 4 + 8)
+    guids = [_guid(r.take(16)) for _ in range(n)]
+    hashes = [struct.unpack('<Q', r.take(8))[0] for _ in range(n)]
+    shas = [r.take(20).hex() for _ in range(n)]
+    groups = [r.u8() for _ in range(n)]
+    windows = [r.u32() for _ in range(n)]
+    sizes = [struct.unpack('<q', r.take(8))[0] for _ in range(n)]
+    secrets, tags = [''] * n, [b''] * n
+    if dv >= 1:
+        raw = [r.take(16) for _ in range(n)]
+        secrets = ['' if not any(g) else g.hex() for g in raw]
+        for _ in range(n):
+            r.u32()                 # compressed window size
+        tags = [r.take(16) for _ in range(n)]
+    return {g: EChunk(g, hashes[i], shas[i], groups[i], windows[i], sizes[i], secrets[i], tags[i])
+            for i, g in enumerate(guids)}
+
+
+def _read_files(r: _R, dv: int) -> tuple:
+    n = r.count(4 + 4 + 20 + 1 + 4 + 4)
+    names = [r.string() for _ in range(n)]
+    links = [r.string() for _ in range(n)]
+    shas = [r.take(20).hex() for _ in range(n)]
+    flags = [r.u8() for _ in range(n)]
+    tags = [tuple(r.string() for _ in range(r.count(4))) for _ in range(n)]
+    parts = []
+    for _ in range(n):
+        ps = []
+        for _ in range(r.count(28)):
+            size = r.u32()
+            body = r.take(size - 4) if size >= 28 else r.take(0)
+            if size < 28:
+                raise ValueError('part')
+            ps.append((_guid(body[:16]), *struct.unpack('<II', body[16:24])))
+        parts.append(tuple(ps))
+    md5s, sha256s = [None] * n, [None] * n
+    if dv >= 1:
+        for i in range(n):
+            if r.u32():
+                md5s[i] = r.take(16).hex()
+        for _ in range(n):
+            r.string()              # mime type
+    if dv >= 2:
+        for i in range(n):
+            raw = r.take(32)
+            sha256s[i] = raw.hex() if any(raw) else None
+    return tuple(EFile(names[i], shas[i], parts[i], bool(flags[i] & 4), links[i], tags[i],
+                       md5s[i], sha256s[i]) for i in range(n))
+
+
+def _read_custom(r: _R) -> dict:
+    n = r.count(8)
+    keys = [r.string() for _ in range(n)]
+    return {k: r.string() for k in keys}
+
+
+def _binary(data: bytes, secrets) -> Manifest:
+    magic, size, usize, csize = struct.unpack('<IIII', data[:16])
+    sha = data[16:36]
+    stored, version = struct.unpack('<BI', data[36:41])
+    if magic != MANIFEST_MAGIC or size < _HEAD or size > len(data):
+        raise EpicError("That isn't an Epic file list", 'manifest')
+    if version > MAX_VERSION:
+        raise EpicError(FORMAT, 'format')
+    body = data[size:]
+    if len(body) != csize or usize > BODY_MAX:
+        raise _bad()
+    if stored & 2:
+        extra = data[_HEAD:size]
+        if len(extra) < 28:
+            raise _bad()
+        key = _need_key(secrets, extra[:16].hex())
+        try:
+            body = crypto.aes_gcm_decrypt(key, extra[16:28], body[:-16], body[-16:])
+        except crypto.CryptoError:
+            raise EpicError("Epic's file list couldn't be decrypted", 'hash') from None
+    if stored & 1:
+        z = zlib.decompressobj()
+        try:
+            body = z.decompress(body, usize + 1)
+        except zlib.error:
+            raise _bad() from None
+    if len(body) != usize:
+        raise _bad()
+    if hashlib.sha1(body).digest() != sha:
+        raise EpicError("Epic's file list failed its checksum", 'hash')
+    r = _R(body)
+    r1, dv1 = r.block()
+    meta = _read_meta(r1, dv1)
+    r2, dv2 = r.block()
+    chunks = _read_chunks(r2, dv2)
+    r3, dv3 = r.block()
+    files = _read_files(r3, dv3)
+    custom = _read_custom(r.block()[0]) if r.p < len(body) else {}
+    return Manifest(version, chunks=chunks, files=files, custom=custom, **meta)
+
+
+def _num(blob, width: int) -> int:
+    """JSON manifests write a number as 3 decimal digits per byte, little-endian."""
+    text = str(blob)
+    if len(text) != 3 * width or not text.isdigit():
+        return int(text) if text.isdigit() else _fail_value()
+    return int.from_bytes(bytes(int(text[i:i + 3]) for i in range(0, len(text), 3)), 'little')
+
+
+def _fail_value():
+    raise ValueError('number')
+
+
+def _blob(blob) -> bytes:
+    text = str(blob)
+    if len(text) % 3 or not text.isdigit():
+        raise ValueError('blob')
+    return bytes(int(text[i:i + 3]) for i in range(0, len(text), 3))
+
+
+def _json(data: bytes) -> Manifest:
+    doc = json.loads(data.decode('utf-8-sig'))
+    version = int(str(doc.get('ManifestFileVersion', '0')).lstrip('0') or 0)
+    if version > MAX_VERSION:
+        raise EpicError(FORMAT, 'format')
+    chunks = {}
+    for g, size in doc['ChunkFilesizeList'].items():
+        g = g.upper()
+        n = _num(size, 8)
+        chunks[g] = EChunk(g, _num(doc['ChunkHashList'][g], 8) if g in doc['ChunkHashList']
+                           else 0, _blob(doc['ChunkShaList'][g]).hex(),
+                           int(doc['DataGroupList'][g]), n, n)
+    files = []
+    for f in doc['FileManifestList']:
+        parts = tuple((p['Guid'].upper(), _num(p['Offset'], 4), _num(p['Size'], 4))
+                      for p in f['FileChunkParts'])
+        files.append(EFile(f['Filename'], _blob(f['FileHash']).hex(), parts,
+                           bool(f.get('bIsExecutable')), f.get('SymlinkTarget', '') or ''))
+    return Manifest(version, str(doc['AppNameString']), str(doc['BuildVersionString']),
+                    str(doc['LaunchExeString']), str(doc.get('LaunchCommand', '')),
+                    tuple(map(str, doc.get('PrereqIds', ()))), str(doc.get('PrereqName', '')),
+                    str(doc.get('PrereqPath', '')), str(doc.get('PrereqArgs', '')),
+                    chunks, tuple(files),
+                    {str(k): str(v) for k, v in (doc.get('CustomFields') or {}).items()})
+
+
+def load(data: bytes, secrets=None) -> Manifest:
+    """A manifest (binary, or the older JSON form) as an epic Manifest.
+    `secrets` is the build record's {secret GUID: hex key} map. EpicError for
+    anything else; versions above 22 say "Epic changed its format"."""
+    try:
+        if data[:1] in (b'{', b'\xef'):
+            return _json(data)
+        if len(data) < _HEAD:
+            raise ValueError('short')
+        return _binary(data, secrets)
+    except EpicError:
+        raise
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, struct.error,
+            UnicodeError, RecursionError, MemoryError, OverflowError):
+        raise _bad() from None
+
+
+def to_depot(m: Manifest) -> depot.Manifest:
+    """`m` for the store-neutral engine. A chunk's key is its GUID as hex;
+    `size` is its decoded window, `csize` what Epic sends, `codec` 'none'
+    (fetch() has already undone the header, AES-GCM and zlib) and `sha1` the
+    check of the decoded bytes. A file part starts `skip` bytes into its
+    chunk, and sits at the next free offset of the file."""
+    chunks = {k: depot.Chunk(k, c.window, c.size, codec='none', sha1=c.sha1)
+              for k, c in m.chunks.items()}
+    entries = []
+    for f in m.files:
+        try:
+            depot.safe_join('.', f.name)
+        except depot.DepotError:
+            raise EpicError("Epic's file list has an unsafe file name", 'path') from None
+        if f.link:
+            entries.append(depot.Entry(f.name, 'link', target=f.link, exec=f.exec))
+            continue
+        parts, at = [], 0
+        for key, off, size in f.parts:
+            if key not in chunks or off + size > chunks[key].size:
+                raise EpicError("Epic's file list points at a missing chunk", 'manifest')
+            parts.append(depot.Part(key, at, size, off))
+            at += size
+        entries.append(depot.Entry(f.name, 'file', tuple(parts), at, f.md5, f.sha256, f.exec,
+                                   None, f.sha1))
+    return depot.Manifest(m.build_version, tuple(entries), chunks)
+
+
+def launch_exe(m: Manifest) -> str:
+    """The game's exe, relative to its folder, with forward slashes."""
+    return m.launch_exe.replace('\\', '/')
+
+
+def launch_command(m: Manifest) -> str:
+    """The arguments the manifest puts after the exe."""
+    return m.launch_command
+
+
+def prereq(m: Manifest) -> 'dict | None':
+    """The redistributable installer the game asks for ({ids, name, path,
+    args}), or None."""
+    if not m.prereq_path:
+        return None
+    return {'ids': m.prereq_ids, 'name': m.prereq_name, 'path': m.prereq_path.replace('\\', '/'),
+            'args': m.prereq_args}
+
+
+def _words_bytes(key: str) -> bytes:
+    return b''.join(struct.pack('<I', int(key[i:i + 8], 16)) for i in range(0, 32, 8))
+
+
+def chunk_path(c: EChunk, version: int) -> str:
+    """Where a chunk lives below the manifest's folder: ChunksV3 up to
+    manifest version 14, ChunksV4 from 15 (ChunksV2 before 6), ChunksV5 from
+    22, which adds a level named after the key's GUID ('plain' when the chunk
+    isn't encrypted) and a base64url file name."""
+    group = '%02d' % c.group
+    if version >= 22:
+        raw = struct.pack('<Q', c.hash) + _words_bytes(c.key)
+        name = base64.urlsafe_b64encode(raw).rstrip(b'=').decode()
+        return f"ChunksV5/{group}/{c.secret or _PLAIN_KEY}/{name}.chunk"
+    folder = 'ChunksV4' if version >= 15 else 'ChunksV3' if version >= 6 else 'ChunksV2'
+    return f"{folder}/{group}/{c.hash:016X}_{c.key}.chunk"
+
+
+def decode(raw: bytes, c: EChunk, secrets=None) -> bytes:
+    """A fetched chunk file as its data: header, then AES-GCM (an encrypted
+    chunk), then zlib, each checked. The data's SHA-1 must match the chunk's
+    header and the manifest. EpicError, kind 'hash', 'manifest',
+    'preload' or 'unsupported'."""
+    try:
+        magic, hv, hsize, csize = struct.unpack('<IIII', raw[:16])
+        guid = raw[16:32]
+        stored = raw[40]
+        pos = 41
+        sha = b''
+        if hv >= 2:
+            sha, pos = raw[pos:pos + 20], pos + 21
+        usize = struct.unpack('<I', raw[pos:pos + 4])[0] if hv >= 3 else c.window
+        secret, tag = (raw[hsize - 32:hsize - 16], raw[hsize - 16:hsize]) if hv >= 4 \
+            else (b'', b'')
+        if (magic != CHUNK_MAGIC or hv not in (2, 3, 4) or hsize != {2: 62, 3: 66, 4: 98}[hv]
+                or len(raw) != hsize + csize or len(sha) != 20 or usize > BODY_MAX):
+            raise ValueError('header')
+    except (ValueError, struct.error, IndexError):
+        raise EpicError("A downloaded Epic chunk wasn't readable", 'manifest') from None
+    if _guid(guid) != c.key:
+        raise EpicError("A downloaded Epic chunk is not the one asked for", 'hash')
+    body = raw[hsize:]
+    if stored & 2:
+        key = _need_key(secrets, secret.hex())
+        try:
+            body = crypto.aes_gcm_decrypt(key, sha[:12], body, tag)
+        except crypto.CryptoError:
+            raise EpicError("A downloaded Epic chunk failed its check", 'hash') from None
+    if stored & 1:
+        try:
+            body = zlib.decompressobj().decompress(body, usize + 1)
+        except zlib.error:
+            raise EpicError("A downloaded Epic chunk couldn't be unpacked", 'hash') from None
+    digest = hashlib.sha1(body).hexdigest()
+    if len(body) != usize or digest != sha.hex() or (c.sha1 and digest != c.sha1.lower()):
+        raise EpicError("A downloaded Epic chunk failed its check", 'hash')
+    return body
+
+
+# --- the build record and the CDNs ------------------------------------------
+
+ERROR = EpicError               # what the store-neutral CLI (storeinstall.py) catches
+
+
+@dataclass(frozen=True)
+class Build:
+    """Epic's record of one build. `urls` (manifest addresses with their
+    per-CDN token query) and `secrets` (key GUID -> hex key) are credentials:
+    they stay out of repr()."""
+    app: str
+    build_version: str
+    hash: str
+    preloaded: bool = False
+    label: str = ''
+    urls: tuple = field(default=(), repr=False)
+    secrets: dict = field(default_factory=dict, repr=False)
+
+
+def _id(value, what: str) -> str:
+    text = str(value or '')
+    if not _ID.fullmatch(text) or text in ('.', '..'):
+        raise EpicError(f"That isn't an Epic {what}", 'input')
+    return text
+
+
+def _net_error(what: str, e: net.NetError) -> EpicError:
+    """`e` as an EpicError that names the status only (net's text can carry
+    an address)."""
+    code = getattr(e, 'status', None)
+    kind = 'auth' if code == 401 else 'missing' if code in (403, 404) else 'network'
+    err = EpicError(f"{what} failed" + (f" (HTTP {code})" if code else " (no connection)"), kind)
+    err.status = code
+    return err
+
+
+def manifest_info(namespace, item, app, token, *, label: str = 'Live',
+                  platform: str = 'Windows', get=None) -> Build:
+    """Epic's build record for `app` (assets/v2): its build version, manifest
+    hash, CDN addresses and decryption keys. `token` goes in a header to
+    Epic's API only. `get` is a seam shaped like net.get."""
+    get = get or net.get
+    url = (f"{API}/assets/v2/platform/{_id(platform, 'platform')}/namespace/"
+           f"{_id(namespace, 'namespace')}/catalogItem/{_id(item, 'item id')}/app/"
+           f"{_id(app, 'app name')}/label/{_id(label, 'label')}")
+    try:
+        raw = get(url, timeout=30, headers={'Authorization': f'Bearer {token}'},
+                  limit=8 << 20, secret=True)
+    except net.NetError as e:
+        raise _net_error("Epic's build list", e) from None
+    try:
+        els = json.loads(raw).get('elements')
+        if not isinstance(els, list) or not els:
+            raise EpicError("Epic has no build of that game", 'missing')
+        if len(els) != 1:
+            raise EpicError(FORMAT, 'format')
+        el = els[0]
+        urls = []
+        for man in el['manifests']:
+            query = urlencode([(q['name'], q['value']) for q in man.get('queryParams') or ()])
+            urls.append(str(man['uri']) + ('?' + query if query else ''))
+        secrets = {str(k): str(v) for k, v in (el.get('secrets') or {}).items()}
+        return Build(str(el['appName']), str(el['buildVersion']), str(el['hash']).lower(),
+                     bool(el.get('isPreloaded')), str(el.get('labelName') or ''),
+                     tuple(urls), secrets)
+    except EpicError:
+        raise
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError, RecursionError):
+        raise EpicError("Epic's build list wasn't what Epic sends", 'manifest') from None
+
+
+def _prefer() -> str:
+    """The `[epic] cdn` host from config.toml ('' without one)."""
+    try:
+        data = tomllib.loads(paths.CONFIG_PATH.read_text(encoding='utf-8-sig'))
+        return str((data.get('epic') or {}).get('cdn') or '').strip().lower()
+    except (OSError, ValueError, AttributeError):
+        return ''
+
+
+def cdn_order(urls, prefer: 'str | None' = None) -> list:
+    """The https addresses in `urls`, the `[epic] cdn` host (or `prefer`)
+    first, the rest in Epic's order. Anything not https is dropped."""
+    want = (_prefer() if prefer is None else str(prefer or '')).lower()
+    good = []
+    for u in urls:
+        try:
+            if str(u).startswith('https://') and urlsplit(str(u)).hostname:
+                good.append(str(u))
+        except ValueError:
+            continue
+    return ([u for u in good if urlsplit(u).hostname.lower() == want]
+            + [u for u in good if urlsplit(u).hostname.lower() != want]) if want else good
+
+
+def _base(url: str) -> str:
+    """The folder a manifest URL lives in, without its file name or query
+    (chunks need no CDN token)."""
+    u = urlsplit(url)
+    return f"https://{u.netloc}{u.path.rsplit('/', 1)[0]}"
+
+
+def _retry(e: net.NetError) -> bool:
+    code = getattr(e, 'status', None)
+    return code is None or code in RETRY_STATUS or code >= 500
+
+
+def fetch_manifest(build: Build, *, prefer: 'str | None' = None, pool=None, get=None):
+    """(Manifest, bases): the build's manifest from the first CDN that serves
+    it (the next one on 403, 404, 5xx or no connection), checked against
+    Epic's hash, and the CDN folders in the order to fetch chunks from."""
+    urls = cdn_order(build.urls, prefer)
+    if not urls:
+        raise EpicError("Epic gave no download address", 'missing')
+    own = pool is None and get is None
+    pool = pool or net.Pool(secret=True)
+    fetch = get or pool.get
+    last = None
+    try:
+        for i, url in enumerate(urls):
+            try:
+                raw = fetch(url, timeout=60, limit=MANIFEST_MAX, secret=True)
+            except net.NetError as e:
+                last = _net_error("The Epic file list download", e)
+                if _retry(e):
+                    continue
+                raise last from None
+            if hashlib.sha1(raw).hexdigest() != build.hash:
+                raise EpicError("Epic's file list failed its checksum", 'hash')
+            man = load(raw, build.secrets)
+            bases = [_base(u) for u in urls[i:] + urls[:i]]
+            return man, bases
+        raise last
+    finally:
+        if own:
+            pool.close()
+
+
+def fetcher(m: Manifest, bases, *, secrets=None, pool=None):
+    """`fetch(chunk) -> bytes` for depot.run: the decoded data of a chunk of
+    `m`, from the CDN folder in `bases` that works (the next on 403, 404, 5xx
+    or no connection; the one that worked is tried first from then on)."""
+    pool = pool or net.Pool(secret=True)
+    state, lock, tls = {'at': 0}, threading.Lock(), threading.local()
+    raw = depot.http_fetcher(lambda chunk: tls.url, pool=pool)
+    secrets = secrets or {}
+
+    def fetch(chunk: depot.Chunk) -> bytes:
+        c = m.chunks.get(chunk.key)
+        if c is None:
+            raise EpicError("Epic's file list points at a missing chunk", 'manifest')
+        path = chunk_path(c, m.version)
+        n, last = len(bases), None
+        for step in range(n):
+            at = (state['at'] + step) % n
+            tls.url = f"{bases[at]}/{path}"
+            try:
+                data = raw(chunk)
+            except net.NetError as e:
+                last = _net_error("The Epic download", e)
+                if _retry(e):
+                    continue
+                raise last from None
+            with lock:
+                state['at'] = at
+            return decode(data, c, secrets)
+        raise last
+    return fetch

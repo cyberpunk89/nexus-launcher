@@ -18,7 +18,8 @@ from pathlib import Path
 
 from . import net, platform
 
-JOURNAL = Path('.nexus') / 'depot.json'
+JOURNAL = Path('.nexus') / 'depot.json'     # the whole-file journal older Nexus wrote
+LOG = Path('.nexus') / 'depot.log'          # the append-only one: a header, then 'c<chunk>' and 'f<json path>'
 PART = '.nexus-part'
 _GONE = {401: 'auth', 403: 'auth', 404: 'missing'}
 _BACKOFF = 0.5          # seconds, times the attempt number
@@ -44,6 +45,7 @@ class Chunk:
     md5: str | None = None      # of the uncompressed bytes
     cmd5: str | None = None     # of the fetched bytes
     codec: str = 'zlib'         # 'zlib' | 'none'
+    sha1: str | None = None     # of the uncompressed bytes
 
 
 @dataclass(frozen=True)
@@ -64,6 +66,7 @@ class Entry:
     sha256: str | None = None
     exec: bool = False
     target: str | None = None   # a link's target, relative to its folder
+    sha1: str | None = None
 
 
 @dataclass(frozen=True)
@@ -82,9 +85,10 @@ class Manifest:
 def dump(m: Manifest) -> dict:
     """`m` as plain JSON-able data (kept beside an installed build)."""
     return {'build': m.build,
-            'chunks': {k: [c.size, c.csize, c.md5, c.cmd5, c.codec] for k, c in m.chunks.items()},
+            'chunks': {k: [c.size, c.csize, c.md5, c.cmd5, c.codec, *([c.sha1] if c.sha1 else [])]
+                       for k, c in m.chunks.items()},
             'entries': [{'path': e.path, 'kind': e.kind, 'size': e.size, 'md5': e.md5,
-                         'sha256': e.sha256, 'exec': e.exec, 'target': e.target,
+                         'sha256': e.sha256, 'sha1': e.sha1, 'exec': e.exec, 'target': e.target,
                          'parts': [[p.chunk, p.offset, p.size, p.skip] for p in e.parts]}
                         for e in m.entries]}
 
@@ -92,13 +96,14 @@ def dump(m: Manifest) -> dict:
 def load(d) -> Manifest:
     """The Manifest `dump` made; DepotError('manifest') for anything else."""
     try:
-        chunks = {str(k): Chunk(str(k), int(v[0]), int(v[1]), v[2], v[3], str(v[4]))
+        chunks = {str(k): Chunk(str(k), int(v[0]), int(v[1]), v[2], v[3], str(v[4]),
+                                  v[5] if len(v) > 5 else None)
                   for k, v in d['chunks'].items()}
         entries = tuple(
             Entry(str(e['path']), str(e.get('kind', 'file')),
                   tuple(Part(str(q[0]), int(q[1]), int(q[2]), int(q[3])) for q in e.get('parts', ())),
                   int(e.get('size', 0)), e.get('md5'), e.get('sha256'), bool(e.get('exec')),
-                  e.get('target'))
+                  e.get('target'), e.get('sha1'))
             for e in d['entries'])
         return Manifest(str(d['build']), entries, chunks)
     except (TypeError, ValueError, KeyError, IndexError, AttributeError):
@@ -223,10 +228,10 @@ def _check_parts(e: Entry, chunks: dict) -> None:
         if (min(part.offset, part.skip, part.size) < 0 or part.skip + part.size > c.size
                 or part.offset + part.size > e.size or part.offset < end):
             raise DepotError(f"{e.path}: parts don't fit", 'manifest')
-        if part.offset > end and not (e.md5 or e.sha256):
+        if part.offset > end and not (e.md5 or e.sha256 or e.sha1):
             raise DepotError(f"{e.path}: parts leave a gap", 'manifest')
         end = part.offset + part.size
-    if end != e.size and not (e.md5 or e.sha256):
+    if end != e.size and not (e.md5 or e.sha256 or e.sha1):
         raise DepotError(f"{e.path}: parts don't cover the file", 'manifest')
 
 
@@ -283,7 +288,7 @@ class Diff:
 def _same(a: Entry, b: Entry) -> bool:
     if (a.kind, a.size, a.target) != (b.kind, b.size, b.target):
         return False
-    for attr in ('md5', 'sha256'):
+    for attr in ('sha256', 'sha1', 'md5'):
         if getattr(a, attr) and getattr(b, attr):
             return _lc(getattr(a, attr)) == _lc(getattr(b, attr))
     return a.parts == b.parts
@@ -321,14 +326,72 @@ def _size(path) -> int:
         return -1
 
 
-def _read_journal(dest: Path, build: str) -> dict:
-    """The journal of an interrupted run of this build, else {}."""
+def _read_log(dest: Path, build: str):
+    """(files, chunks, clean) from the append-only log of an interrupted run
+    of this build; None for no log, another build's, or an unreadable one.
+    `clean` is false when it has duplicates or a torn last line."""
+    try:
+        raw = (dest / LOG).read_bytes()
+    except OSError:
+        return None
+    lines = raw.decode('utf-8', 'replace').split('\n')
+    tail = lines.pop()                          # '' after a final newline, else a torn line
+    try:
+        head = json.loads(lines[0])
+    except (IndexError, ValueError):
+        return None
+    if not isinstance(head, dict) or head.get('v') != 2 or head.get('build') != build:
+        return None
+    files, chunks, count = set(), set(), 0
+    for line in lines[1:]:
+        if line[:1] == 'c':
+            chunks.add(line[1:])
+        elif line[:1] == 'f':
+            try:
+                files.add(str(json.loads(line[1:])))
+            except ValueError:
+                continue
+        else:
+            continue
+        count += 1
+    return files, chunks, not tail and count == len(files) + len(chunks)
+
+
+def _log_text(build: str, files, chunks) -> str:
+    return '\n'.join([json.dumps({'v': 2, 'build': build}),
+                      *('c' + k for k in sorted(chunks)),
+                      *('f' + json.dumps(f) for f in sorted(files)), ''])
+
+
+def _read_journal(dest: Path, build: str):
+    """(files, chunks) an interrupted run of this build got through, from the
+    log, else from an older Nexus's depot.json; empty sets for none. A log
+    with repeats or a torn end, and an old depot.json, are rewritten as a
+    compact log here."""
+    got = _read_log(dest, build)
+    if got:
+        files, chunks, clean = got
+        if not clean:
+            _compact(dest, build, files, chunks, False)
+        return files, chunks
     try:
         j = json.loads((dest / JOURNAL).read_text(encoding='utf-8'))
     except (OSError, ValueError):
-        return {}
-    ok = isinstance(j, dict) and j.get('v') == 1 and j.get('build') == build
-    return j if ok else {}
+        return set(), set()
+    if not (isinstance(j, dict) and j.get('v') == 1 and j.get('build') == build):
+        return set(), set()
+    files, chunks = set(j.get('files') or ()), set(j.get('chunks') or ())
+    _compact(dest, build, files, chunks, True)
+    return files, chunks
+
+
+def _compact(dest: Path, build: str, files, chunks, legacy: bool) -> None:
+    try:
+        net.write_atomic(dest / LOG, _log_text(build, files, chunks))
+    except OSError:
+        return                                  # the old journal stays; resuming still works
+    if legacy:
+        _drop(dest / JOURNAL)
 
 
 def plan(manifest: Manifest, dest, *, old: Manifest | None = None) -> Plan:
@@ -338,8 +401,7 @@ def plan(manifest: Manifest, dest, *, old: Manifest | None = None) -> Plan:
     parts_of = _check(manifest)
     folders = _Folders(dest)
     p = Plan(manifest, dest)
-    journal = _read_journal(dest, manifest.build)
-    finished = set(journal.get('files') or ())
+    finished, journal_chunks = _read_journal(dest, manifest.build)
     d = diff(old, manifest) if old else None
     changed = {e.path for e in (*d.added, *d.changed)} if d else set()
     for e in manifest.entries:
@@ -361,7 +423,7 @@ def plan(manifest: Manifest, dest, *, old: Manifest | None = None) -> Plan:
                 p.resumed.add(e.path)
     if d:
         _reuse(p, old, d)
-    for key in journal.get('chunks') or ():
+    for key in journal_chunks:
         uses = p.fetch.get(key)
         if uses and all(u.rel in p.resumed for u in uses):
             p.reused += sum(u.size for u in p.fetch.pop(key))
@@ -378,12 +440,12 @@ def _reuse(p: Plan, old: Manifest, d: Diff) -> None:
         here = kept.get(_fold(e.path))
         for part in e.parts if here else ():
             c = old.chunks.get(part.chunk)
-            if c and c.md5 and not part.skip and part.size == c.size:
-                have.setdefault((_lc(c.md5), c.size), (p.paths[here.path], part.offset))
+            if c and (c.md5 or c.sha1) and not part.skip and part.size == c.size:
+                have.setdefault((_lc(c.md5 or c.sha1), c.size), (p.paths[here.path], part.offset))
     for key in p.fetch:
         c = chunks[key]
-        if c.md5 and (_lc(c.md5), c.size) in have:
-            p.copy[key] = have[(_lc(c.md5), c.size)]
+        if (c.md5 or c.sha1) and (_lc(c.md5 or c.sha1), c.size) in have:
+            p.copy[key] = have[(_lc(c.md5 or c.sha1), c.size)]
     folders = _Folders(p.dest)
     for e in d.removed:
         p.removed.append(folders.resolve(_parts(safe_join('', e.path).as_posix()),
@@ -412,6 +474,16 @@ def _drop(path) -> None:
         pass
 
 
+def _forget(dest: Path) -> None:
+    """Delete both journal files, then .nexus if it is empty."""
+    for name in (LOG, JOURNAL):
+        _drop(dest / name)
+    try:
+        os.rmdir(_os((dest / LOG).parent))
+    except OSError:
+        pass
+
+
 def _hex(path, algo: str) -> str:
     h = hashlib.new(algo)
     with open(_os(path), 'rb') as f:
@@ -428,9 +500,15 @@ def _unpack(chunk: Chunk, wire: bytes) -> bytes:
         data = zlib.decompress(wire) if chunk.codec == 'zlib' else wire
     except zlib.error:
         raise DepotError(f"chunk {chunk.key}: cannot decompress", 'hash') from None
-    if len(data) != chunk.size or (chunk.md5 and hashlib.md5(data).hexdigest() != _lc(chunk.md5)):
+    if len(data) != chunk.size or not _data_ok(chunk, data):
         raise DepotError(f"chunk {chunk.key}: data is wrong", 'hash')
     return data
+
+
+def _data_ok(chunk: Chunk, data: bytes) -> bool:
+    """`data` (uncompressed) matches the chunk's sha1 and md5, where it has them."""
+    return ((not chunk.sha1 or hashlib.sha1(data).hexdigest() == _lc(chunk.sha1))
+            and (not chunk.md5 or hashlib.md5(data).hexdigest() == _lc(chunk.md5)))
 
 
 class _Run:
@@ -451,6 +529,7 @@ class _Run:
         self.finished = {e.path for e in plan.done}
         self.chunks = set(plan.kept)
         self.saved = time.monotonic()
+        self.logged = None              # (files, chunks) the log has; None before the first save
 
     def part(self, rel: str) -> Path:
         final = self.plan.paths[rel]
@@ -490,7 +569,7 @@ class _Run:
                 with open(_os(src), 'rb') as f:
                     f.seek(offset)
                     data = f.read(chunk.size)
-                if len(data) != chunk.size or hashlib.md5(data).hexdigest() != _lc(chunk.md5):
+                if len(data) != chunk.size or not _data_ok(chunk, data):
                     continue
                 self.write(self.plan.fetch[key], data)
             except OSError:
@@ -527,7 +606,7 @@ class _Run:
         e, part = self.entries[rel], self.part(rel)
         try:
             ok = os.path.getsize(_os(part)) == e.size
-            for algo, want in (('md5', e.md5), ('sha256', e.sha256)):
+            for algo, want in (('sha256', e.sha256), ('sha1', e.sha1), ('md5', e.md5)):
                 ok = ok and (not want or _hex(part, algo) == _lc(want))
         except OSError as err:
             raise DepotError(f"{rel}: {err}", 'disk') from None
@@ -554,25 +633,37 @@ class _Run:
         self.save()
 
     def save(self, force: bool = False) -> None:
-        """Write the journal, at most every 2 s unless `force`. It is rewritten
-        whole each time; parts are never fsynced, so after a power cut a
-        part may have holes, which the whole-file hash or verify() catches."""
+        """Append what is new to the journal, at most every 2 s unless
+        `force`. Parts are never fsynced, so after a power cut a part may
+        have holes, which the whole-file hash or verify() catches."""
         if not force and time.monotonic() - self.saved < 2:
             return
         self.saved = time.monotonic()
-        data = {'v': 1, 'build': self.plan.manifest.build,
-                'files': sorted(self.finished), 'chunks': sorted(self.chunks)}
+        build, path = self.plan.manifest.build, self.plan.dest / LOG
         try:
-            net.write_atomic(self.plan.dest / JOURNAL, json.dumps(data))
+            if self.logged is None:             # first save: start a log, or carry on with ours
+                got = _read_log(self.plan.dest, build)
+                if got and got[2]:
+                    self.logged = (got[0], got[1])
+                else:
+                    net.write_atomic(path, _log_text(build, self.finished, self.chunks))
+                    _drop(self.plan.dest / JOURNAL)
+                    self.logged = (set(self.finished), set(self.chunks))
+                    return
+            files, chunks = self.logged
+            new_f, new_c = self.finished - files, self.chunks - chunks
+            if new_f or new_c:
+                text = ''.join(['c' + k + '\n' for k in sorted(new_c)]
+                               + ['f' + json.dumps(f) + '\n' for f in sorted(new_f)])
+                with open(_os(path), 'ab') as f:
+                    f.write(text.encode('utf-8'))
+                files |= new_f
+                chunks |= new_c
         except OSError:
             pass            # only resuming suffers
 
     def forget(self) -> None:
-        _drop(self.plan.dest / JOURNAL)
-        try:
-            os.rmdir(_os((self.plan.dest / JOURNAL).parent))
-        except OSError:
-            pass
+        _forget(self.plan.dest)
 
     def links(self) -> None:
         for e in self.plan.links:
@@ -693,15 +784,15 @@ def _file_ok(path: Path, e: Entry, chunks: dict) -> bool:
     try:
         if _size(path) != e.size:
             return False
-        for algo, want in (('md5', e.md5), ('sha256', e.sha256)):
+        for algo, want in (('sha256', e.sha256), ('sha1', e.sha1), ('md5', e.md5)):
             if want:
                 return _hex(path, algo) == _lc(want)
         with open(_os(path), 'rb') as f:
             for part in e.parts:
                 c = chunks.get(part.chunk)
-                if c and c.md5 and not part.skip and part.size == c.size:
+                if c and (c.md5 or c.sha1) and not part.skip and part.size == c.size:
                     f.seek(part.offset)
-                    if hashlib.md5(f.read(c.size)).hexdigest() != _lc(c.md5):
+                    if not _data_ok(c, f.read(c.size)):
                         return False
     except OSError:
         return False
@@ -727,6 +818,7 @@ def remove(dest, manifest: Manifest, posix: bool = False) -> int:
                 gone += victim is path
         dirs.update(q for q in path.parents if dest in q.parents)
     _drop(dest / JOURNAL)
+    _drop(dest / LOG)
     for folder in sorted(dirs, key=lambda q: len(q.parts), reverse=True):
         try:
             os.rmdir(_os(folder))
@@ -735,9 +827,13 @@ def remove(dest, manifest: Manifest, posix: bool = False) -> int:
     return gone
 
 
-def http_fetcher(url_for, *, timeout: float = 60):
+def http_fetcher(url_for, *, timeout: float = 60, pool=None):
     """A `fetch(chunk)` over https: `url_for(chunk)` is the (signed) URL.
-    Errors name the host and status only, never the URL."""
+    Errors name the host and status only, never the URL. With `pool` (a
+    net.Pool) the workers reuse one connection per host."""
     def fetch(chunk: Chunk) -> bytes:
-        return net.get(url_for(chunk), timeout=timeout, secret=True, limit=chunk.csize)
+        url = url_for(chunk)
+        if pool is not None:
+            return pool.get(url, timeout=timeout, secret=True, limit=chunk.csize)
+        return net.get(url, timeout=timeout, secret=True, limit=chunk.csize)
     return fetch

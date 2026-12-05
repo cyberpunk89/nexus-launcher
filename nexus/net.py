@@ -20,6 +20,7 @@ class NetError(Exception):
         super().__init__(message)
         self.status = status               # the HTTP status, when there was one
         self.retry_after = retry_after     # seconds the server asked us to wait, if it did
+        self.body = b''                    # up to 4 KB of a 4xx reply's body (post, Pool)
 
 
 def retry_after(headers, now: float | None = None) -> float | None:
@@ -172,19 +173,130 @@ def get(url: str, timeout: float = 20, headers: dict | None = None,
     return data
 
 
-def post(url: str, data: bytes, headers: dict | None = None, timeout: float = 15) -> bytes:
-    """A small POST (push notifications). https only; the headers go to this
-    host alone — a redirect elsewhere drops Authorization (see _open)."""
+def post(url: str, data: bytes, headers: dict | None = None, timeout: float = 15, *,
+         secret: bool = False, limit: int = 1 << 16) -> bytes:
+    """A small POST (push notifications, token exchanges). https only; the
+    headers go to this host alone - a redirect elsewhere drops Authorization
+    (see _open). `secret`: the URL or the body carries a token, so errors
+    name the host and the status only. A 4xx's NetError keeps up to 4 KB of
+    the reply as `.body`, for the caller to read the store's error code."""
     import urllib.request
     if not url.startswith('https://'):
-        raise NetError(f"refusing non-https URL: {url}")
+        raise NetError(f"refusing non-https URL: {_where(url, secret)}")
     req = urllib.request.Request(url, data=data, method='POST',
                                  headers={'User-Agent': UA, **(headers or {})})
     try:
         with _open(req, timeout) as r:
-            return r.read(1 << 16)
-    except errors() as e:
-        raise NetError(f"{url}: {getattr(e, 'reason', e)}", getattr(e, 'code', None)) from None
+            return r.read(limit)
+    except (*errors(), ValueError) as e:
+        err = _fail(url, secret, e) if secret else NetError(
+            f"{url}: {getattr(e, 'reason', e)}", getattr(e, 'code', None))
+        status = getattr(e, 'code', None)
+        if isinstance(status, int) and 400 <= status < 500 and hasattr(e, 'read'):
+            try:
+                err.body = e.read(4096)
+            except (OSError, ValueError):
+                pass
+        raise err from None
+
+
+def _connect(host: str, port: int | None, timeout: float):
+    """One https connection (a seam: tests reach a local server through it)."""
+    import http.client
+    return http.client.HTTPSConnection(host, port, timeout=timeout)
+
+
+class Pool:
+    """Keep-alive GETs for many small downloads from a few hosts (a depot's
+    chunks from a CDN): one HTTPSConnection per worker thread and host,
+    reused for the next request and reopened when it fails. https only;
+    redirects are not followed. `secret`: the URL carries a token, so errors
+    name the host and the status only (no path, query or address)."""
+
+    def __init__(self, *, secret: bool = False, timeout: float = 60):
+        self.secret, self.timeout = secret, timeout
+        self._local = threading.local()
+        self._all, self._lock = [], threading.Lock()
+
+    def _conn(self, host: str, port, timeout: float):
+        conns = self._local.__dict__.setdefault('conns', {})
+        got = conns.get((host, port))
+        if got is None:
+            got = conns[(host, port)] = [_connect(host, port, timeout), False]   # [conn, used]
+            with self._lock:
+                self._all.append(got[0])
+        got[0].timeout = timeout
+        return got
+
+    def _drop(self, host: str, port) -> None:
+        got = self._local.__dict__.setdefault('conns', {}).pop((host, port), None)
+        if got:
+            try:
+                got[0].close()
+            except OSError:
+                pass
+
+    def get(self, url: str, *, timeout: float | None = None, limit: int = 32 << 20,
+            headers: dict | None = None, secret: bool | None = None) -> bytes:
+        """The body of `url`. NetError (with .status and, up to 4 KB of a
+        4xx's .body) for anything but a 2xx."""
+        from urllib.parse import urlsplit
+        secret = self.secret if secret is None else secret
+        if not url.startswith('https://'):
+            raise NetError(f"refusing non-https URL: {_where(url, secret)}")
+        try:
+            u = urlsplit(url)
+            host, port = u.hostname or '', u.port
+            target = (u.path or '/') + (f'?{u.query}' if u.query else '')
+        except ValueError:
+            raise NetError(f"{_where(url, secret)}: malformed URL") from None
+        if not host:
+            raise NetError(f"{_where(url, secret)}: malformed URL")
+        timeout = self.timeout if timeout is None else timeout
+        h = {'User-Agent': UA, **(headers or {})}
+        for attempt in (0, 1):
+            reused = False
+            try:
+                got = self._conn(host, port, timeout)
+                reused = got[1]
+                got[1] = True
+                got[0].request('GET', target, headers=h)
+                r = got[0].getresponse()
+                body = r.read(limit + 1) if r.status < 400 else r.read(4096)
+                if r.status < 400 and len(body) <= limit:
+                    r.read()                    # keep-alive: nothing left in the pipe
+            except (*errors(), ValueError) as e:
+                self._drop(host, port)
+                if reused and attempt == 0 and not isinstance(e, TimeoutError):
+                    continue                    # the server closed an idle connection
+                raise _fail(url, secret, e) from None
+            if r.will_close or (r.status >= 400 and not r.isclosed()):
+                self._drop(host, port)       # closing, or a long error page left in the pipe
+            break
+        if r.status >= 300:
+            err = NetError(f"{_where(url, secret)}: HTTP {r.status}", r.status,
+                           retry_after(r.headers))
+            err.body = body if r.status >= 400 else b''
+            raise err
+        if len(body) > limit:
+            self._drop(host, port)
+            raise NetError(f"{_where(url, secret)}: response larger than {limit} bytes")
+        return body
+
+    def close(self) -> None:
+        with self._lock:
+            conns, self._all = self._all, []
+        for c in conns:
+            try:
+                c.close()
+            except OSError:
+                pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
 
 
 def final_url(url: str, timeout: float = 20) -> str:

@@ -335,14 +335,20 @@ class Resume(unittest.TestCase):
         patch = mock.patch.object(depot, '_BACKOFF', 0)
         patch.start()
         self.addCleanup(patch.stop)
-        self.journal = self.dest / '.nexus' / 'depot.json'
+        self.journal = self.dest / '.nexus' / 'depot.json'      # the old whole-file journal
+        self.log = self.dest / '.nexus' / 'depot.log'
+
+    def logged(self):
+        """(build, chunk keys) in the journal log."""
+        head, *lines = self.log.read_text().splitlines()
+        return json.loads(head)['build'], sorted(x[1:] for x in lines if x[0] == 'c')
 
     def test_kill_at_chunk_n_resumes_without_refetch(self):
         m, blobs = build(self.FILES)
         first = FakeFetch(blobs, fail_at=3)
         with self.assertRaises(depot.DepotError):
             depot.run(depot.plan(m, self.dest), first, workers=1, retries=0)
-        self.assertEqual(json.loads(self.journal.read_text())['build'], 'b1')
+        self.assertEqual(self.logged()[0], 'b1')
         second = FakeFetch(blobs)
         again = depot.plan(m, self.dest)
         left = [k for k in blobs if k not in first.calls[:2]]
@@ -351,7 +357,80 @@ class Resume(unittest.TestCase):
         self.assertFalse(set(second.calls) & set(first.calls[:2]))
         for path, data in self.FILES.items():
             self.assertEqual((self.dest / path).read_bytes(), data)
+        self.assertFalse(self.journal.exists() or self.log.exists())
+
+    def test_old_depot_json_still_resumes(self):
+        m, blobs = build(self.FILES)
+        first = FakeFetch(blobs, fail_at=3)
+        with self.assertRaises(depot.DepotError):
+            depot.run(depot.plan(m, self.dest), first, workers=1, retries=0)
+        done = first.calls[:2]
+        # what an older Nexus left: a depot.json and no log
+        (self.dest / '.nexus' / 'depot.log').unlink(missing_ok=True)
+        self.journal.write_text(json.dumps({'v': 1, 'build': 'b1', 'files': ['a.bin'],
+                                            'chunks': sorted(done)}))
+        again = depot.plan(m, self.dest)
+        self.assertEqual(sorted(again.fetch), sorted(k for k in blobs if k not in done))
+        second = FakeFetch(blobs)
+        depot.run(again, second, workers=1)
+        self.assertFalse(set(second.calls) & set(done))
+        for path, data in self.FILES.items():
+            self.assertEqual((self.dest / path).read_bytes(), data)
         self.assertFalse(self.journal.exists())
+        self.assertFalse((self.dest / '.nexus' / 'depot.log').exists())
+
+    def test_journal_is_appended_and_a_torn_tail_is_ignored(self):
+        m, blobs = build(self.FILES)
+        first = FakeFetch(blobs, fail_at=4)
+        with self.assertRaises(depot.DepotError):
+            depot.run(depot.plan(m, self.dest), first, workers=1, retries=0)
+        log = self.dest / '.nexus' / 'depot.log'
+        self.assertTrue(log.exists())
+        self.assertFalse(self.journal.exists())
+        with open(log, 'ab') as f:
+            f.write(b'c' + md5(b'BBBBBBBB').encode()[:10])       # killed mid-line
+        again = depot.plan(m, self.dest)
+        self.assertEqual(sorted(again.fetch), sorted(k for k in blobs if k not in first.calls[:3]))
+        second = FakeFetch(blobs)
+        depot.run(again, second, workers=1)
+        for path, data in self.FILES.items():
+            self.assertEqual((self.dest / path).read_bytes(), data)
+
+    def test_remove_and_forget_delete_both_journals(self):
+        m, blobs = build(self.FILES)
+        with self.assertRaises(depot.DepotError):
+            depot.run(depot.plan(m, self.dest), FakeFetch(blobs, fail_at=3), workers=1, retries=0)
+        self.journal.write_text('{}')
+        depot.remove(self.dest, m)
+        self.assertFalse((self.dest / '.nexus').exists())
+        # a finished install leaves neither
+        depot.run(depot.plan(m, self.dest), FakeFetch(blobs))
+        self.assertEqual(sorted(p.name for p in (self.dest / '.nexus').glob('*')), [])
+
+    def test_100k_chunk_journal_resumes_under_1s(self):
+        n = 100_000
+        keys = [f'k{i:06d}' for i in range(n)]
+        chunks = {k: depot.Chunk(k, 1, 1, codec='none') for k in keys}
+        entry = depot.Entry('big.bin', size=n, parts=tuple(depot.Part(k, i, 1)
+                                                           for i, k in enumerate(keys)))
+        m = depot.Manifest('b1', (entry,), chunks)
+        (self.dest / '.nexus').mkdir(parents=True)
+        (self.dest / 'big.bin.nexus-part').write_bytes(b'\0' * n)
+        run = depot._Run(depot.plan(m, self.dest), None, None, None, 1, 0)
+        run.chunks.update(keys[:n - 10])
+        run.save(True)
+        self.assertEqual(len(depot.plan(m, self.dest).fetch), 10)       # the log is there
+        t = time.perf_counter()
+        for _ in range(3):
+            p = depot.plan(m, self.dest)
+        self.assertEqual(sorted(p.fetch), keys[n - 10:])
+        self.assertLess((time.perf_counter() - t) / 3, 1.0)
+        # saving after more chunks lands appends, not a rewrite of 100k lines
+        before = (self.dest / '.nexus' / 'depot.log').stat().st_size
+        run.chunks.update(keys[n - 5:])
+        run.save(True)
+        grown = (self.dest / '.nexus' / 'depot.log').stat().st_size - before
+        self.assertLess(grown, 100)
 
     def test_other_build_journal_ignored(self):
         m, blobs = build(self.FILES)
@@ -379,8 +458,7 @@ class Resume(unittest.TestCase):
         with self.assertRaises(depot.Cancelled):
             depot.run(depot.plan(m, self.dest), fetch, workers=1,
                       cancel=lambda: len(fetch.calls) >= 2)
-        saved = json.loads(self.journal.read_text())
-        self.assertEqual(sorted(saved['chunks']), sorted(fetch.calls))
+        self.assertEqual(self.logged()[1], sorted(fetch.calls))
         self.assertEqual(len(fetch.calls), 2)
 
 
@@ -494,6 +572,70 @@ class Verify(unittest.TestCase):
             depot.verify(self.dest, m, cancel=lambda: True)
 
 
+class Sha1(unittest.TestCase):
+    """Stores that name chunks and files by SHA-1 (Epic) need no md5."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dest = Path(self.tmp.name) / 'game'
+        self.addCleanup(self.tmp.cleanup)
+        patch = mock.patch.object(depot, '_BACKOFF', 0)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    @staticmethod
+    def sha1_build(data: bytes, file_sha1=None, chunk_sha1=None):
+        key = 'c1'
+        chunk = depot.Chunk(key, len(data), len(data), codec='none',
+                            sha1=chunk_sha1 or hashlib.sha1(data).hexdigest().upper())
+        entry = depot.Entry('a.bin', parts=(depot.Part(key, 0, len(data)),), size=len(data),
+                            sha1=file_sha1 or hashlib.sha1(data).hexdigest())
+        return depot.Manifest('b1', (entry,), {key: chunk}), {key: data}
+
+    def test_chunk_and_file_sha1_checked(self):
+        data = b'sha one data!'
+        m, blobs = self.sha1_build(data)
+        depot.run(depot.plan(m, self.dest), FakeFetch(blobs), retries=0)    # upper-case chunk hash ok
+        self.assertEqual((self.dest / 'a.bin').read_bytes(), data)
+        self.assertEqual(depot.verify(self.dest, m), [])
+        (self.dest / 'a.bin').write_bytes(b'x' * len(data))
+        self.assertEqual([e.path for e in depot.verify(self.dest, m)], ['a.bin'])
+        # a chunk that fails its sha1
+        bad, blobs = self.sha1_build(data, chunk_sha1='0' * 40)
+        with self.assertRaises(depot.DepotError) as cm:
+            depot.run(depot.plan(bad, Path(self.tmp.name) / 'g2'), FakeFetch(blobs), retries=0)
+        self.assertEqual(cm.exception.kind, 'hash')
+        # a file that fails its sha1 while its chunk is fine
+        bad, blobs = self.sha1_build(data, file_sha1='1' * 40)
+        g3 = Path(self.tmp.name) / 'g3'
+        with self.assertRaises(depot.DepotError) as cm:
+            depot.run(depot.plan(bad, g3), FakeFetch(blobs), retries=0)
+        self.assertEqual(cm.exception.kind, 'hash')
+        self.assertFalse((g3 / 'a.bin').exists())
+
+    def test_sha1_decides_sameness_and_chunk_reuse(self):
+        a = depot.Entry('f', size=3, sha1='AA' * 20)
+        self.assertFalse(depot._same(a, depot.Entry('f', size=3, sha1='bb' * 20)))
+        self.assertTrue(depot._same(a, depot.Entry('f', size=3, sha1='aa' * 20)))
+        raw = b'12345678'
+        sha = hashlib.sha1(raw).hexdigest()
+        ch = depot.Chunk('c1', 8, 8, codec='none', sha1=sha)
+        old = depot.Manifest('b1', (depot.Entry('keep', parts=(depot.Part('c1', 0, 8),), size=8),),
+                             {'c1': ch})
+        blobs = {'c1': raw}
+        depot.run(depot.plan(old, self.dest), FakeFetch(blobs))
+        ch2 = depot.Chunk('n9', 8, 8, codec='none', sha1=sha)
+        new = depot.Manifest('b2', (depot.Entry('keep', parts=(depot.Part('c1', 0, 8),), size=8),
+                                    depot.Entry('fresh', parts=(depot.Part('n9', 0, 8),), size=8)),
+                             {'c1': ch, 'n9': ch2})
+        p = depot.plan(new, self.dest, old=old)
+        self.assertIn('n9', p.copy)
+        fetch = FakeFetch(blobs)
+        depot.run(p, fetch)
+        self.assertEqual(fetch.calls, [])
+        self.assertEqual((self.dest / 'fresh').read_bytes(), raw)
+
+
 class Serialise(unittest.TestCase):
     def test_round_trip_and_bad_data(self):
         m, _ = build({'a.bin': b'AAAAAAAABBBBBBBB', 'sub/b.bin': b'CCCCCCCC'})
@@ -513,6 +655,26 @@ class Serialise(unittest.TestCase):
                 with self.assertRaises(depot.DepotError) as cm:
                     depot.load(bad)
                 self.assertEqual(cm.exception.kind, 'manifest')
+
+    def test_old_five_field_dump_loads(self):
+        old = {'build': 'b0',
+               'chunks': {'k': [8, 5, 'a' * 32, 'b' * 32, 'zlib'], 'n': [4, 4, None, None, 'none']},
+               'entries': [{'path': 'f', 'kind': 'file', 'size': 8, 'md5': 'c' * 32,
+                            'sha256': None, 'exec': False, 'target': None,
+                            'parts': [['k', 0, 8, 0]]}]}
+        m = depot.load(json.loads(json.dumps(old)))
+        self.assertIsNone(m.chunks['k'].sha1)
+        self.assertEqual(m.chunks['k'], depot.Chunk('k', 8, 5, 'a' * 32, 'b' * 32, 'zlib'))
+        self.assertIsNone(m.entries[0].sha1)
+        self.assertEqual(depot.dump(m)['chunks'], old['chunks'])     # still written as 5 fields
+
+    def test_sha1_round_trips(self):
+        m = depot.Manifest('b', (depot.Entry('f', size=4, sha1='ab' * 20,
+                                             parts=(depot.Part('k', 0, 4),)),),
+                           {'k': depot.Chunk('k', 4, 4, codec='none', sha1='cd' * 20)})
+        d = json.loads(json.dumps(depot.dump(m)))
+        self.assertEqual(len(d['chunks']['k']), 6)
+        self.assertEqual(depot.load(d), m)
 
 
 class Remove(unittest.TestCase):
@@ -566,6 +728,15 @@ class Seams(unittest.TestCase):
             self.assertEqual(fetch(chunk), b'12345')
         get.assert_called_once_with('https://cdn.example/k1?sig=1', timeout=9,
                                     secret=True, limit=5)
+
+    def test_http_fetcher_over_a_pool(self):
+        pool = mock.Mock()
+        pool.get.return_value = b'12345'
+        fetch = depot.http_fetcher(lambda c: f'https://cdn.example/{c.key}?sig=1', timeout=9,
+                                   pool=pool)
+        self.assertEqual(fetch(depot.Chunk('k1', 8, 5)), b'12345')
+        pool.get.assert_called_once_with('https://cdn.example/k1?sig=1', timeout=9,
+                                         secret=True, limit=5)
 
 
 class LongPaths(unittest.TestCase):
