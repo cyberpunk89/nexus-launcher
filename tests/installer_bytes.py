@@ -18,12 +18,12 @@ ISDONE_HEADER = ('{tmp}\\ISDone.dll\0{app}\\data.bin\0English\0').encode('utf-16
 
 
 def loader_table(external, table_version=1) -> bytes:
-    """The setup loader's offset table: the 12-byte ID, nine packed uint32
-    (Version, TotalSize, OffsetEXE, CompressedSizeEXE, UncompressedSizeEXE,
-    CRCEXE, Offset0, Offset1, TableCRC). Offset1 == 0 means the data lives in
-    separate -N.bin files."""
-    fields = [table_version, 5000, 100, 200, 300, 0, 400, 0 if external else 9000]
-    body = LOADER_ID + struct.pack('<8I', *fields)
+    """The setup loader's offset table: the 12-byte ID, eight packed uint32
+    (Version, TotalSize, OffsetEXE, UncompressedSizeEXE, CRCEXE, Offset0,
+    Offset1, TableCRC), as in a real GOG 5.6.2 installer. Offset1 == 0 means
+    the data lives in separate -N.bin files."""
+    fields = [table_version, 5000, 100, 300, 0, 400, 0 if external else 9000]
+    body = LOADER_ID + struct.pack('<7I', *fields)
     return body + struct.pack('<I', zlib.crc32(body))
 
 

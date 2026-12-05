@@ -779,6 +779,12 @@ class WindowsTools(unittest.TestCase):
         self.assertTrue(lines[1].startswith('  [2/2] setup: exit '))
 
 
+# A fake `wine` on PATH and a Wine prefix: Linux's install path. On Windows
+# the same CLI run elevates for real (run_elevated, quiet: real HKCU
+# overrides) and its 'MZ' + zeros setup.exe never ends, so each test sat
+# out its 60 s timeout and the VM suite ran past 15 minutes; a run killed
+# meanwhile left its overrides on for QuietSetup to find.
+@linux_only
 class InstallFlow(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

@@ -5,7 +5,9 @@ linux_only, the Windows edition runs the same tests."""
 import io
 import sys
 import tempfile
+import struct
 import unittest
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -41,6 +43,16 @@ class InnoTag(Folder):
     def test_loader_table_external_and_embedded(self):
         self.assertIs(inno.inno_external_data(self.put('a.exe', B.inno_exe(external=True))), True)
         self.assertIs(inno.inno_external_data(self.put('b.exe', B.inno_exe(external=False))), False)
+
+    def test_real_gog_5_6_2_table(self):
+        # The exact 40 bytes after the ID in a real GOG 5.6.2 offline installer
+        # (Prince of Persia, read 2026-12-05): 7 fields + TableCRC, CRC over 12 + 28 bytes.
+        fields = (1, 808021, 339388, 1335808, 2030037409, 192512, 0)
+        body = B.LOADER_ID + struct.pack('<7I', *fields)
+        table = body + struct.pack('<I', zlib.crc32(body))
+        self.assertEqual(struct.unpack_from('<I', table, 40)[0], 2395076218)
+        exe = b'MZ' + b'\0' * 500 + table + b'\0' * 64
+        self.assertIs(inno.inno_external_data(self.put('gog.exe', exe)), True)
 
     def test_unknown_table_version_is_none(self):
         self.assertIsNone(inno.inno_external_data(

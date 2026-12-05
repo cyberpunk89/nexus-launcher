@@ -57,9 +57,10 @@ def inno_header(setup_exe: Path) -> bytes | None:
 def inno_external_data(setup_exe: Path) -> bool | None:
     """Whether the installer keeps its files in separate <name>-N.bin parts
     (GOG's offline installers do), from the setup loader's offset table: the
-    12-byte ID, then nine uint32 (Version, TotalSize, OffsetEXE,
-    CompressedSizeEXE, UncompressedSizeEXE, CRCEXE, Offset0, Offset1,
-    TableCRC); Offset1 is 0 when the data is external. None when the table
+    12-byte ID, then eight uint32 (Version, TotalSize, OffsetEXE,
+    UncompressedSizeEXE, CRCEXE, Offset0, Offset1, TableCRC; checked on a
+    real GOG 5.6.2 installer), TableCRC over the 40 bytes before it; Offset1
+    is 0 when the data is external. None when the table
     isn't found, is a version we don't know, or fails its CRC: "don't
     know", never a guess."""
     import mmap
@@ -67,12 +68,12 @@ def inno_external_data(setup_exe: Path) -> bool | None:
         with open(setup_exe, 'rb') as fh, \
                 mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as data:
             p = data.find(_LOADER_ID, 0, _SCAN_WINDOW)
-            if p < 0 or p + 12 + 36 > len(data):
+            if p < 0 or p + 12 + 32 > len(data):
                 return None
-            fields = struct.unpack_from('<9I', data, p + 12)
-            if fields[0] != 1 or zlib.crc32(data[p:p + 12 + 32]) != fields[8]:
+            fields = struct.unpack_from('<8I', data, p + 12)
+            if fields[0] != 1 or zlib.crc32(data[p:p + 12 + 28]) != fields[7]:
                 return None
-            return fields[7] == 0
+            return fields[6] == 0
     except (OSError, ValueError, MemoryError, struct.error):
         return None
 

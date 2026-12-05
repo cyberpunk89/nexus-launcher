@@ -220,12 +220,26 @@ class WindowsInstall(WindowsBase):
         self.assertEqual(self.entry()['exe'], str(self.base / 'sample-bento' / 'bin' / 'game.exe'))
 
 
+def deep_install_dir(tmp: Path) -> Path:
+    """An install folder of 215 characters wherever the temp folder is: the
+    game's folder in it (228) stays under the 248 characters a folder can
+    have without long paths (the user's own pick, not Nexus's), and its
+    deepest file (a support file under .nexus, 270) passes 260. Cleaned up
+    through platform.long_path, as shutil.rmtree can't reach that file on
+    Windows."""
+    base = tmp / ('g' * (113 - len(str(tmp)))) / ('h' * 100)
+    assert len(str(base)) == 215, base
+    return base
+
+
 class LongPaths(WindowsBase):
     """Windows' 260-character limit, with long paths off as Windows ships."""
 
     def deep_base(self):
         """The deepest file: a support file, under .nexus."""
-        self.base = self.tmp / ('g' * 120) / ('h' * 100)
+        from nexus import platform
+        self.base = deep_install_dir(self.tmp)
+        self.addCleanup(shutil.rmtree, platform.long_path(self.base.parent), True)
         return self.base / 'sample-bento' / '.nexus/gog-support/1000002/support/vc.exe'
 
     def test_warns_when_a_file_passes_260(self):
@@ -273,7 +287,7 @@ class LongPaths(WindowsBase):
     def test_deep_file_lands_and_verifies(self):
         import os
         from nexus import platform
-        deep = 'Content/' + 'Paks' * 12 + '/' + 'p' * 30 + '/level1.pak'
+        deep = 'Content/' + 'Paks' * 30 + '/' + 'p' * 40 + '/level1.pak'    # 180 on its own
         self.world.game = {'bin/game.exe': self.world.exe, deep: b'level' * 100}
         self.get = FakeGet(self.world.routes(self.serve))
         self.base = self.tmp / ('g' * 60)
@@ -340,7 +354,8 @@ class WindowsVerifyUpdate(WindowsBase, UpdateBase):
 
     def test_update_warns_about_long_paths(self):
         from nexus import platform
-        self.base = self.tmp / ('g' * 120) / ('h' * 100)
+        self.base = deep_install_dir(self.tmp)
+        self.addCleanup(shutil.rmtree, platform.long_path(self.base.parent), True)
         self.game = self.root = self.base / 'sample-bento'
         self.installed_old()
         with mock.patch.object(platform, 'long_paths_enabled', return_value=False):

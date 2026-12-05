@@ -158,7 +158,7 @@ class Extract(Folder):
         self.assertFalse((self.game_dir / '.unpack' / 'app').exists())
         cmd = fake.extract_calls[0]
         self.assertEqual(cmd[0], TOOL['path'])
-        self.assertTrue({'-e', '-q', '-d'} <= set(cmd))
+        self.assertTrue({'-e', '-s', '-d'} <= set(cmd))   # -s: -q still lists every file
         self.assertEqual(cmd[cmd.index('--language') + 1], 'en')
         self.assertEqual(cmd[-1], str(self.setup))
 
@@ -189,6 +189,63 @@ class Extract(Folder):
                         pfx=self.pfx, lang='ja-JP')
         cmd = fake.extract_calls[0]
         self.assertEqual(cmd[cmd.index('--language') + 1], 'en')
+
+
+class Real19(Folder):
+    """innoextract 1.9 on a real GOG 5.6.2 installer (Prince of Persia,
+    2026-12-05): bare language ids, sizes in brackets, and the game's files at
+    the top of the output folder; app/ holds only extras."""
+
+    LANGS = 'Inspecting "Game" - setup data version 5.6.2 (unicode)\n - de-DE\n - en-US\n'
+    LISTING = ('Listing "Game" - setup data version 5.6.2 (unicode)\n'
+               ' - "BinkW32.DLL" (367 KiB)\n - "PrinceOfPersia_gog.EXE" (2 MiB)\n'
+               ' - "__redist/ISI/scriptinterpreter.exe" (1 KiB)\n'
+               ' - "commonappdata/GOG.com/x" (10 B)\n')
+    FILES = {'BinkW32.DLL': 10, 'PrinceOfPersia_gog.EXE': 600_000,
+             '__redist/ISI/scriptinterpreter.exe': 10, 'app/goggame-1000002.ico': 10,
+             'goggame-1000002.info': 10, 'commonappdata/GOG.com/x': 10}
+
+    def fake(self):
+        return Fake(langs=self.LANGS, listing=self.LISTING, files=dict(self.FILES)).patch(self)
+
+    def test_game_files_at_the_top_land_in_target(self):
+        from nexus.cli import unpack
+        fake = self.fake()
+        why = unpack._extract(self.setup, TOOL, game_dir=self.game_dir, target=self.target,
+                              pfx=self.pfx, lang='en-US')
+        self.assertIsNone(why)
+        for rel in ('PrinceOfPersia_gog.EXE', 'BinkW32.DLL', 'goggame-1000002.ico',
+                    '__redist/ISI/scriptinterpreter.exe'):
+            self.assertTrue((self.target / rel).is_file(), rel)
+        self.assertFalse((self.target / 'app').exists())
+        self.assertFalse((self.target / 'commonappdata').exists())
+        self.assertTrue((self.pfx / 'drive_c' / 'ProgramData' / 'GOG.com' / 'x').is_file())
+        cmd = fake.extract_calls[0]
+        self.assertEqual(cmd[cmd.index('--language') + 1], 'en-US')
+
+    def test_bracket_sizes_give_expected_bytes(self):
+        from nexus.cli import unpack
+        fake = self.fake()
+        unpack._extract(self.setup, TOOL, game_dir=self.game_dir, target=self.target,
+                        pfx=self.pfx, lang='de-DE')
+        self.assertEqual(fake.progress.call_args.kwargs['expected'],
+                         367 * 1024 + 2 * 1024 ** 2 + 1024 + 10)
+        cmd = fake.extract_calls[0]
+        self.assertEqual(cmd[cmd.index('--language') + 1], 'de-DE')
+        listing = next(c for c in fake.list_calls if '-l' in c)
+        self.assertEqual(listing[listing.index('--language') + 1], 'de-DE')   # same files as extracted
+
+    def test_install_runs_isi_from_the_game_folder(self):
+        from nexus.cli import unpack
+        self.fake()
+        pfx = types.SimpleNamespace(runner='umu', proton=None, env={}, path=self.pfx)
+        with mock.patch('nexus.cli.unpack.run_windows_tools', return_value={'ISI': 0}) as rwt:
+            out = unpack.install(self.setup, _info(), target=self.target, game_dir=self.game_dir,
+                                 pfx=pfx, mode='extract', lang='en-US', tool=TOOL)
+        self.assertEqual((out.method, out.ok), ('extract', True))
+        tool = rwt.call_args.args[0][0]
+        self.assertEqual(Path(tool.exe), self.target / '__redist' / 'ISI' / 'scriptinterpreter.exe')
+        self.assertFalse((self.game_dir / '.unpack').exists())
 
 
 class PostSteps(Folder):

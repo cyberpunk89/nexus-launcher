@@ -54,8 +54,14 @@ def choose(info, mode: str, tool: dict | None) -> tuple[str, str]:
 
 _UNITS = {'': 1, 'b': 1, 'bytes': 1, 'kib': 1 << 10, 'mib': 1 << 20, 'gib': 1 << 30,
           'tib': 1 << 40}
-_SIZE_RE = re.compile(r'\s-\s([\d.,]+)\s*(bytes|[KMGT]?i?B)?\s*$', re.I)
-_LANG_RE = re.compile(r'^\s*-?\s*([\w.@-]+)\s*:\s*(.*?)\s*$')
+# innoextract 1.9 lists ' - "name" (367 KiB)'; newer builds ' - "name" - 1.5 MiB'.
+_SIZE_RE = re.compile(r'(?:\s-\s|\()([\d.,]+)\s*(bytes|[KMGT]?i?B)?\)?\s*$', re.I)
+# ' - en-US' (1.9) or ' - en: English'
+_LANG_RE = re.compile(r'^\s*-\s*([\w.@-]+)\s*(?::\s*(.*?))?\s*$')
+# Inno constants innoextract writes as top-level folders; everything else at
+# the top is the game ({app}), which 1.9 writes there directly.
+_CONSTS = {'app', 'commonappdata', 'userappdata', 'localappdata', 'tmp', 'sys', 'syswow64',
+           'win', 'fonts', 'userdocs', 'commondocs', 'userdesktop', 'commondesktop'}
 
 
 def _tool(tool: dict, *args: str) -> str:
@@ -78,16 +84,17 @@ def _language(tool: dict, setup: Path, lang: str) -> str | None:
         if key in ids:
             return ids[key]
     for i, name in found:
-        if name.lower() == 'english' or i.lower().startswith('en'):
+        if (name or '').lower() == 'english' or i.lower().startswith('en'):
             return i
     return None
 
 
-def _expected(tool: dict, setup: Path) -> int | None:
-    """What extracting will write, in bytes, from the file listing (None when
-    the listing can't be read)."""
+def _expected(tool: dict, setup: Path, code: str | None = None) -> int | None:
+    """What extracting will write, in bytes, from the file listing for the
+    same language (None when the listing can't be read)."""
     total = 0
-    for line in _tool(tool, '-l', str(setup)).splitlines():
+    for line in _tool(tool, '-l', '-m', *(['--language', code] if code else []),
+                      str(setup)).splitlines():
         m = _SIZE_RE.search(line)
         if m:
             try:
@@ -113,6 +120,21 @@ def _merge(src: Path, dst: Path) -> None:
             shutil.move(str(item), str(goal))
 
 
+def _game_items(tmp: Path) -> list:
+    """The top-level entries of the unpacked tree that are the game itself."""
+    try:
+        return sorted(p for p in tmp.iterdir() if p.name.lower() not in _CONSTS)
+    except OSError:
+        return []
+
+
+def _has_program(tmp: Path, top: list) -> bool:
+    if top:
+        return any(exe_candidates(p) if p.is_dir() else p.suffix.lower() == '.exe'
+                   for p in top)
+    return bool(exe_candidates(tmp / 'app'))
+
+
 def _extract(setup: Path, tool: dict, *, game_dir: Path, target: Path, pfx: Path,
              lang: str) -> str | None:
     """Unpack `setup` into <game_dir>/.unpack, check there is a game in it,
@@ -124,9 +146,9 @@ def _extract(setup: Path, tool: dict, *, game_dir: Path, target: Path, pfx: Path
     ok = False
     try:
         code = _language(tool, setup, lang)
-        cmd = [tool['path'], '-e', '-m', '-q', '-d', str(tmp),
+        cmd = [tool['path'], '-e', '-m', '-s', '-d', str(tmp),
                *(['--language', code] if code else []), str(setup)]
-        walker = InstallProgress(tmp, expected=_expected(tool, setup), backoff=False)
+        walker = InstallProgress(tmp, expected=_expected(tool, setup, code), backoff=False)
         walker.start()
         why = None
         try:
@@ -137,15 +159,23 @@ def _extract(setup: Path, tool: dict, *, game_dir: Path, target: Path, pfx: Path
             why = f"it could not start ({e.strerror or e})"
         finally:
             walker.stop()
-        if why is None and not (tmp / 'app').is_dir():
+        top = _game_items(tmp) if why is None else []
+        if why is None and not top and not (tmp / 'app').is_dir():
             why = "it found no game files"
-        elif why is None and not exe_candidates(tmp / 'app'):
+        elif why is None and not _has_program(tmp, top):
             why = "it found no game program"
         if why is None:
             try:
                 shutil.rmtree(target, ignore_errors=True)
                 target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(tmp / 'app'), str(target))
+                if top:              # 1.9: {app} at the top, app/ holds extras
+                    target.mkdir()
+                    for item in top:
+                        shutil.move(str(item), str(target / item.name))
+                    if (tmp / 'app').is_dir():
+                        _merge(tmp / 'app', target)
+                else:
+                    shutil.move(str(tmp / 'app'), str(target))
                 if (tmp / 'commonappdata').is_dir():
                     _merge(tmp / 'commonappdata', pfx / 'drive_c' / 'ProgramData')
             except OSError as e:
@@ -169,12 +199,13 @@ def _post_steps(tmp: Path, *, gog_id: str, target: Path, pfx, lang: str,
     run (a setup window with no switches could wait forever). A failure is a
     warning, never a reason to run the installer."""
     from nexus.sources.gog_content import isi_args
-    exes = [p for p in tmp.rglob('*.exe') if p.is_file()]
-    isi = next((p for p in exes if p.name.lower() == 'scriptinterpreter.exe'), None)
+    exes = [(p, p.relative_to(root).parts) for root in (tmp, target) if root.is_dir()
+            for p in root.rglob('*') if p.suffix.lower() == '.exe' and p.is_file()]
+    isi = next((p for p, _ in exes if p.name.lower() == 'scriptinterpreter.exe'), None)
     ships = pfx.runner in ('umu', 'proton')
-    for p in sorted(exes):
-        if (p is isi or not any(_REDIST_DIR.match(part) for part in p.relative_to(tmp).parts)
-                or any(part.lower() == 'isi' for part in p.relative_to(tmp).parts)):
+    for p, parts in sorted(exes):
+        if (p is isi or not any(_REDIST_DIR.match(part) for part in parts)
+                or any(part.lower() == 'isi' for part in parts)):
             continue
         if ships and proton_ships(p.name):
             continue

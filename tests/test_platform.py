@@ -419,7 +419,12 @@ class QuietSetup(unittest.TestCase):
         # The elevated nexus-cli (hidden) starts it in its cwd with its args
         # and hands back its exit code. CI and the VM are elevated already.
         # The one test that runs the real overrides (in that nexus-cli): the
-        # browser and terminal settings are back once it has exited.
+        # browser and terminal settings are back once it has exited. A run
+        # that was killed mid-setup (a timed-out suite) leaves its overrides
+        # on: undone first, as the next quiet setup would, so `before` is the
+        # user's own settings.
+        for path, _ in self.win._quiet_overrides():
+            self.win._restore(path)
         before = [self.values(p) for p, _ in self.win._quiet_overrides()]
         with tempfile.TemporaryDirectory() as d:
             out = Path(d) / 'out.txt'

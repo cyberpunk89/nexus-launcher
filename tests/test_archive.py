@@ -14,6 +14,7 @@ import zipfile
 from pathlib import Path
 
 from nexus import archive, depot
+from tests.oskind import linux_only
 
 SHELL = b"#!/bin/sh\n# MojoSetup stand-in\nexec echo 'not a real installer'\n" + b'#' * 700 + b'\n'
 
@@ -60,6 +61,7 @@ class Extract(unittest.TestCase):
     def build(self, files=None, **kw):
         self.sh.write_bytes(mojo_sh(files or GAME, **kw))
 
+    @linux_only        # exec bits and symlinks as a Linux game has them
     def test_script_in_front_keeps_exec_and_links(self):
         self.build(links={'lib/libx.so': 'libx.so.1'}, files={**GAME, 'lib/libx.so.1': b'elf'})
         m = archive.extract_zip(self.sh, self.root)
@@ -149,6 +151,7 @@ class ExtractLinux(Extract):
             archive.extract_zip(self.sh, self.root)
         self.assertEqual(list(self.root.rglob('*')) if self.root.exists() else [], [])
 
+    @linux_only        # 'a:b' and 'Foo' beside 'foo' can't exist on NTFS
     def test_linux_names_are_allowed(self):
         files = {'start.sh': b'x', 'CON': b'a', 'nul.txt': b'b', 'a:b': b'c', 'Foo': b'1',
                  'foo': b'2', 'trailing.': b'd'}

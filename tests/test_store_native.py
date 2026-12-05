@@ -20,6 +20,7 @@ from nexus import depot, features, net
 from nexus.cli import storeinstall as si
 from nexus.sources import gog_content as gc
 from tests import test_gog_content as tg
+from tests.oskind import linux_only
 from tests.patching import linux_features, patch_cli
 from tests.test_archive import mojo_sh
 
@@ -94,6 +95,7 @@ class NativeLaunch(NativeBase):
         self.assertFalse(is_native({'wine_prefix': '/p'}))
         self.assertFalse(is_native({}))
 
+    @linux_only        # a bash launch.sh that execs start.sh: native games are Linux's
     def test_native_script_execs_start_sh_without_wine(self):
         from nexus.cli import runner
         from nexus.cli.apply import regen_launch_sh
@@ -326,6 +328,7 @@ PRODUCT = tg.PRODUCT
 
 
 class NativeInstall(NativeInstallBase):
+    @linux_only        # its launch.sh and the executable start.sh
     def test_installs_from_sh_and_deletes_it(self):
         code, out, err = self.install()
         self.assertEqual(code, 0, out + err)
