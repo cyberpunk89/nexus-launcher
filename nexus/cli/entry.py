@@ -258,6 +258,8 @@ def build_parser() -> argparse.ArgumentParser:
                         dest='launch_via',
                         help='Play a repack through its Steam shortcut (Steam Input, overlay, '
                              'recording) or straight from Nexus (the default)')
+    parser.add_argument('--from-steam', action='store_true', dest='from_steam',
+                        help=argparse.SUPPRESS)       # w-232: a Steam shortcut's --launch
     parser.add_argument('--wait', action='store_true',
                         help='With --launch: stay until the game exits (for Sunshine)')
     parser.add_argument('--sunshine', metavar='GAME',
@@ -657,19 +659,21 @@ def build_parser() -> argparse.ArgumentParser:
                          "presence, at most once a minute); the friends list and owned "
                          "games stay as cached")
     g10 = parser.add_argument_group('Stores')
-    g10.add_argument('--gog-sign-in', action='store_true', dest='gog_sign_in',
-                     help="Sign in to GOG: open the address --gog-sign-in-url prints, sign in, "
-                          "then paste the address GOG's page ends on (or its code) on stdin; "
-                          "never as an argument")
-    g10.add_argument('--gog-sign-in-url', action='store_true', dest='gog_sign_in_url',
-                     help="Print GOG's sign-in page address")
-    g10.add_argument('--gog-sign-out', action='store_true', dest='gog_sign_out',
-                     help='Forget the GOG sign-in and its game list')
-    g10.add_argument('--gog-sync', action='store_true', dest='gog_sync',
-                     help='Read the games your GOG account owns (shown with Show owned)')
-    g10.add_argument('--gog-status', action='store_true', dest='gog_status',
-                     help='Whether GOG is signed in, how many games and when they were read; '
-                          'never asks GOG')
+    stores = sorted(STORES)
+    g10.add_argument('--store-sign-in', metavar='STORE', choices=stores, dest='store_sign_in',
+                     help="Sign in to a store (" + ', '.join(stores) + "): open the address "
+                          "--store-sign-in-url prints, sign in, then paste the address or code "
+                          "the store's page ends on, on stdin; never as an argument")
+    g10.add_argument('--store-sign-in-url', metavar='STORE', choices=stores,
+                     dest='store_sign_in_url',
+                     help="Print a store's sign-in page address")
+    g10.add_argument('--store-sign-out', metavar='STORE', choices=stores, dest='store_sign_out',
+                     help="Forget a store's sign-in and its game list")
+    g10.add_argument('--store-sync', metavar='STORE', choices=stores, dest='store_sync',
+                     help='Read the games your store account owns (shown with Show owned)')
+    g10.add_argument('--store-status', metavar='STORE', choices=stores, dest='store_status',
+                     help='Whether a store is signed in, how many games and when they were read; '
+                          'never asks the store')
     g10.add_argument('--store-install', metavar='STORE:ID', dest='store_install',
                      help="Internal (used by the app): install a store game (gog:<id>)")
     g10.add_argument('--platform', choices=('auto', 'linux', 'windows'), default='auto',
@@ -1088,7 +1092,8 @@ COMMANDS = (
     ('launch', lambda a, base: cmd_launch(base, a.launch, force=a.force, wait=a.wait,
                                           try_proton=a.try_proton, try_env=a.try_env,
                                           try_unset=a.try_unset, try_wrapper=a.try_wrapper,
-                                          try_place=a.try_place, as_json=a.json)),
+                                          try_place=a.try_place, as_json=a.json,
+                                          from_steam=a.from_steam)),
     ('move', lambda a, base: sys.exit(cmd_move(base, a.move[0], a.move[1], a.json))),
     ('move_targets', _cmd_move_targets),
     ('import_path', lambda a, base: cmd_import(a, base)),
@@ -1123,11 +1128,11 @@ COMMANDS = (
     ('freebies', lambda a, base: cmd_freebies(a.refresh, a.json)),
     ('gamedb_lookup', _cmd_gamedb_lookup),
     ('friends', lambda a, base: cmd_friends(a.refresh, a.json, a.presence)),
-    ('gog_sign_in', lambda a, base: cmd_gog_sign_in(a.json)),
-    ('gog_sign_in_url', lambda a, base: cmd_gog_sign_in_url(a.json)),
-    ('gog_sign_out', lambda a, base: cmd_gog_sign_out(a.json)),
-    ('gog_sync', lambda a, base: cmd_gog_sync(a.json)),
-    ('gog_status', lambda a, base: cmd_gog_status(a.json)),
+    ('store_sign_in', lambda a, base: cmd_store_sign_in(a.store_sign_in, a.json)),
+    ('store_sign_in_url', lambda a, base: cmd_store_sign_in_url(a.store_sign_in_url, a.json)),
+    ('store_sign_out', lambda a, base: cmd_store_sign_out(a.store_sign_out, a.json)),
+    ('store_sync', lambda a, base: cmd_store_sync(a.store_sync, a.json, a, base)),
+    ('store_status', lambda a, base: cmd_store_status(a.store_status, a.json)),
     ('store_install', lambda a, base: cmd_store_install(a, base)),
     ('store_update', lambda a, base: cmd_store_update(a, base)),
     ('store_verify', lambda a, base: cmd_store_verify(a, base)),
@@ -1293,8 +1298,8 @@ from .running import (cmd_bench_results, cmd_benchmark, cmd_open_url, cmd_pause,
 from .sgdb import (cmd_art_variants, cmd_fill_art, cmd_folder_cover, cmd_set_art, cmd_set_sgdb,
     cmd_sgdb_search, SGDB_KINDS)  # noqa: E402
 from .steam import set_steam_account_pin  # noqa: E402
-from .stores import (cmd_gog_sign_in, cmd_gog_sign_in_url, cmd_gog_sign_out,
-    cmd_gog_status, cmd_gog_sync)  # noqa: E402
+from .stores import (cmd_store_sign_in, cmd_store_sign_in_url,
+    cmd_store_sign_out, cmd_store_status, cmd_store_sync, STORES)  # noqa: E402
 from .storeinstall import cmd_store_install, cmd_store_update, cmd_store_verify  # noqa: E402
 from .integrity import cmd_check_integrity  # noqa: E402
 from .savedata import (_report_failed_copies, backup_manifest_saves, backup_prefix_saves,

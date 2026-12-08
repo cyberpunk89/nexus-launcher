@@ -597,7 +597,7 @@ class StartupAndSettings(unittest.TestCase):
             page = nx.SettingsPage()
         self.addCleanup(page.deleteLater)
         self.assertEqual(page.ctl_dedupe.itemText(0),
-                         "Show it once (Nexus, then Steam, then GOG, then Heroic, then Epic)")
+                         "Show it once (Nexus, then Steam, then GOG, then Epic, then Heroic)")
 
     def test_install_folder_warning_follows_the_field(self):
         warn = mock.patch.object(platform, 'install_base_warnings',
@@ -629,16 +629,17 @@ class SettingsCategories(unittest.TestCase):
              'custom': '#123456', 'fr_key': '0123456789ABCDEF' * 2,
              'fr_steamid': '76561190000000001'}
     # Rows whose field is a one-off input, never saved (GOG's sign-in code).
-    ONE_OFF_ROWS = {'accounts.gog_code'}
+    ONE_OFF_ROWS = {'accounts.gog_code', 'accounts.epic_code'}
     # Rows whose only control is a button (they run something, not save).
-    ACTION_ROWS = {'events.festive', 'library.fill_art', 'installing.torrent_test', 'alerts.test',
+    ACTION_ROWS = {'events.festive', 'events.showtime', 'events.vespers', 'library.fill_art', 'installing.torrent_test', 'alerts.test',
                    'system.backup', 'system.setup', 'system.version', 'system.update',
                    'system.check_updates', 'system.go_back', 'system.whats_new',
                    'system.config_file',
                    'accounts.friends_whose', 'accounts.friends_status',
                    'accounts.friends_gamedb',
                    'accounts.friends_privacy', 'accounts.gog_account', 'accounts.gog_open',
-                   'accounts.gog_sign_out',
+                   'accounts.gog_sign_out', 'accounts.epic_account', 'accounts.epic_open',
+                   'accounts.epic_sign_out',
                    'system.stats_preview', 'system.stats_sent',
                    'playing.base_profile'}
 
@@ -660,9 +661,14 @@ class SettingsCategories(unittest.TestCase):
         # w-186: Base launch profile (Playing; shown on Linux only)
         # w-191: "A new free game on your services" (Alerts)
         # w-201: GOG account, Sign in, Code from GOG, Sign out (Accounts)
+        # w-228: the same four for Epic
         # w-226: Offer new events, Restore my own look, the Festive card (Special events)
-        self.assertEqual(len(page.rows), 91 + features.has('steam_log') + features.has('proton')
-                         + features.has('native_games'))
+        # w-199: the Showtime card (Special events)
+        # w-238: the Vespers card (Special events)
+        # A git-excluded "<key>-try" event file (dated to try an event live) adds its card.
+        tries = sum(k.startswith('events.') and k.endswith('-try') for k in page.rows)
+        self.assertEqual(len(page.rows) - tries, 97 + features.has('steam_log')
+                         + features.has('proton') + features.has('native_games'))
         self.assertEqual(sorted(page.rows.values(), key=id), sorted(rows, key=id))
         for key, row in page.rows.items():
             cat, _, short = key.partition('.')
@@ -725,6 +731,8 @@ class SettingsCategories(unittest.TestCase):
                     edit.editingFinished.emit()
                 elif swatches:
                     swatches[0].click()
+                elif key.startswith('events.') and key.endswith('-try'):
+                    continue                     # a local try-out copy's card, like events.vespers
                 else:
                     self.assertIn(key, self.ACTION_ROWS, f"{key} has no control")
                     continue
@@ -734,8 +742,9 @@ class SettingsCategories(unittest.TestCase):
                                 f"{key}: its control reaches neither save_config nor a signal")
                 if len(saved) > before[0] and before[0]:
                     self.assertNotEqual(saved[-1], saved[before[0] - 1], key)
+        tries = sum(k.startswith('events.') and k.endswith('-try') for k in page.rows)
         self.assertEqual(walked, len(page.rows) - len(self.ACTION_ROWS)
-                         - len(self.ONE_OFF_ROWS) - 1)
+                         - len(self.ONE_OFF_ROWS) - 1 - tries)
         return page
 
     def test_slow_while_playing_saves_to_downloads(self):
@@ -821,14 +830,17 @@ class SettingsCategories(unittest.TestCase):
         self.assertEqual(set(lines), {'look', 'library', 'playing', 'installing', 'alerts',
                                       'accounts'})
         self.assertIn("repacks off", lines['installing'])
-        self.assertIn("No SteamGridDB key", lines['accounts'])
+        # w-237: no linked count, and no SteamGridDB nag: nothing needs you
+        self.assertEqual(lines['accounts'], "Stores, services and keys")
         self.assertIn(" of 4 on", lines['alerts'])          # the repack alerts are gone
         self.assertEqual(page.overview.lines['installing'].text(), lines['installing'])
         worth = page.overview.worth
-        self.assertFalse(worth.isHidden())
-        self.assertEqual([r.title.text() for r in page.overview.worth_rows if r.available],
-                         ["No SteamGridDB key"])
+        self.assertTrue(worth.isHidden())
         page.key.setText("abc")
+        no_save = patch_gui('save_config', lambda *a, **k: None)   # the sandbox's config
+        no_save.start()
+        self.addCleanup(no_save.stop)
+        page.gdb_url.setText("https://gamedb.example.com")
         page.gdb_enabled.setChecked(True)               # Deals on, no token
         page.repacks.setChecked(True)
         page.tor_client.setCurrentIndex(page.tor_client.findData('transmission'))
@@ -839,6 +851,7 @@ class SettingsCategories(unittest.TestCase):
         self.assertEqual([r.title.text() for r in shown],
                          ["Nexus 9.9 is out", "The torrent client didn't answer",
                           "Deals is on without a Game-db token"])     # three at most
+        self.assertEqual(page._state_lines()['accounts'], "Game-db needs you")
         opened = []
         page.overview.wanted.connect(lambda c, r: opened.append((c, r)))
         shown[1].button.click()
@@ -866,8 +879,8 @@ class SettingsCategories(unittest.TestCase):
 
 @unittest.skipIf(nx is None, "PyQt6 not available")
 class GogSettings(unittest.TestCase):
-    """w-201: Settings → Accounts → GOG. The page asks the CLI (--gog-status),
-    never GOG; the pasted code goes to --gog-sign-in on stdin."""
+    """w-201: Settings → Accounts → GOG. The page asks the CLI (--store-status gog),
+    never GOG; the pasted code goes to --store-sign-in gog on stdin."""
     CODE = 'fakeCODE-1234_abcd'
 
     def setUp(self):
@@ -892,7 +905,8 @@ class GogSettings(unittest.TestCase):
         return page
 
     def answer(self, flag, data, err=''):
-        hit = [c for c in self.calls if flag in c[0]]
+        flag = [flag] if isinstance(flag, str) else list(flag)
+        hit = [c for c in self.calls if c[0][:len(flag)] == flag]
         self.assertTrue(hit, flag)
         hit[-1][1](data, err)
 
@@ -900,32 +914,35 @@ class GogSettings(unittest.TestCase):
         page = self.page()
         self.assertIn('accounts.gog', page.groups)
         self.assertFalse(page.groups['accounts.gog'].config_backed)
-        self.answer('--gog-status', {'signed_in': False, 'synced_at': None, 'count': 0,
+        self.answer(['--store-status', 'gog'], {'signed_in': False, 'synced_at': None, 'count': 0,
                                      'error': None})
         self.assertTrue(page.gog_code_row.available)
         self.assertTrue(page.gog_open_row.available)
         self.assertFalse(page.gog_status_row.available)
         self.assertFalse(page.gog_out_row.available)
         self.assertEqual(page.gog_code.echoMode(), page.gog_code.EchoMode.Password)
-        self.answer('--gog-status', {'signed_in': True, 'synced_at': 1700000000.0, 'count': 3,
+        self.answer(['--store-status', 'gog'], {'signed_in': True, 'synced_at': 1700000000.0, 'count': 3,
                                      'error': None})
         self.assertFalse(page.gog_code_row.available)
         self.assertFalse(page.gog_open_row.available)
         self.assertTrue(page.gog_status_row.available)
         self.assertTrue(page.gog_out_row.available)
         self.assertIn("3 games", page.gog_status_row.desc.text())
-        self.answer('--gog-status', {'signed_in': True, 'synced_at': 1700000000.0, 'count': 3,
+        self.answer(['--store-status', 'gog'], {'signed_in': True, 'synced_at': 1700000000.0, 'count': 3,
                                      'error': {'kind': 'auth', 'message': 'Sign in to GOG again',
                                                'at': 1.0}})
         self.assertTrue(page.gog_code_row.available)            # paste a new code
         self.assertIn("Sign in to GOG again", page.gog_status_row.error.text())
+        self.assertFalse(page.gog_sync.isEnabled())             # w-237: waits for the sign-in
+        self.answer(['--store-status', 'gog'], {'signed_in': True, 'synced_at': 1700000000.0, 'count': 3,
+                                     'error': None})
         # Sync now queues a job; Sign out asks the CLI
         sent = Calls()
         page.request.connect(sent.add)
         page.gog_sync.click()
-        self.assertEqual(sent[-1][0], ['--gog-sync'])
+        self.assertEqual(sent[-1][0], ['--store-sync', 'gog'])
         page.gog_out.click()
-        self.assertEqual(self.calls[-1][0], ['--gog-sign-out', '--json'])
+        self.assertEqual(self.calls[-1][0], ['--store-sign-out', 'gog', '--json'])
         # signed out: the owned GOG rows leave the Library at once
         from tests.patching import patch_gui
         stale = Calls()
@@ -943,11 +960,11 @@ class GogSettings(unittest.TestCase):
         page.request.connect(sent.add)
         page.gog_code.setText('  ')
         page.gog_connect.click()
-        self.assertFalse([c for c in self.calls if '--gog-sign-in' in c[0]])   # nothing typed
+        self.assertFalse([c for c in self.calls if c[0][:2] == ['--store-sign-in', 'gog']])   # nothing typed
         page.gog_code.setText(self.CODE)
         page.gog_connect.click()
-        args, cb, kw = next(c for c in self.calls if '--gog-sign-in' in c[0])
-        self.assertEqual(args, ['--gog-sign-in', '--json'])
+        args, cb, kw = next(c for c in self.calls if c[0][:2] == ['--store-sign-in', 'gog'])
+        self.assertEqual(args, ['--store-sign-in', 'gog', '--json'])
         self.assertNotIn(self.CODE, ' '.join(args))
         self.assertEqual(kw.get('stdin'), self.CODE.encode())
         self.assertEqual(page.gog_code.text(), '')              # cleared at once
@@ -955,11 +972,329 @@ class GogSettings(unittest.TestCase):
         self.assertIn("HTTP 400", page.gog_code_row.error.text())
         self.assertEqual(sent, [])
         cb({'signed_in': True, 'user_id': '4800000000000001'}, '')
-        self.assertEqual(sent[-1][0], ['--gog-sync'])
+        self.assertEqual(sent[-1][0], ['--store-sync', 'gog'])
         page.deleteLater()
         from tests.test_gui_layout import flush_deletes
         flush_deletes()
         cb({'signed_in': True}, '')                              # the page is gone: no crash
+
+    def test_epic_row_from_same_table(self):
+        """w-228: Epic is the second row of the same table: its own group and
+        rows, the CLI's --store-* epic calls, and one note on the sign-in method."""
+        page = self.page()
+        self.assertIn('accounts.epic', page.groups)
+        self.assertFalse(page.groups['accounts.epic'].config_backed)
+        self.assertEqual(list(page.stores), ['gog', 'epic'])
+        for name in ('account', 'open', 'code', 'sign_out'):
+            self.assertIn(f'accounts.epic_{name}', page.rows)
+        note = "Nexus uses the same sign-in method as Heroic and legendary. " \
+               "Epic doesn't support it officially."
+        texts = [g.desc.text() for g in page.groups.values()] + \
+            [r.desc.text() for r in page.rows.values()]
+        self.assertEqual(sum(note in t for t in texts), 1)       # said once, on Epic's group
+        self.assertIn(note, page.groups['accounts.epic'].desc.text())
+        self.answer('--store-status', {'signed_in': False, 'synced_at': None, 'count': 0,
+                                       'error': None})
+        self.assertIn(['--store-status', 'epic', '--json'], [c[0] for c in self.calls])
+        self.assertTrue(page.epic_code_row.available)
+        self.assertFalse(page.epic_status_row.available)
+        self.assertEqual(page.epic_code.echoMode(), page.epic_code.EchoMode.Password)
+        # GOG's rows are not Epic's: GOG's own status call is still its own
+        self.assertEqual([c[0] for c in self.calls if c[0][:2] == ['--store-status', 'gog']],
+                         [['--store-status', 'gog', '--json']])
+        self.answer('--store-status', {'signed_in': True, 'synced_at': 1700000000.0, 'count': 2,
+                                       'error': None})
+        self.assertFalse(page.epic_code_row.available)
+        self.assertTrue(page.epic_out_row.available)
+        self.assertIn("2 games", page.epic_status_row.desc.text())
+        # the code goes on stdin, then a sync the row follows itself
+        sent = Calls()
+        page.request.connect(sent.add)
+        code = 'c0de' * 8
+        page.epic_code.setText('{"authorizationCode": "%s"}' % code)
+        page.epic_connect.click()
+        args, cb, kw = next(c for c in self.calls if '--store-sign-in' in c[0])
+        self.assertEqual(args, ['--store-sign-in', 'epic', '--json'])
+        self.assertNotIn(code, ' '.join(args))
+        self.assertEqual(kw.get('stdin'), ('{"authorizationCode": "%s"}' % code).encode())
+        self.assertEqual(page.epic_code.text(), '')
+        cb(None, "Epic sign-in failed (HTTP 400)")
+        self.assertIn("HTTP 400", page.epic_code_row.error.text())
+        cb({'signed_in': True, 'user_id': 'acc'}, '')
+        self.assertEqual(sent[-1][0], ['--store-sync', 'epic'])  # a window job, like GOG's
+        sent.clear()
+        page.epic_sync.click()
+        self.assertEqual(sent[-1][0], ['--store-sync', 'epic'])
+        from tests.patching import patch_gui
+        stale = Calls()
+        page.library_stale.connect(stale.add)
+        page.epic_out.click()
+        self.assertEqual(self.calls[-1][0], ['--store-sign-out', 'epic', '--json'])
+        self.calls[-1][1]({'signed_in': False}, '')
+        self.assertTrue(page.epic_code_row.available)
+        # Open sign-in asks the CLI for the address (it knows the [epic] override)
+        opened = []
+        with mock.patch('nexus.gui.settings.QDesktopServices') as qds:
+            page.stores['epic'].open_sign_in()
+            args, ucb, kw = self.calls[-1]
+            self.assertEqual(args, ['--store-sign-in-url', 'epic', '--json'])
+            ucb({'url': 'javascript:alert(1)'}, '')
+            ucb({'url': 'https://www.epicgames.com/id/login?x=1'}, '')
+            opened = [c.args[0].toString() for c in qds.openUrl.call_args_list]
+        self.assertEqual(opened, ['https://www.epicgames.com/id/login?x=1'])
+
+
+@unittest.skipIf(nx is None, "PyQt6 not available")
+class AccountsHub(unittest.TestCase):
+    """w-237: Accounts and keys is a hub of cards (Stores; Services and keys)
+    and a sub-page per account, inside the one `accounts` category: the
+    rows, their keys and Advanced stay as they were. No linked count."""
+
+    def setUp(self):
+        from tests.patching import patch_gui
+        from nexus.gui.config import load_config
+        base = load_config()
+        self.calls = []
+        for p in (patch_gui('cli_json', self.fake_cli),
+                  patch_gui('load_config', lambda: dict(base)),
+                  patch_gui('save_config', lambda *a, **k: None)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def fake_cli(self, args, callback, *a, **k):
+        self.calls.append((list(args), callback, k))
+
+    def answer(self, flag, data, err=''):
+        flag = [flag] if isinstance(flag, str) else list(flag)
+        hit = [c for c in self.calls if c[0][:len(flag)] == flag]
+        self.assertTrue(hit, flag)
+        hit[-1][1](data, err)
+
+    def page(self):
+        page = nx.SettingsPage()
+        self.addCleanup(page.deleteLater)
+        page.resize(1280, 840)
+        page.load()
+        return page
+
+    def shown_groups(self, page):
+        return [k for k, g in page.groups.items() if k.startswith('accounts.') and not g.isHidden()]
+
+    def test_every_account_tile_shows_a_mono_logo(self):
+        """Every account paints a logo (an assets/stores SVG or a glyph), no
+        word, in plain white on a dark theme and black on a light one, never
+        the accent; a missing file gives no pixmap (callers fall back)."""
+        from PyQt6.QtGui import QColor
+        from nexus.gui import theme
+        from nexus.gui.accounts_view import AccountTile
+        from nexus.gui.common import STORE_LOGO_DIR
+        from nexus.gui.widgets import svg_pixmap
+        page = self.page()
+        page.open_at('accounts')
+        hub = page.categories['accounts'].hub
+        tiles = {k: c.findChild(AccountTile) for k, c in hub.cards.items()}
+        for k, t in tiles.items():
+            self.assertEqual(t.text(), '', k)
+            self.assertIsNotNone(t._pixmap(), k)
+        for name in ('gog', 'epic', 'gamedb'):
+            pm = svg_pixmap(STORE_LOGO_DIR / f"{name}.svg", theme.mono(), 22, 1.0)
+            self.assertIsNotNone(pm, name)
+            img = pm.toImage()
+            lit = [QColor(img.pixel(x, y)) for x in range(img.width())
+                   for y in range(img.height()) if QColor.fromRgba(img.pixel(x, y)).alpha() == 255]
+            self.assertTrue(lit, name)
+            self.assertEqual(lit[0].name(), theme.mono(), name)
+        self.assertIsNone(svg_pixmap(STORE_LOGO_DIR / "missing.svg", theme.mono(), 22))
+        with mock.patch.dict(theme.LOOK, light=True):
+            self.assertEqual(theme.mono(), '#000000')
+        with mock.patch.dict(theme.LOOK, light=False):
+            self.assertEqual(theme.mono(), '#ffffff')
+
+    def test_typing_in_an_unrelated_field_rebuilds_nothing(self):
+        from unittest import mock
+        from nexus.gui import accounts_view
+        page = self.page()
+        page.open_at('accounts')
+        with mock.patch.object(accounts_view, '_repolish') as repolish, \
+                mock.patch.object(page.overview, 'set_states') as states, \
+                mock.patch.object(page.overview, 'set_worth') as worth, \
+                mock.patch.object(page.categories['accounts'].hub, 'set_statuses') as hub:
+            page.tor_dir.setText("/tmp/a")              # a text field that is not an account's
+            page.tor_dir.setText("/tmp/ab")
+        repolish.assert_not_called()
+        hub.assert_not_called()
+        states.assert_not_called()
+        worth.assert_not_called()
+
+    def test_tile_logo_is_rendered_once_per_accent_size_and_dpr(self):
+        from unittest import mock
+        from nexus.gui import accounts_view
+        from nexus.gui.accounts_view import AccountTile
+        from nexus.gui.accounts import BY_KEY
+        with mock.patch.object(accounts_view, 'svg_pixmap', wraps=accounts_view.svg_pixmap) as r:
+            tile = AccountTile(BY_KEY['gog'], 40)
+            self.addCleanup(tile.deleteLater)
+            first = tile._pixmap()
+            self.assertIs(tile._pixmap(), first)
+            tile.grab()
+            tile.grab()
+        self.assertEqual(r.call_count, 1)
+
+    def test_hub_shows_cards_and_advanced_without_a_count(self):
+        import re
+        page = self.page()
+        page.open_at('accounts')
+        cat = page.categories['accounts']
+        self.assertFalse(cat.hub.isHidden())
+        self.assertTrue(cat.header.isHidden())
+        self.assertEqual(self.shown_groups(page), [])
+        self.assertEqual(list(cat.hub.cards), ['gog', 'epic', 'gamedb', 'sgdb', 'steam'])
+        self.assertTrue(cat.adv.isHidden())                   # cards only: Advanced is per account
+        texts = [w.text() for w in cat.findChildren(QLabel)]
+        self.assertFalse([t for t in texts if re.search(r"\d+ of \d+", t)], texts)
+        self.assertEqual(cat.hub.cards['sgdb'].chip.text(), "Not linked")
+        self.assertTrue(page.accounts_dot.isHidden())        # nothing needs you
+
+    def test_details_opens_the_sub_page_and_the_crumb_comes_back(self):
+        page = self.page()
+        page.open_at('accounts')
+        cat = page.categories['accounts']
+        cat.hub.cards['epic'].more.click()
+        self.assertEqual((page.current_category(), cat.view), ('accounts', 'epic'))
+        self.assertTrue(cat.hub.isHidden())
+        self.assertFalse(cat.header.isHidden())
+        self.assertEqual(cat.header.title.text(), "Epic Games")
+        self.assertEqual(self.shown_groups(page), ['accounts.epic'])
+        self.assertTrue(page.groups['accounts.epic'].desc.isHidden())    # the header says it
+        self.assertIn("without Heroic", cat.header.desc.text())
+        self.assertTrue(cat.adv.isHidden())                   # Epic has no Advanced rows
+        cat.header.crumb.click()
+        self.assertEqual(cat.view, '')
+        self.assertFalse(cat.hub.isHidden())
+        page.open_at('accounts', 'steam')                     # Steam: both its groups
+        self.assertEqual(self.shown_groups(page), ['accounts.steam', 'accounts.friends'])
+        self.assertFalse(page.groups['accounts.friends'].desc.isHidden())
+
+    def test_a_row_link_opens_its_account(self):
+        page = self.page()
+        cat = page.categories['accounts']
+        self.assertTrue(page.open_at('artwork'))              # old key: SteamGridDB's key row
+        self.assertEqual(cat.view, 'sgdb')
+        self.assertEqual(self.shown_groups(page), ['accounts.sgdb'])
+        self.assertTrue(page.open_at('accounts', 'friends_steamid'))     # under Advanced
+        self.assertEqual(cat.view, 'steam')
+        self.assertTrue(cat.adv.is_open)
+        adv = [r.key for r in cat.adv_body.rows if not r.isHidden()]
+        self.assertEqual(adv, ['accounts.friends_steamid'])  # not Game-db's rows
+        page.open_at('accounts', 'device')
+        self.assertEqual(cat.view, 'gamedb')
+        self.assertEqual([r.key for r in cat.adv_body.rows if not r.isHidden()],
+                         ['accounts.sessions_other', 'accounts.device'])
+        self.assertFalse(cat.adv.isHidden())
+        page.search.setText("steamid64")                       # a search: in place, Advanced open
+        self.assertFalse(page.rows['accounts.friends_steamid'].isHidden())
+        page.search.clear()
+        page.nav_btns['accounts'].click()                     # the list: the hub
+        self.assertEqual(cat.view, '')
+
+    def test_search_shows_rows_in_place(self):
+        page = self.page()
+        cat = page.categories['accounts']
+        page.open_at('accounts', 'epic')
+        page.search.setText("friends")
+        self.assertTrue(cat.hub.isHidden())
+        self.assertTrue(cat.header.isHidden())
+        self.assertIn('accounts.friends', self.shown_groups(page))
+        page.search.clear()
+        self.assertEqual(self.shown_groups(page), ['accounts.epic'])     # back where it was
+        self.assertEqual(len(page.rows), len({r.key for c in page.categories.values()
+                                              for r in c.rows}))
+
+    def test_a_store_that_needs_you_shows_on_card_dot_overview_and_worth(self):
+        page = self.page()
+        cat = page.categories['accounts']
+        epic = cat.hub.cards['epic']
+        self.assertEqual(epic.chip.text(), "Looking\u2026")
+        self.answer('--store-status', {'signed_in': True, 'count': 18, 'synced_at': 1700000000.0,
+                                       'error': {'kind': 'auth', 'message': "Sign in again",
+                                                 'at': 1700100000.0}})
+        self.assertEqual(epic.chip.text(), "Needs you")
+        self.assertEqual(epic.property('state'), 'warning')
+        self.assertIn("18 games stay listed", epic.line.text())
+        self.assertFalse(page.accounts_dot.isHidden())
+        self.assertEqual(page._state_lines()['accounts'], "Epic Games needs you")
+        worth = [r for r in page.overview.worth_rows if r.available]
+        self.assertEqual([r.title.text() for r in worth], ["Epic Games needs you"])
+        opened = []
+        page.overview.wanted.connect(lambda c, r: opened.append((c, r)))
+        worth[0].button.click()
+        self.assertEqual(opened, [('accounts', 'epic_open')])
+        page.open_at(*opened[0])
+        self.assertEqual(cat.view, 'epic')
+        self.assertIn(("Sign-in ran out"), [w.text() for w in cat.header.findChildren(QLabel)])
+        # the row says the same as the card, and Sync now waits for the sign-in
+        self.assertIn("The sign-in ran out", page.epic_status_row.desc.text())
+        self.assertNotIn("Signed in:", page.epic_status_row.desc.text())
+        self.assertFalse(page.epic_sync.isEnabled())
+        self.answer('--store-status', {'signed_in': True, 'count': 18, 'synced_at': 1700000000.0,
+                                       'error': None})
+        self.assertEqual(epic.chip.text(), "Linked")
+        from nexus.gui.accounts import _when
+        self.assertIn(f"read {_when(1700000000.0)}", page.epic_status_row.desc.text())
+        self.assertIn(f"read {_when(1700000000.0)}", epic.line.text())   # row and card agree
+        self.assertTrue(page.epic_sync.isEnabled())
+        self.assertTrue(page.accounts_dot.isHidden())
+        self.assertEqual(page._state_lines()['accounts'], "Stores, services and keys")
+
+    def test_card_buttons(self):
+        page = self.page()
+        cat = page.categories['accounts']
+        sent = Calls()
+        page.request.connect(sent.add)
+        self.answer(['--store-status', 'gog'], {'signed_in': True, 'count': 3, 'synced_at': None,
+                                     'error': None})
+        gog = cat.hub.cards['gog']
+        self.assertEqual(gog.btn.text(), "Sync now")
+        gog.btn.click()
+        self.assertEqual(sent[-1][0], ['--store-sync', 'gog'])
+        cat.hub.cards['sgdb'].btn.click()                     # Add a key: its sub-page
+        self.assertEqual(cat.view, 'sgdb')
+        page.open_at('accounts')
+        page.fr_key.setText('0123456789ABCDEF' * 2)
+        page.fr_enabled.setChecked(True)
+        self.answer('--friends', {'counts': {'total': 2, 'public': 2, 'private': 0},
+                                  'account': {'persona': "Player One"}, 'error': None})
+        steam = cat.hub.cards['steam']
+        self.assertEqual((steam.chip.text(), steam.btn.text()), ("Linked", "Refresh now"))
+        self.assertTrue(steam.line.text().startswith("Player One"))
+        steam.btn.click()
+        self.assertEqual(self.calls[-1][0], ['--friends', '--refresh', '--json'])
+
+    def test_a_new_sign_in_reads_and_a_failed_friends_call_says_so(self):
+        page = self.page()
+        cat = page.categories['accounts']
+        self.answer('--store-status', {'signed_in': False, 'count': 0, 'synced_at': None,
+                                       'error': None})
+        page.epic_code.setText('{"authorizationCode": "%s"}' % ('c0de' * 8))
+        page.epic_connect.click()
+        self.answer('--store-sign-in', {'signed_in': True, 'user_id': 'acc'})
+        epic = cat.hub.cards['epic']
+        self.assertEqual(epic.chip.text(), "Looking\u2026")
+        self.assertNotIn("0 games", epic.line.text())
+        page.fr_key.setText('0123456789ABCDEF' * 2)
+        page.fr_enabled.setChecked(True)
+        self.answer('--friends', None, "timed out")
+        steam = cat.hub.cards['steam']
+        self.assertEqual(steam.chip.text(), "Can't tell")
+        self.assertIn("timed out", steam.line.text())
+
+    def test_narrow_puts_cards_in_one_column(self):
+        page = self.page()
+        hub = page.categories['accounts'].hub
+        grid = hub.grids['stores']
+        self.assertEqual(grid.getItemPosition(grid.indexOf(hub.cards['epic']))[:2], (0, 1))
+        page._set_compact(True)
+        self.assertEqual(grid.getItemPosition(grid.indexOf(hub.cards['epic']))[:2], (1, 0))
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")

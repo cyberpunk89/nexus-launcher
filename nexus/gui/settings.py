@@ -25,11 +25,12 @@ from datetime import date
 from nexus import __version__, events, gamedb, platform, stats, updates
 from nexus.features import has
 
+from .accounts import friends_problem, friends_status_text
 from .common import ATTRACT_MINUTES, CONFIG_PATH, HOME, INSTALL_BASE_DEFAULT, VOLUME_STEPS
 from .theme import (_hex_ok, _mix, accent_hex, accent_pair, ACCENTS, APPEARANCE_DEFAULT,
     CORNERS, G, normalize_appearance, P, pill, PRESET_KEYS, PRESETS, R, R_BASE, SCALES, SP,
     THEMES)
-from . import motion, seasons
+from . import accounts, motion, seasons
 from .motion import anim_ms
 from .theme import MS
 
@@ -356,9 +357,11 @@ class SettingsSection(QWidget):
         lay.setSpacing(SP['2'])
         head = QHBoxLayout()
         head.setSpacing(SP['2'])
+        self.head_widgets: list[QWidget] = []   # icon and title (an account sub-page hides them)
         if title:
-            head.addWidget(icon_label(G[glyph], 17, P['accent']))
-            head.addWidget(label(title, "ShelfTitle"))
+            self.head_widgets = [icon_label(G[glyph], 17, P['accent']), label(title, "ShelfTitle")]
+            for w in self.head_widgets:
+                head.addWidget(w)
             head.addStretch()
             lay.addLayout(head)
         self.actions = head
@@ -458,6 +461,79 @@ class SettingsCategory(QWidget):
             self.adv.set_open(Disclosure.OPEN.get(self.adv.key, False), remember=False)
             self._searching = False
         return n + more
+
+
+class AccountsCategory(SettingsCategory):
+    """Accounts and keys (w-237): a hub of account cards, or one account's
+    sub-page (`view`: its header, then its own groups and Advanced rows).
+    The rows stay this one category's, under the same keys; a search shows
+    them in place like any other category's."""
+
+    def __init__(self, *a):
+        super().__init__(*a)
+        self.view = ''                          # '' = the hub; else an account key
+        self.hub = AccountsHub()
+        self.header = AccountHeader()
+        self.lay.insertWidget(1, self.header)  # under the title, above the groups
+        self.lay.insertWidget(1, self.hub)
+        self.header.hide()
+
+    def account_of(self, row: str | None) -> str:
+        """The account a row (short key) lives under ('' = none)."""
+        if not row:
+            return ''
+        if row in accounts.BY_KEY:              # an account itself
+            return row
+        if row in accounts.ADV_OWNER:
+            return accounts.ADV_OWNER[row]
+        for sec in self.groups:
+            if any(r.key.split('.', 1)[-1] == row for r in sec.rows):
+                return accounts.account_of_group(sec.key) or ''
+        return ''
+
+    def _owner(self, row: SettingRow) -> str:
+        short = row.key.split('.', 1)[-1]
+        if short in accounts.ADV_OWNER:
+            return accounts.ADV_OWNER[short]
+        sec = next((s for s in self.groups if row in s.rows), None)
+        return accounts.account_of_group(sec.key) if sec is not None else ''
+
+    def filter(self, q: str) -> int:
+        n = super().filter(q)
+        view = '' if q else self.view
+        acct = accounts.BY_KEY.get(view)
+        self.hub.setVisible(not q and acct is None)
+        self.header.setVisible(acct is not None)
+        head = self.lay.itemAt(0).layout()     # the title: a sub-page has its crumb instead
+        for i in range(head.count()):
+            w = head.itemAt(i).widget()
+            if w is not None:
+                w.setVisible(acct is None)
+        single = acct is not None and len(acct.groups) == 1
+        for sec in self.groups:                 # the header speaks for a lone group
+            for w in sec.head_widgets:
+                w.setVisible(not single)
+            sec.desc.setVisible(bool(sec.desc.text()) and not single)
+        if q:
+            return n
+        for sec in self.groups:                 # the hub: cards only; a sub-page: its groups
+            if acct is None or sec.key not in acct.groups:
+                sec.hide()
+        # Advanced: none on the hub; a sub-page keeps its own account's rows.
+        for row in self.adv_body.rows:
+            row.set_match(row._match and self._owner(row) == view)
+        more = sum(1 for r in self.adv_body.rows if r.available and r._match)
+        self.adv_body.relayout()
+        self.adv.setVisible(more > 0)
+        self.adv.set_summary(f"{more} more")
+        return n
+
+    def desc_of(self, key: str) -> str:
+        acct = accounts.BY_KEY[key]
+        if acct.desc:
+            return acct.desc
+        sec = next((s for s in self.groups if s.key == acct.groups[0]), None)
+        return sec.desc.text() if sec is not None else ''
 
 
 class AppearanceCard(SettingsSection):
@@ -723,95 +799,54 @@ GOG_DESC = ("Your GOG games, without Heroic: Nexus signs in to GOG itself and li
 GOG_OPEN_NOTE = "Sign in on GOG's page in your browser. It ends on a blank page."
 GOG_CODE_NOTE = ("Paste that blank page's whole address (or the code after code=), then "
                  "Connect. The sign-in is kept in its own file, readable only by you.")
+EPIC_DESC = ("Your Epic games, without Heroic: Nexus signs in to Epic itself and lists the games "
+             "you own with Show owned. Nexus uses the same sign-in method as Heroic and "
+             "legendary. Epic doesn't support it officially.")
+EPIC_OPEN_NOTE = "Sign in on Epic's page in your browser. It ends on a page of text with a code."
+EPIC_CODE_NOTE = ("Paste that whole page (or just the code after authorizationCode), then "
+                  "Connect. The sign-in is kept in its own file, readable only by you.")
+
+# The store accounts of Settings > Accounts (one StoreAccount each). `status`, `sign_in`,
+# `sign_out`: the CLI calls (the page never asks the store; the code goes on stdin).
+# `sync`: a job the window follows (it asks the row's status again when it ends).
+# `url`: the sign-in page's address, from the CLI when it's a call.
+STORE_ACCOUNTS = (
+    {'key': 'gog', 'label': "GOG", 'desc': GOG_DESC, 'open_note': GOG_OPEN_NOTE,
+     'code_note': GOG_CODE_NOTE, 'code_label': "Code from GOG",
+     'placeholder': "https://embed.gog.com/on_login_success?\u2026",
+     'words': "gog galaxy account sign in login owned games store",
+     'status': ['--store-status', 'gog', '--json'],
+     'sign_in': ['--store-sign-in', 'gog', '--json'],
+     'sign_out': ['--store-sign-out', 'gog', '--json'],
+     'sync': ['--store-sync', 'gog'], 'job': True,
+     'url': ['--store-sign-in-url', 'gog', '--json'], 'reading': "Reading your GOG games"},
+    {'key': 'epic', 'label': "Epic Games", 'desc': EPIC_DESC, 'open_note': EPIC_OPEN_NOTE,
+     'code_note': EPIC_CODE_NOTE, 'code_label': "Code from Epic",
+     'placeholder': '{"authorizationCode": "\u2026"}',
+     'words': "epic games account sign in login owned games store legendary",
+     'status': ['--store-status', 'epic', '--json'],
+     'sign_in': ['--store-sign-in', 'epic', '--json'],
+     'sign_out': ['--store-sign-out', 'epic', '--json'],
+     'sync': ['--store-sync', 'epic'], 'job': True,
+     'url': ['--store-sign-in-url', 'epic', '--json'], 'reading': "Reading your Epic games"},
+)
 
 
-def gog_status_text(st: dict | None, err: str = '') -> str:
-    """The GOG account row's line, from --gog-status."""
+def store_status_text(st: dict | None, err: str = '', label: str = "GOG") -> str:
+    """A store account row's line, from the CLI's --*-status."""
     if st is None:
-        return f"Couldn't read the GOG sign-in: {err}" if err else "Looking\u2026"
+        return f"Couldn't read the {label} sign-in: {err}" if err else "Looking\u2026"
     if not st.get('signed_in'):
         return "Not signed in."
     n = st.get('count') or 0
     line = f"Signed in: {n} game{'s' if n != 1 else ''}"
-    if st.get('synced_at'):
-        from datetime import datetime
-        try:
-            line += f", read {datetime.fromtimestamp(float(st['synced_at'])):%d %b %H:%M}"
-        except (TypeError, ValueError, OverflowError, OSError):
-            pass
-    else:
-        line += ", not read yet"
-    return line + "."
+    when = accounts._when(st['synced_at']) if st.get('synced_at') else None
+    return line + (f", read {when}." if when else ", not read yet.")
 
 
 FRIENDS_PRIVACY_NOTE = ("Friends show what they own only when their game details are public "
                         "on Steam (\u201cfriends only\u201d counts as private). If Steam won't "
                         "list your friends, make your own friends list public too.")
-
-
-def _ago_text(iso: str | None, now: float | None = None) -> str | None:
-    """'updated 3 min ago' for an ISO time from the CLI."""
-    if not iso:
-        return None
-    from datetime import datetime
-    try:
-        ts = datetime.fromisoformat(iso).timestamp()
-    except ValueError:
-        return None
-    mins = int(((time.time() if now is None else now) - ts) // 60)
-    if mins < 1:
-        return "updated just now"
-    if mins < 60:
-        return f"updated {mins} min ago"
-    if mins < 48 * 60:
-        return f"updated {mins // 60} h ago"
-    return f"updated {mins // 1440} days ago"
-
-
-def friends_status_text(data: dict | None, err: str = '', now: float | None = None) -> str:
-    """The Settings status line for a `--friends --json` answer:
-    '10 friends · 7 public · 3 private · updated 2 min ago'. Its error is
-    shown apart (friends_problem)."""
-    if not data:
-        return f"Couldn't ask: {err or 'no answer'}"
-    c = data.get('counts') or {}
-    error = data.get('error') or None
-    # w-84: with Game-db friends live, the Steam counts leave them out (and
-    # are nothing while Steam isn't set up); they get their own part.
-    gdb = data['gamedb'].get('count') or 0 if data.get('gamedb') else None
-    from .friends import UNSET_ERRORS
-    steam_unset = gdb is not None and (error or {}).get('kind') in UNSET_ERRORS
-    total = 0 if steam_unset else (c.get('total') or 0) - (gdb or 0)
-    parts = []
-    if total:
-        parts.append(f"{total} friend{'' if total == 1 else 's'} \u00b7 "
-                     f"{c.get('public', 0) - (gdb or 0)} "
-                     f"public \u00b7 {c.get('private', 0)} private")
-    elif data.get('updated') and not error:
-        parts.append("No friends on this Steam account")
-    if gdb:
-        parts.append(f"{gdb} on Game-db")
-    elif steam_unset:
-        return "Nobody on Game-db shares with you yet"
-    # Without Steam its time is a stale cache's: Game-db's says more.
-    ago = _ago_text(data['gamedb'].get('updated') if steam_unset else data.get('updated'), now)
-    if ago and parts:
-        parts.append(ago)
-    if parts:
-        return " \u00b7 ".join(parts)
-    return "Nothing found yet." if error else "Not asked yet: Refresh now asks Steam."
-
-
-def friends_problem(data: dict | None) -> tuple[str | None, str | None]:
-    """(error, note) for a `--friends` answer: a refused key, no account or a
-    private list is an error to fix; too many requests or no network only a
-    note (the last good copy is still shown)."""
-    e = (data or {}).get('error') or None
-    if not e:
-        return None, None
-    msg = e.get('message') or e.get('kind') or "error"
-    return (msg, None) if e.get('kind') in ('bad-key', 'no-account', 'private-list') \
-        else (None, msg)
 
 
 def gamedb_friends_text(data: dict | None) -> str:
@@ -1000,6 +1035,126 @@ class SettingsOverview(QWidget):
         self.worth.settle()
 
 
+class StoreAccount:
+    """One store's rows in Settings > Accounts (GOG, Epic: w-201, w-228).
+    Signed out: the code field; signed in: what the CLI last read, Sync now
+    and Sign out. The page never asks the store; the code reaches the CLI's
+    sign-in on stdin. Its slots are bound methods of this object, and every
+    answer may arrive after the page is gone (RuntimeError: ignored)."""
+
+    def __init__(self, page, cat, spec: dict):
+        self.page, self.spec = page, spec
+        self.last, self.last_err = None, ''     # the CLI's last status answer (the card's)
+        label = spec['label']
+        sec = page._group(cat, spec['key'], label, 'library', spec['desc'], config_backed=False)
+        words, key = spec['words'], spec['key']
+        self.sync = QPushButton("Sync now")
+        self.sync.setToolTip(f"Reads the games your {label} account owns now")
+        self.sync.clicked.connect(self.do_sync)
+        self.status_row = page._row(sec, f"{label} account", "Not signed in.", self.sync,
+                                    keywords=words + " sync refresh status", key=f'{key}_account')
+        sign_in = QPushButton(f"Open {label} sign-in")
+        sign_in.setToolTip(f"Opens {label}'s sign-in page in the browser")
+        sign_in.clicked.connect(self.open_sign_in)
+        self.open_row = page._row(sec, f"Sign in to {label}", spec['open_note'], sign_in,
+                                  keywords=words + " browser page", key=f'{key}_open')
+        self.code = page._secret(QLineEdit())
+        self.code.setPlaceholderText(spec['placeholder'])
+        self.code.returnPressed.connect(self.connect_code)
+        self.connect = QPushButton("Connect")
+        self.connect.clicked.connect(self.connect_code)
+        self.code_row = page._field_row(sec, spec['code_label'], spec['code_note'], self.code,
+                                        extra=(self.connect,),
+                                        keywords=words + " code paste connect",
+                                        key=f'{key}_code')
+        self.out = QPushButton("Sign out")
+        self.out.clicked.connect(self.sign_out)
+        self.out_row = page._row(sec, f"Sign out of {label}", "Forgets the sign-in and the "
+                                 "game list on this PC.", self.out,
+                                 keywords=words + " sign out log out forget",
+                                 key=f'{key}_sign_out')
+        self.show(False)
+
+    def show(self, signed_in: bool, paste: bool | None = None):
+        """Signed out (or refused): the code row; signed in: status and
+        Sign out. `paste` shows the code row as well (sign in again)."""
+        self.status_row.set_available(signed_in)
+        self.out_row.set_available(signed_in)
+        paste = not signed_in if paste is None else paste
+        self.open_row.set_available(paste)
+        self.code_row.set_available(paste)
+
+    def open_sign_in(self):
+        cli_json(self.spec['url'], self.open_url)
+
+    def open_url(self, data, err):
+        url = str((data or {}).get('url') or '')
+        if url.startswith('https://'):
+            QDesktopServices.openUrl(QUrl(url))
+
+    def status(self):
+        cli_json(self.spec['status'], self.status_done)
+
+    def status_done(self, data, err):
+        st = accounts.store_status(self.spec['key'], self.spec['label'], data, err)
+        problem = (data or {}).get('error') or {}
+        again = problem.get('kind') == 'auth'
+        try:                                    # ran out: the card's words, not "Signed in"
+            self.status_row.set_description(
+                st.line if again else store_status_text(data, err, self.spec['label']))
+        except RuntimeError:                    # the page is gone
+            return
+        signed_in = bool(data and data.get('signed_in'))
+        self.status_row.set_error(problem.get('message') if problem else None)
+        self.sync.setEnabled(signed_in and not again)
+        self.show(signed_in, paste=True if again else None)
+        self.last, self.last_err = data, err or ''
+        self.page._sync_accounts()
+
+    def connect_code(self):
+        code = self.code.text().strip()
+        if not code:
+            return
+        self.code.clear()                       # never kept in the page
+        self.connect.setEnabled(False)
+        self.code_row.set_error(None)
+        self.code_row.set_note("Signing in\u2026")
+        cli_json(self.spec['sign_in'], self.signed_in, stdin=code.encode())
+
+    def signed_in(self, data, err):
+        try:
+            self.connect.setEnabled(True)
+        except RuntimeError:                    # the page is gone
+            return
+        self.code_row.set_note(None)
+        if not data or not data.get('signed_in'):
+            label = self.spec['label']
+            self.code_row.set_error(err or f"{label} didn't take that code. Open {label} "
+                                           "sign-in and try again.")
+            return
+        self.show(True)
+        self.status_row.set_description(f"Signed in. {self.spec['reading']}\u2026")
+        self.status_row.set_error(None)
+        self.last, self.last_err = {'signed_in': True, 'reading': True}, ''   # till the read ends
+        self.page._sync_accounts()
+        self.do_sync()
+
+    def do_sync(self):
+        self.page.request.emit(list(self.spec['sync']), self.spec['reading'], False, 'task')
+
+    def sign_out(self):
+        cli_json(self.spec['sign_out'], self.signed_out)
+
+    def signed_out(self, data, err):
+        try:
+            self.status_done({'signed_in': False} if data is not None else None, err)
+        except RuntimeError:
+            return
+        if data is not None:
+            cli_cache_clear()
+            self.page.library_stale.emit()      # the window reloads the Library
+
+
 class SettingsPage(QWidget):
     """Edits the config.toml keys the GUI owns; everything else in the file
     (comments, unknown keys) is preserved by save_config(). Library
@@ -1123,6 +1278,7 @@ class SettingsPage(QWidget):
         self.events_option.connect(self._win_option)
         self.set_events(self._ev_state['block'])
         self._apply_filter()
+        self._sync_accounts()
 
     # ---- building ----
     def _build_nav(self) -> QWidget:
@@ -1179,10 +1335,12 @@ class SettingsPage(QWidget):
             self.nav_btns[key] = b
             if key == 'events':
                 self.event_dot = NavDot(b)
+            if key == 'accounts':               # an account needs you (w-237)
+                self.accounts_dot = NavDot(b)
 
     def _add_category(self, key: str, title: str, glyph: str, grad: str,
-                      desc: str) -> SettingsCategory:
-        cat = SettingsCategory(key, title, glyph, grad, desc)
+                      desc: str, cls=None) -> SettingsCategory:
+        cat = (cls or SettingsCategory)(key, title, glyph, grad, desc)
         self.content.addWidget(cat)             # parented first, then hidden
         cat.hide()
         self.categories[key] = cat
@@ -1611,8 +1769,14 @@ class SettingsPage(QWidget):
 
     def _build_accounts(self):
         cat = self._add_category('accounts', "Accounts and keys", 'link', 'aurora',
-                                 "Game-db, SteamGridDB, the Steam account Nexus uses and "
-                                 "your Steam friends.")
+                                 "The stores you sign in to, and the services and keys "
+                                 "Nexus uses: Game-db, SteamGridDB, Steam and your Steam "
+                                 "friends.", AccountsCategory)
+        self._friends_data = None               # the last --friends answer, for its card
+        self._friends_err = ''                  # and why the last one failed
+        cat.hub.details.connect(self._open_account)
+        cat.hub.action.connect(self._account_action)
+        cat.header.back.connect(self._accounts_back)
         sec = self._group(cat, 'gamedb', "Game-db", 'deals',
                           "Wishlist deals, upcoming releases and your backlog, from your "
                           "Game-db account.")
@@ -1672,114 +1836,82 @@ class SettingsPage(QWidget):
         self._field_row(sec, "Steam account", "Whose Steam gets the shortcuts. Leave empty for "
                         "the last one signed in.", self.account, keywords="profile user",
                         key='steam_account')
-        self._build_gog(cat)
+        self._build_stores(cat)
         self._build_friends(cat)
 
-    def _build_gog(self, cat):
-        """GOG without Heroic (w-201). Signed out: the code field; signed in:
-        what the CLI last read, Sync now and Sign out. The page never asks
-        GOG; the code reaches `--gog-sign-in` on stdin."""
-        sec = self._group(cat, 'gog', "GOG", 'library', GOG_DESC, config_backed=False)
-        words = "gog galaxy account sign in login owned games store"
-        self.gog_sync = QPushButton("Sync now")
-        self.gog_sync.setToolTip("Reads the games your GOG account owns now")
-        self.gog_sync.clicked.connect(self._gog_sync)
-        self.gog_status_row = self._row(sec, "GOG account", "Not signed in.", self.gog_sync,
-                                        keywords=words + " sync refresh status",
-                                        key='gog_account')
-        sign_in = QPushButton("Open GOG sign-in")
-        sign_in.setToolTip("Opens GOG's sign-in page in the browser")
-        sign_in.clicked.connect(self._open_gog_sign_in)
-        self.gog_open_row = self._row(sec, "Sign in to GOG", GOG_OPEN_NOTE, sign_in,
-                                      keywords=words + " browser page", key='gog_open')
-        self.gog_code = self._secret(QLineEdit())
-        self.gog_code.setPlaceholderText("https://embed.gog.com/on_login_success?\u2026")
-        self.gog_code.returnPressed.connect(self._gog_connect)
-        self.gog_connect = QPushButton("Connect")
-        self.gog_connect.clicked.connect(self._gog_connect)
-        self.gog_code_row = self._field_row(sec, "Code from GOG", GOG_CODE_NOTE, self.gog_code,
-                                            extra=(self.gog_connect,),
-                                            keywords=words + " code paste connect",
-                                            key='gog_code')
-        self.gog_out = QPushButton("Sign out")
-        self.gog_out.clicked.connect(self._gog_sign_out)
-        self.gog_out_row = self._row(sec, "Sign out of GOG", "Forgets the sign-in and the "
-                                     "game list on this PC.", self.gog_out,
-                                     keywords=words + " sign out log out forget",
-                                     key='gog_sign_out')
-        self._gog_show(False)
+    def _build_stores(self, cat):
+        """Store accounts without Heroic (w-201 GOG, w-228 Epic): one
+        StoreAccount per STORE_ACCOUNTS row. Each also answers to its old
+        attribute names (gog_code, gog_sync, ...)."""
+        self.stores = {}
+        for spec in STORE_ACCOUNTS:
+            acct = StoreAccount(self, cat, spec)
+            self.stores[spec['key']] = acct
+            for name in ('sync', 'status_row', 'open_row', 'code', 'connect', 'code_row',
+                         'out', 'out_row'):
+                setattr(self, f"{spec['key']}_{name}", getattr(acct, name))
 
-    def _gog_show(self, signed_in: bool, paste: bool | None = None):
-        """Signed out (or refused): the code row; signed in: status and
-        Sign out. `paste` shows the code row as well (sign in again)."""
-        self.gog_status_row.set_available(signed_in)
-        self.gog_out_row.set_available(signed_in)
-        paste = not signed_in if paste is None else paste
-        self.gog_open_row.set_available(paste)
-        self.gog_code_row.set_available(paste)
+    def _stores_status(self):
+        for acct in self.stores.values():
+            acct.status()
 
-    def _open_gog_sign_in(self):
-        from nexus.sources import gog
-        QDesktopServices.openUrl(QUrl(gog.auth_url()))
+    def store_refresh(self, args):
+        """The window: a --store-sync STORE job finished (that row reads again)."""
+        acct = self.stores.get(args[0]) if args else None
+        if acct is not None:
+            acct.status()
 
-    def _gog_status(self):
-        cli_json(['--gog-status', '--json'], self._gog_status_done)
+    # ---- the accounts hub and sub-pages (w-237) ----
+    def _account_statuses(self) -> dict:
+        """Each account's card, from what the page already knows (nothing is asked)."""
+        return accounts.all_statuses(
+            [(k, a.spec['label'], a.last, a.last_err) for k, a in self.stores.items()],
+            (self.gdb_enabled.isChecked(), bool(self.gdb_url.text().strip()),
+             bool(self.gdb_token.text().strip() or os.environ.get('NEXUS_GAMEDB_TOKEN'))),
+            bool(self.key.text().strip()),
+            (self._friends_data, self.fr_enabled.isChecked(), self._friends_have_key(),
+             '' if self._friends_data else self._friends_err))
 
-    def gog_refresh(self):
-        """The window: a --gog-sync job finished (the row reads it again)."""
-        self._gog_status()
-
-    def _gog_status_done(self, data, err):
-        try:
-            self.gog_status_row.set_description(gog_status_text(data, err))
-        except RuntimeError:                    # the page is gone
+    def _sync_accounts(self):
+        """Cards, an open sub-page's header, the nav dot and Overview, now."""
+        if not hasattr(self, 'fr_enabled'):      # still building
             return
-        signed_in = bool(data and data.get('signed_in'))
-        problem = (data or {}).get('error') or {}
-        again = problem.get('kind') == 'auth'
-        self.gog_status_row.set_error(problem.get('message') if problem else None)
-        self.gog_sync.setEnabled(signed_in)
-        self._gog_show(signed_in, paste=True if again else None)
+        cat = self.categories['accounts']
+        sts = self._account_statuses()
+        seen = (sts, cat.view)
+        if seen != getattr(self, '_accounts_seen', None):   # a keystroke elsewhere changes nothing
+            self._accounts_seen = seen
+            cat.hub.set_statuses(sts)
+            if cat.view in sts:
+                cat.header.set_status(sts[cat.view])
+            dot = getattr(self, 'accounts_dot', None)
+            if dot is not None:
+                dot.setVisible(bool(accounts.needs(sts)))
+        self._refresh_overview()
 
-    def _gog_connect(self):
-        code = self.gog_code.text().strip()
-        if not code:
-            return
-        self.gog_code.clear()                   # never kept in the page
-        self.gog_connect.setEnabled(False)
-        self.gog_code_row.set_error(None)
-        self.gog_code_row.set_note("Signing in\u2026")
-        cli_json(['--gog-sign-in', '--json'], self._gog_signed_in, stdin=code.encode())
+    def _open_account(self, key: str):
+        """A card's Details: that account's sub-page."""
+        if self.open_at('accounts', key):
+            self.categories['accounts'].header.crumb.setFocus(Qt.FocusReason.OtherFocusReason)
 
-    def _gog_signed_in(self, data, err):
-        try:
-            self.gog_connect.setEnabled(True)
-        except RuntimeError:                    # the page is gone
-            return
-        self.gog_code_row.set_note(None)
-        if not data or not data.get('signed_in'):
-            self.gog_code_row.set_error(err or "GOG didn't take that code. Open GOG sign-in "
-                                               "and try again.")
-            return
-        self._gog_show(True)
-        self.gog_status_row.set_description("Signed in. Reading your GOG games\u2026")
-        self.gog_status_row.set_error(None)
-        self._gog_sync()
+    def _accounts_back(self):
+        """The crumb: the hub, on the card it came from."""
+        cat = self.categories['accounts']
+        key = cat.view
+        self.open_at('accounts')
+        card = cat.hub.cards.get(key)
+        if card is not None:
+            card.more.setFocus(Qt.FocusReason.OtherFocusReason)
 
-    def _gog_sync(self):
-        self.request.emit(['--gog-sync'], "Reading your GOG games", False, 'task')
-
-    def _gog_sign_out(self):
-        cli_json(['--gog-sign-out', '--json'], self._gog_signed_out)
-
-    def _gog_signed_out(self, data, err):
-        try:
-            self._gog_status_done({'signed_in': False} if data is not None else None, err)
-        except RuntimeError:
-            return
-        if data is not None:
-            cli_cache_clear()
-            self.library_stale.emit()           # the window reloads the Library
+    def _account_action(self, key: str, verb: str):
+        """A card's button: sync a store, refresh friends, or open the row that sees to it."""
+        if verb == 'sync' and key in self.stores:
+            self.stores[key].do_sync()
+        elif verb == 'refresh':
+            self._friends_refresh()
+        else:
+            st = self._account_statuses().get(key)
+            self.open_at('accounts', (st.fix_row if st else None) or key)
 
     def _build_friends(self, cat):
         """Steam friends (w-80): the key, whose friends, and what the CLI last
@@ -1876,6 +2008,9 @@ class SettingsPage(QWidget):
             return
         FRIENDS.set_answer(data)                # the game page and Library see it too
         if data:
+            self._friends_data = data           # the Steam card (w-237)
+        self._friends_err = '' if data else (err or "no answer")
+        if data:
             acct = data.get('account') or {}
             who = acct.get('persona') or data.get('me')
             if acct.get('source') == 'config' and data.get('me'):
@@ -1897,6 +2032,7 @@ class SettingsPage(QWidget):
             self.fr_gamedb_row.set_description(gamedb_friends_text(data))
             gerr = live.get('error') or {}
             self.fr_gamedb_row.set_note(gerr.get('message') or None)
+        self._sync_accounts()
 
     def _build_system(self):
         cat = self._add_category('system', "System", 'system', 'tide',
@@ -2288,6 +2424,12 @@ class SettingsPage(QWidget):
         if cat != 'overview' and cat not in self.categories:
             return False
         self._current = cat
+        if cat == 'accounts':                   # the hub, or the row's account (w-237)
+            acc = self.categories['accounts']
+            acc.view = acc.account_of(row)
+            if acc.view:
+                acc.header.load(accounts.BY_KEY[acc.view],
+                                self._account_statuses().get(acc.view), acc.desc_of(acc.view))
         if self.search.text():
             self.search.blockSignals(True)
             self.search.clear()
@@ -2297,6 +2439,8 @@ class SettingsPage(QWidget):
         self.scroll.verticalScrollBar().setValue(0)
         if cat == 'overview':
             self._refresh_overview()
+        if cat == 'accounts' and row in accounts.BY_KEY:
+            return True                         # an account's sub-page, at its top
         target = self.rows.get(f'{cat}.{row}') if row else None
         if target is None or not target.available:
             return not row                      # the category still opens
@@ -2450,6 +2594,7 @@ class SettingsPage(QWidget):
         else:
             self.nav_lay.insertWidget(0, self.head)
         self.overview.set_columns(1 if on else 2)
+        self.categories['accounts'].hub.set_columns(1 if on else 2)
 
     def _focus_search(self):
         self.search.setFocus(Qt.FocusReason.ShortcutFocusReason)
@@ -2580,8 +2725,9 @@ class SettingsPage(QWidget):
         ctl = self.event_page.panel.controls.get('background_strength')
         if ev is not None and ctl is not None:     # the strength row follows the background
             entry = st['block']['by_key'].get(key) or {}
+            from .event_panel import STRENGTH_ON
             ctl.setEnabled(events.resolve_knobs(ev, entry.get('knobs'))['background']
-                           in ('grain', 'dots', 'tint'))
+                           in STRENGTH_ON)
         if ev is not None:                          # "what it changes" follows the knobs
             from .event_panel import what_it_changes
             entry = st['block']['by_key'].get(key) or {}
@@ -2631,14 +2777,8 @@ class SettingsPage(QWidget):
         lines['alerts'] = (f"{on} of {len(switches) + 1} on · " +
                            ("works while closed" if self.agent.isChecked() else
                             "only while Nexus is open"))
-        lines['accounts'] = " · ".join((
-            "Game-db connected" if self._gamedb_ready() else "Game-db off",
-            "SteamGridDB key set" if self.key.text().strip() else "No SteamGridDB key"))
+        lines['accounts'] = accounts.overview_line(self._account_statuses())
         return lines
-
-    def _gamedb_ready(self) -> bool:
-        return (self.gdb_enabled.isChecked() and bool(self.gdb_url.text().strip())
-                and bool(self.gdb_token.text().strip() or os.environ.get('NEXUS_GAMEDB_TOKEN')))
 
     def _worth_a_look(self) -> list[tuple[str, str, str, str, str]]:
         """At most three things to see to, from what Nexus already knows
@@ -2651,21 +2791,18 @@ class SettingsPage(QWidget):
                 and self._torrent_problem:
             out.append(("The torrent client didn't answer", self._torrent_problem,
                         "Check it", 'installing', 'torrent_test'))
-        if not self.key.text().strip():
-            out.append(("No SteamGridDB key", "Covers and heroes come from Steam only until "
-                        "there is one.", "Add a key", 'accounts', 'sgdb_key'))
-        if self.gdb_enabled.isChecked() and not (self.gdb_token.text().strip()
-                                                 or os.environ.get('NEXUS_GAMEDB_TOKEN')):
-            out.append(("Deals is on without a Game-db token", "Wishlist deals need one from "
-                        "your Game-db account.", "Add a token", 'accounts', 'gamedb_token'))
+        out += accounts.worth_items(self._account_statuses())      # needs-you only (w-237)
         return out[:3]
 
     def _refresh_overview(self):
         ov = getattr(self, 'overview', None)
         if ov is None:                          # still building
             return
-        ov.set_states(self._state_lines())
-        ov.set_worth(self._worth_a_look())
+        seen = (self._state_lines(), self._worth_a_look())
+        if seen != getattr(self, '_overview_seen', None):    # nothing changed: no rebuild
+            self._overview_seen = seen
+            ov.set_states(seen[0])
+            ov.set_worth(seen[1])
 
     # ---- the background agent and the tray ----
     def _agent_toggled(self, on: bool):
@@ -2759,6 +2896,7 @@ class SettingsPage(QWidget):
     def _edited(self, *_):
         if not self._loading:
             self._pending = True
+            self._sync_accounts()               # a key typed: its card follows
 
     def _torrent_client_changed(self, *_):
         self._sync_torrent_rows()
@@ -2791,6 +2929,7 @@ class SettingsPage(QWidget):
         does). Ctrl+S, leaving a field and leaving the page all end here."""
         if self._loaded and not self._loading:
             self._save()
+            self._sync_accounts()
 
     def _open_gamedb_account(self):
         try:
@@ -2844,7 +2983,7 @@ class SettingsPage(QWidget):
         self._invalid.clear()
         for row in self.row_of.values():
             row.set_error(None)
-        self._refresh_overview()
+        self._sync_accounts()                   # and Overview
 
     def _load(self):
         c = self.cfg = load_config()
@@ -2902,7 +3041,7 @@ class SettingsPage(QWidget):
         self.fr_steamid.setText(c.get('friends_steamid') or "")
         self._friends_key_changed()
         self._friends_status()
-        self._gog_status()
+        self._stores_status()
         self.gdb_token_row.set_description(token_note(gamedb.token_scopes()))
         self.gdb_sessions.setChecked(c.get('gamedb_upload_sessions', False))
         self.gdb_other.setChecked(c.get('gamedb_upload_other', False))
@@ -3114,6 +3253,7 @@ class SettingsPage(QWidget):
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
+from .accounts_view import AccountHeader, AccountsHub  # noqa: E402
 from .config import ConfigError, load_config, save_config  # noqa: E402
 from .dashboard import ClickRow, GlyphBadge  # noqa: E402
 from .details import Disclosure, ElideLabel  # noqa: E402

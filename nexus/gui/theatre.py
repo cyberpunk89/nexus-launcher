@@ -1015,6 +1015,7 @@ class TheatreView(QWidget):
                 row.add(self._tile(g, w, kind))
             row.finish()
             if title == "Jump back in":
+                row.mark_resume()
                 row.focused.connect(self._spot_focus)
             self.rows.addWidget(row)
             if title == "Jump back in":

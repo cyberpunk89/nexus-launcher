@@ -725,8 +725,11 @@ class PipelineCardFit(unittest.TestCase):
             host.show()
             for w in cards:
                 w.set_narrow(narrow)
-            for _ in range(3):
+            # A slow VM can need more than a few passes to lay the cards out.
+            for _ in range(50):
                 QApplication.processEvents()
+                if all(w.title.width() > 100 for w in cards):
+                    break
             for w in cards:
                 with self.subTest(width=width, state=w.c['state']):
                     self._fits(w)

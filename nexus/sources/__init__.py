@@ -8,6 +8,8 @@ A source that fails is logged and reported, never allowed to break the
 library."""
 
 import logging
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Protocol
 
 log = logging.getLogger(__name__)
@@ -15,7 +17,64 @@ log = logging.getLogger(__name__)
 # Stores whose games Nexus installs and updates from the store's own servers:
 # store name -> the module with resolve/fetcher/latest (see cli/storeinstall.py).
 # Here, not in the CLI, so the update check can use it without importing nexus.cli.
-CONTENT_ADAPTERS = {'gog': 'nexus.sources.gog_content'}
+CONTENT_ADAPTERS = {'gog': 'nexus.sources.gog_content', 'epic': 'nexus.sources.epic_content'}
+
+# Stores whose installed games need the store's sign-in on their command line
+# at every start: store name -> the module with launch_args(entry, get=, auth=,
+# say=) and launch_done(entry). The session tracker asks it just before the
+# game starts; Steam shortcuts and app-menu entries of these games go through
+# `nexus-cli --launch` so they get it too.
+STORE_AUTH = {'epic': 'nexus.sources.epic'}
+
+# Stores whose games another launcher installed can be adopted (cli/adopt.py):
+# store name -> the module with `adoptable() -> [Found] | None`.
+ADOPTERS = {'epic': 'nexus.sources.epic'}
+
+
+def store_auth(entry: dict | None):
+    """The STORE_AUTH module for a registry entry, or None."""
+    import importlib
+    name = STORE_AUTH.get(str((entry or {}).get('store') or ''))
+    return importlib.import_module(name) if name else None
+
+
+def needs_store_auth(entry: dict | None) -> bool:
+    return str((entry or {}).get('store') or '') in STORE_AUTH
+
+
+LAUNCHER_NAMES = {'heroic': 'Heroic', 'egl': 'Epic Games Launcher'}
+
+
+def launcher_name(by) -> str:
+    """The name of the launcher that keeps an adopted game (Found.by)."""
+    return LAUNCHER_NAMES.get(str(by), str(by).capitalize())
+
+
+def adopted_text(store: str, n: int, by) -> str:
+    """The one line that says games were adopted (CLI and window)."""
+    who = launcher_name(by)
+    return (f"Adopted {n} {store.capitalize()} game{'s' if n != 1 else ''} from {who}; "
+            f"{who} keeps {'their' if n != 1 else 'its'} files and updates")
+
+
+@dataclass(frozen=True)
+class Found:
+    """A game another launcher installed that Nexus can register where it is
+    (cli/adopt.py): `app` the store's id, `exe` and `install_dir` as the
+    other launcher has them, `prefix` the Wine prefix it runs in (None: it
+    has none yet), `proton` the Proton build's name if it runs with one,
+    `by` which launcher (Heroic, later the Epic launcher), `extra` the
+    store's own registry keys (Epic's `epic: {...}`)."""
+    app: str
+    title: str
+    exe: Path
+    install_dir: Path
+    prefix: 'Path | None' = None
+    proton: 'str | None' = None
+    build: str = ''
+    args: tuple = ()
+    by: str = ''
+    extra: dict = field(default_factory=dict)
 
 
 class Source(Protocol):

@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 
 from nexus import platform
+from nexus.sources import launcher_name
 
 from .common import emit_event, log, Logger, use_logger
 
@@ -83,6 +84,9 @@ def cmd_move(install_base: Path, slug: str, dest_base: str, as_json: bool = Fals
     entry = registry_get(slug)
     if not entry:
         return _fail(f"'{slug}' is not a managed game (see --list)", as_json)
+    if entry.get('adopted'):
+        return _fail(f"{launcher_name(entry['adopted'])} keeps this game's files: move "
+                     f"them there", as_json)
     src = _owned_game_dir(entry, install_base, slug)
     if src is None or not src.is_dir():
         return _fail("only games Nexus installed can be moved (this one lives where you "

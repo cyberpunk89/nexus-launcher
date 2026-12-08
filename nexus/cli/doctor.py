@@ -766,12 +766,17 @@ def cmd_prune(yes: bool = False, as_json: bool = False) -> int:
             if not remove_steam_shortcut(slug, require_steam_closed=False):
                 skipped.append({'slug': slug, 'reason': "the Steam shortcut couldn't be removed"})
                 continue
-        remove_heroic_entry(slug, exe=e.get('exe'))
+        if not e.get('adopted'):             # never rewrite Heroic's files for its own copy
+            remove_heroic_entry(slug, exe=e.get('exe'))
         _desktop_path(slug).unlink(missing_ok=True)
         launcher = Path(e['launcher']) if e.get('launcher') else None
         if launcher and launcher.parent == LAUNCHERS_DIR:
             launcher.unlink(missing_ok=True)
         unregister_game(slug)
+        from .common import valid_slug
+        if e.get('adopted') and valid_slug(slug) and e.get('install_base'):
+            from .adopt import remove_stub      # its launch.sh and pfx link; no adopt-skip
+            remove_stub(Path(e['install_base']) / slug)
         removed.append(slug)
     if as_json:
         print(json.dumps({'stale': [{k: v for k, v in s.items() if k != 'entry'}

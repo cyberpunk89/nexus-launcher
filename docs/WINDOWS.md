@@ -5,7 +5,8 @@ on Windows already run natively, so it runs a game's own `setup.exe`, adds the g
 library and keeps it tidy. It doesn't use Proton or Wine.
 
 > Nexus is an unofficial hobby project, not affiliated with Valve, Epic or any store. It
-> never downloads games by itself. Only install software you are allowed to use.
+> downloads a game only when you ask it to install one you own from your GOG or Epic account,
+> and then from that store's own servers. Only install software you are allowed to use.
 
 > **Draft.** No Windows release has been published yet; details may change once the
 > first one is tested.
@@ -108,15 +109,58 @@ terminal settings are put back as soon as the installer exits.
 
 ## Which stores are read
 
-Steam, Epic and GOG. Steam games come from your Steam library folders. Epic games come from
-the Epic Games Launcher's install list, so only games that are **installed** show up. GOG
-games installed by GOG Galaxy or a GOG offline installer come from the registry and start
-through their own exe. Sign in to GOG under **Settings → Accounts and keys → GOG** (open the
-sign-in page, then paste the address it ends on) and the GOG games you own but haven't
-installed show too; **Install** opens GOG Galaxy at the game, or its gog.com page without
-Galaxy. The sign-in is kept in `%APPDATA%\nexus-launcher\gog\token.json`, readable only by
-you. Other stores aren't read yet. Games installed by Nexus appear with their own Start Menu
-shortcut.
+Steam, Epic and GOG. Steam games come from your Steam library folders. GOG games installed
+by GOG Galaxy or a GOG offline installer come from the registry and start through their own
+exe. Games installed by Nexus appear with their own Start Menu shortcut. Other stores aren't
+read yet.
+
+Sign in to GOG and Epic under **Settings → Accounts and keys**, which opens a hub: a card per
+account with its logo and state, and a page for each. For GOG, open the sign-in page, then
+paste the address it ends on; for Epic, paste the page it ends on (or just the code). The
+games you own but haven't installed then show too. The sign-in is kept in
+`%APPDATA%\nexus-launcher\gog\token.json` (and `epic\token.json`), readable only by you;
+`nexus-cli --store-sign-out gog` or `epic` forgets it. The same commands work from a terminal:
+`--store-sign-in`, `--store-sync`, `--store-status` with `gog` or `epic`.
+
+## Installing from GOG and Epic
+
+**Install** on a GOG or Epic game you own downloads it from the store's own servers into
+`<drive>:\Games\<game>`; no GOG Galaxy, Epic Games Launcher or Heroic is needed. Some games
+ask for a prerequisite (a runtime, say), which shows one UAC prompt; decline it and the game
+may still run, and the next update offers it again. Third-party games Epic only passes to
+another launcher (EA app, Ubisoft Connect) can't be installed here.
+
+- **Verify and repair files** checks every file and fetches again only the damaged or missing
+  ones. **Update to X** appears when the store has a newer build and fetches only what changed.
+- **Play** signs in to Epic for you each time. A game that allows it starts offline when Epic
+  can't be reached; otherwise Nexus says to sign in again.
+- **Epic Games Launcher games** it finds installed are picked up when you sync Epic. They show
+  as kept up to date by the Epic Games Launcher, with Verify and Move hidden, and removing one
+  from Nexus only forgets it: the files stay where they are.
+- **Privacy:** a game's own logs may contain a one-time sign-in code. Don't share them (for
+  example in a bug report) without checking. Nexus itself keeps no code or token in its logs.
+- From a terminal: `nexus-cli --store-install gog:<id>` or `epic:<app>` (add `--dry-run` to see
+  the size and free space first), `--store-update` and `--store-verify` with the same
+  `store:id`.
+
+## Installers
+
+Nexus installs Inno Setup, NSIS and MSI setup files silently. Anything else shows its own
+window; install into the folder Nexus suggests so it can find the game. A GOG `setup.exe`
+that keeps its data in `setup-1.bin` files is refused until those sit next to it, and the small
+GOG Galaxy downloader isn't an installer (use the offline installer or the store install
+above). Unpacking GOG installers with `innoextract` is Linux-only.
+
+## Make room, Deals and looks
+
+- **Make room…** appears when a download or install won't fit: it lists the games to remove,
+  least recently played first and only ones whose saves Nexus found or never played, backs
+  their saves up, then offers to carry on.
+- **Get it** on a Deals card finds the game's repack download, sends it to your torrent client
+  and installs it when it's done (it asks first when the match is only a guess).
+- **Settings → Appearance → Motion:** Full, Reduced or Off. **Settings → Special events** lists
+  limited-time looks (Festive, Frost) and offers one when it's on, with a *Customise* panel;
+  your own look comes back afterwards.
 
 ## Saves backup
 

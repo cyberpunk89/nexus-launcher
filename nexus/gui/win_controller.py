@@ -3,6 +3,7 @@ second `nexus` launch."""
 
 import os
 import time
+from datetime import date
 
 from PyQt6.QtCore import QProcess, Qt, QTimer
 from PyQt6.QtWidgets import QApplication, QLineEdit
@@ -14,7 +15,7 @@ from .common import alive
 from .effects import effect_mode, TEXTURES
 from .snow import snow_mode, SnowLayer
 from .theme import EVENT, G, GLYPHS, GRAD, LOOK, MS, P
-from .widgets import RecordBackdrop
+from .widgets import NaveBackdrop, RecordBackdrop
 
 # Settings > Controls "Start Nexus in Theatre: On a TV": a screen this big or
 # bigger. EDID sizes outside 10-120" are made up (projectors report 0, some
@@ -151,15 +152,33 @@ class ControllerMixin:
             self._record = RecordBackdrop(bg)
             self._record_game = None
             th.focus_game.connect(self._record_focus)
-        on = bool(self._theatre and (EVENT.get('knobs') or {}).get('theatre_bg') == 'record')
+        knob = (EVENT.get('knobs') or {}).get('theatre_bg')
+        nave = bool(self._theatre and knob == 'nave')
+        if not nave:
+            self._sync_nave(False)               # first: the record shares its layer
+        on = bool(self._theatre and knob == 'record')
         self._record_mode = effect_mode(on, self._window_awake(), motion=anim_ms(1) > 0,
                                         glow=LOOK['glow'], contrast=LOOK['contrast'])
         if self._record_mode == 'none':
             self._record.clear()
         else:
             self._record_show(self._record_game)
+        if nave:
+            self._sync_nave(True)
         tabs = self._record_mode != 'none' and th.layout_mode != 'ribbon'
         th.set_art_alpha(self.RECORD_TABS_ART if tabs else 1.0)
+
+    def _sync_nave(self, on: bool):
+        """Vespers' nave (w-238, theatre_bg = 'nave'): one still image behind
+        Theatre only, the same through reduced or no motion; Glow Off and High
+        contrast hide it. It shares the record's layer, never both at once."""
+        if getattr(self, '_nave', None) is None:
+            self._nave = NaveBackdrop(self.background)
+        mode = effect_mode(on, True, motion=False, glow=LOOK['glow'], contrast=LOOK['contrast'])
+        if mode == 'none':
+            self._nave.clear()
+        else:
+            self._nave.show((P['text'], P['accent']))
 
     def _record_focus(self, g):
         """Theatre's focus rested on a game (the tint's signal): its record."""
@@ -584,6 +603,7 @@ class ControllerMixin:
         self.theatre_sheet.close_sheet(restore=False)
         self.theatre_settings.open(self.prefs.controls, self.prefs.appearance,
                                    focus_key or None)
+        self._feed_theatre_accounts()           # its ACCOUNTS rows (w-237)
         self._update_hints()
 
     def _power_now(self, action: str):
@@ -692,6 +712,9 @@ class ControllerMixin:
             self.theatre.tabs.setEnabled(True)
             self.shell.setCurrentWidget(self.desk)
             self.sounds.release()                 # Theatre only: let go of the device
+            if (t := getattr(self, '_event_timer', None)) is not None and t.isActive():      # an offer or restore held back by Theatre (w-238)
+                QTimer.singleShot(1500, lambda: alive(self)
+                                  and self.check_events(date.today(), force=True))
             self.background.set_wash(False)
             self._sync_ribbon()
             art = self.dashboard.stage.art

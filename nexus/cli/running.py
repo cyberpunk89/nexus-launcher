@@ -275,8 +275,10 @@ _OPEN_URL_RE = re.compile(
     r'^(?:steam://(?:(?:rungameid|install|uninstall|validate|gameproperties|store'
     r'|nav/games/details)/[0-9]+|open/keyboard)'
     r'|heroic://launch/\w[\w.-]*/\w[\w.-]*'
-    # Epic: namespace, catalog item and app name, as sources/epic.launch_url builds it.
-    r'|com\.epicgames\.launcher://apps/\w+%3A\w+%3A\w[\w.-]*\?action=launch&silent=true'
+    # Epic: namespace, catalog item and app name, as sources/epic.launch_url
+    # (launch) and _install_url (the launcher's install page, w-234) build it.
+    r'|com\.epicgames\.launcher://apps/\w+%3A\w+%3A\w[\w.-]*\?action='
+    r'(?:launch&silent=true|install)'
     # GOG (sources/gog): Galaxy at an owned game, else the game's gog.com page.
     r'|goggalaxy://openGameView/[0-9]+'
     r'|https://www\.gog\.com/(?:[a-z]{2}/)?game/[a-z0-9_]+)\Z', re.ASCII)

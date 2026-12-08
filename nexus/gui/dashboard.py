@@ -1,6 +1,7 @@
 """The Home dashboard: its layout model and widgets."""
 
 import html
+import math
 import random
 import time
 from contextlib import contextmanager
@@ -551,6 +552,27 @@ def dash_grid(items, cols: int, skip=()) -> list[tuple[str, int, int, int, int]]
     return out
 
 
+def dash_place_first(items, wid: str, size: str | None = None) -> list[dict]:
+    """`items` with widget `wid` shown at the top of the grid: first, or
+    right under the Stage when the Stage leads (it is the page's top), in
+    `size` when given and allowed. Every other widget keeps its order."""
+    items = [dict(i) for i in items]
+    it = next((i for i in items if i.get('id') == wid), None)
+    if it is None:
+        it = next((d for d in dash_kind_defaults() if d['id'] == wid), None)
+        if it is None:
+            return items
+        it = dict(it)
+    else:
+        items.remove(it)
+    it['hidden'] = False
+    if size in DASH_SIZES.get(wid, ()):
+        it['size'] = size
+    at = 1 if items and items[0].get('id') == 'stage' and not items[0].get('hidden') else 0
+    items.insert(at, it)
+    return items
+
+
 def dash_pack(items, cols: int, skip=()) -> list[tuple[str, int, int, int]]:
     """dash_grid without the row span: (id, row, col, span)."""
     return [(k, r, c, s) for k, r, c, s, _n in dash_grid(items, cols, skip)]
@@ -1050,10 +1072,61 @@ class StageArt(FollowHero):
         h = self.LOGO_H.get(self.size_, 96)
         return scaled_logo(self._logos, path, h * 3, h)
 
+    # Vespers (w-238), still: a pane struck in its top-right corner (the
+    # light crack in bone, about 20 %, fading out toward the middle) when the
+    # event cracks glass; a drip edge along the art half of the top edge when
+    # it drips (the bundled drip-edge mask, goo's drips until it lands). Both
+    # are fixed-size tiles placed by their edge, sizes stepped by
+    # PIECE_STEP, so resizing the window doesn't draw a new Stage-sized tile
+    # each paint.
+    PANE = ('crack-light', 0.18, 0.33, 0.8)           # mask, strength, side (share of w), fade
+    PIECE_STEP = 64                                   # tile sizes snap to this (logical px)
+    DRIP_EDGE_H = 44
+    DRIP_RAMP = (0.45, 0.72)                          # clear over the text, full on the art
+
+    def _step(self, v: float, up: bool = False) -> int:
+        """`v` snapped to PIECE_STEP: the nearest step, or the next one up."""
+        k = self.PIECE_STEP
+        return max(k, int(math.ceil(v / k) if up else round(v / k)) * k)
+
+    def _paint_pieces(self):
+        """The Vespers pieces over the art (PANE, the drip edge)."""
+        from . import effects
+        from .theme import event_piece
+        crack, drip = event_piece('cover_screen', 'crack'), event_piece('play_style', 'drip')
+        w, h = self.width(), self.height()
+        if not (crack or drip) or w <= 0 or h <= 0:
+            return
+        dpr = max(1.0, self.devicePixelRatioF())
+        pt = QPainter(self)
+        clip = QPainterPath()
+        clip.addRoundedRect(QRectF(self.rect()), R['panel'], R['panel'])
+        pt.setClipPath(clip)
+        if crack:
+            name, alpha, share, fade = self.PANE
+            side = self._step(w * share)
+            # The impact on the tile's top-right corner, the mask twice the
+            # tile across so its lower-left quarter fills it, faded out
+            # before the tile's far edges (a corner, not a square).
+            img = effects.mask_tile(name, side, side, P['text'], alpha=alpha, anchor='top-right',
+                                    share=2.0, fade_to=side * fade, dpr=dpr)
+            if img is not None:
+                pt.drawImage(w - side, 0, img)
+        if drip:
+            eh = scaled(self.DRIP_EDGE_H)
+            dried = effects.blood(P['accent'])
+            img = effects.mask_tile('drip-edge', self._step(w, up=True), eh,
+                                    (dried.darker(120), dried), alpha=0.9, anchor='top',
+                                    ramp=self.DRIP_RAMP, dpr=dpr)
+            if img is not None:
+                pt.drawImage(0, 0, img)
+        pt.end()
+
     def paintEvent(self, ev):
         mode = self.property('bgmode')
         if mode == 'art':
             super().paintEvent(ev)
+            self._paint_pieces()
             return
         pt = QPainter(self)
         pt.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -1117,6 +1190,7 @@ class StageWidget(DashWidget):
         self.art.open.connect(view.activated)
         self.art.menu.connect(self._menu)
         row = self.row = view.make_shelf("Continue", [], 'wide')
+        row.mark_resume()
         self.art.layout().addWidget(row)         # parented before anything shows it
         row.focused.connect(self._row_focus)
         row.hovered.connect(self._row_hover)

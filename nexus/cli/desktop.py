@@ -32,14 +32,20 @@ def _desktop_path(slug: str) -> Path:
 
 
 def write_start_menu_entry(display_name: str, slug: str, exe: Path,
-                           aumid: str | None = None) -> Path:
+                           aumid: str | None = None, store_auth: bool = False) -> Path:
     """A Start Menu shortcut to the game's exe, run from its folder (many
     games break when started from anywhere else); for a Store app (`aumid`)
     explorer.exe on its shell:AppsFolder URI. A rename replaces the old
     shortcut; the registry keeps the path when the game is registered."""
     path = APPLICATIONS_DIR / f"{_lnk_name(display_name)}.lnk"
     old = _desktop_path(slug)
-    if aumid:
+    if store_auth:
+        from nexus.paths import cli_command
+        argv = cli_command()    # --launch starts the game from its own folder (sunshine._start_game)
+        platform.create_shortcut(path, Path(argv[0]), workdir=Path(argv[0]).parent, icon=exe,
+                                 args=subprocess.list2cmdline([*argv[1:], '--launch', slug]),
+                                 minimized=True)
+    elif aumid:
         from nexus import appx
         platform.create_shortcut(path, Path(os.environ.get('SystemRoot', r'C:\Windows'))
                                  / 'explorer.exe', args=appx.shell_uri(aumid),
@@ -55,12 +61,15 @@ def write_start_menu_entry(display_name: str, slug: str, exe: Path,
 
 
 def write_desktop_entry(display_name: str, slug: str, launch: Path,
-                        artwork: dict | None) -> Path | None:
+                        artwork: dict | None, store_auth: bool = False) -> Path | None:
     """Write a .desktop launcher so the game appears in the app menu. On
-    Windows `launch` is the game's exe and this writes a Start Menu shortcut."""
+    Windows `launch` is the game's exe and this writes a Start Menu shortcut.
+    `store_auth` (a game that needs its store's sign-in at every start, w-232):
+    the entry runs `nexus-cli --launch SLUG` instead of launch.sh."""
     if not features.has('desktop_entry'):
         return write_start_menu_entry(display_name, slug, launch,
-                                      (registry_get(slug) or {}).get('appx'))
+                                      (registry_get(slug) or {}).get('appx'),
+                                      store_auth=store_auth)
     icon = 'applications-games'
     if artwork:
         icon_src = artwork.get('icon') or artwork.get('cover')
@@ -80,7 +89,12 @@ def write_desktop_entry(display_name: str, slug: str, launch: Path,
             a = a.replace(ch, '\\' + ch)
         return f'"{a}"'
 
-    exec_line = esc(f"bash {exec_arg(str(launch))}").replace('%', '%%')
+    if store_auth:
+        from nexus.paths import cli_command
+        exec_line = esc(' '.join(exec_arg(a) for a in [*cli_command(), '--launch', slug]))
+    else:
+        exec_line = esc(f"bash {exec_arg(str(launch))}")
+    exec_line = exec_line.replace('%', '%%')
     path = _desktop_path(slug)
     atomic_write(path,
         "[Desktop Entry]\n"

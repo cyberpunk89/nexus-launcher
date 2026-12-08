@@ -12,6 +12,7 @@ import unittest.mock
 from nexus import crypto, depot
 from nexus.sources import epic_content as ec
 from tests import epic_bytes as eb
+from tests.test_gog import Home
 
 G = [eb.guid(i) for i in range(1, 6)]
 DATA = [bytes([i]) * n for i, n in ((1, 1000), (2, 700), (3, 300))]
@@ -436,3 +437,58 @@ class Errors(unittest.TestCase):
         for line in logs:
             for bad_bit in (TOKEN, 'QTOK', 'f_token', KEY.hex(), 'Bearer'):
                 self.assertNotIn(bad_bit, line)
+
+
+class Latest(Home):
+    """latest(app): Epic's newest build from the assets list, asked once."""
+
+    def setUp(self):
+        import time
+        from nexus.sources import account
+        super().setUp()
+        path = account.token_path('epic')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({'access_token': TOKEN, 'refresh_token': 'r-SECRET',
+                                    'expires_at': time.time() + 3600}))
+        ec._LATEST.clear()
+        self.asked = []
+
+        def get(url, timeout=0, headers=None, **kw):
+            self.asked.append(url)
+            return json.dumps([
+                {'appName': 'Demo', 'namespace': 'nsdemo', 'catalogItemId': 'itemdemo',
+                 'buildVersion': '2.0'},
+                {'appName': 'Other', 'namespace': 'nsother', 'catalogItemId': 'itemother',
+                 'buildVersion': '7'}]).encode()
+        self.get = get
+
+    def test_one_assets_request_for_many_games(self):
+        a = ec.latest('Demo', get=self.get)
+        b = ec.latest('Other', get=self.get)
+        self.assertEqual((a, b), ({'build': '2.0', 'version': '2.0'},
+                                 {'build': '7', 'version': '7'}))
+        self.assertEqual(len(self.asked), 1)
+        self.assertIsNone(ec.latest('Nobody', get=self.get))
+        self.assertEqual(len(self.asked), 1)
+
+    def test_a_later_pass_asks_again(self):
+        ec.latest('Demo', get=self.get)
+        ec._LATEST['at'] -= ec.LATEST_TTL + 1
+        ec.latest('Demo', get=self.get)
+        self.assertEqual(len(self.asked), 2)
+
+    def test_signed_out_is_auth_without_a_request(self):
+        from nexus.sources import account
+        account.token_path('epic').unlink()
+        with self.assertRaises(ec.EpicError) as cm:
+            ec.latest('Demo', get=self.get)
+        self.assertEqual((cm.exception.kind, self.asked), ('auth', []))
+
+    def test_the_answer_is_per_account(self):
+        from nexus.sources import account
+        ec.latest('Demo', get=self.get)
+        path = account.token_path('epic')
+        with unittest.mock.patch.object(account, 'token_path', lambda s: path.with_name('b.json')):
+            account.token_path('epic').write_text(path.read_text())
+            ec.latest('Demo', get=self.get)
+        self.assertEqual(len(self.asked), 2)                # another account asks again

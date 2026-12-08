@@ -597,7 +597,8 @@ class _Run:
                     if isinstance(e, DepotError):
                         raise
                     raise DepotError(f"chunk {key}: {e}", 'fetch') from None
-                time.sleep(_BACKOFF * (attempt + 1))
+                wait = getattr(e, 'retry_after', None) if status == 429 else None
+                time.sleep(min(wait or _BACKOFF * (attempt + 1), 60))
         self.write(uses, data)
         return chunk.csize
 

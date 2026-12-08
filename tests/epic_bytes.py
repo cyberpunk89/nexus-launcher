@@ -1,6 +1,7 @@
 """Builds Epic-format manifests and chunks from the format spec (made-up
 GUIDs, names and bytes; no real Epic data). Used by tests.test_epic_content."""
 
+import unittest
 import hashlib
 import struct
 import zlib
@@ -127,7 +128,16 @@ def crypto_encrypt(key, nonce, data):
     """AES-GCM encrypt through libcrypto for the tests (data || tag)."""
     import ctypes
     import ctypes.util
-    lib = ctypes.CDLL(ctypes.util.find_library('crypto') or 'libcrypto.so.3')
+    from nexus import crypto              # the same finder Nexus uses (Windows: the ssl module's DLL)
+    lib = None
+    for path in crypto._candidates():
+        try:
+            lib = ctypes.CDLL(path)
+            break
+        except OSError:
+            continue
+    if lib is None:
+        raise unittest.SkipTest('no libcrypto to encrypt the test data')
     lib.EVP_CIPHER_CTX_new.restype = ctypes.c_void_p
     lib.EVP_aes_128_gcm.restype = ctypes.c_void_p
     lib.EVP_aes_256_gcm.restype = ctypes.c_void_p

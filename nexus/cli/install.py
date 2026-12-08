@@ -487,7 +487,8 @@ def _install(args, install_base: Path, report: 'InstallReport') -> None:
 
 def _finish_install(args, *, slug: str, display_name: str, game_dir: Path, wine_prefix: Path,
                     game_exe: Path, install_base: Path, runner: str, proton: Path | None,
-                    repack: dict | None = None, extra: dict | None = None) -> dict:
+                    repack: dict | None = None, extra: dict | None = None,
+                    pin_proton: Path | None = None) -> dict:
     """The end of every install, once the game's files are in its prefix:
     launch.sh, artwork, Steam, the app menu, Heroic, then the registry entry.
     Shared by FitGirl installs (cmd_install) and any other game (cmd_import)."""
@@ -511,7 +512,9 @@ def _finish_install(args, *, slug: str, display_name: str, game_dir: Path, wine_
         log.print(f"\nUsing your base launch profile: "
                   f"{format_launch_options(prof) or '(no options)'}")
     native = runner == 'native'          # a Linux build: no Proton, no prefix (w-209)
-    play_proton = None if native else resolve_game_proton(prev, config) or proton
+    from nexus.sources import needs_store_auth
+    store_auth = needs_store_auth(extra)  # starts through nexus-cli --launch (w-232)
+    play_proton = None if native else pin_proton or resolve_game_proton(prev, config) or proton
     umu_gameid = prev.get('umu_gameid')
     if runner == 'umu' and not umu_gameid:
         umu_gameid = resolve_umu_gameid(display_name)
@@ -519,7 +522,8 @@ def _finish_install(args, *, slug: str, display_name: str, game_dir: Path, wine_
             log.print(f"  umu-protonfixes id: {umu_gameid}")
     launch = write_launch_script(game_dir / 'launch.sh', None if native else game_dir,
                                  wine_prefix or game_dir, game_exe, slug, play_proton,
-                                 display_name, runner=runner, launch=prof, gameid=umu_gameid)
+                                 display_name, runner=runner, launch=prof, gameid=umu_gameid,
+                                 store=(extra or {}).get('store'))
 
     # 7. Integrations (Steam shortcut, desktop entry) — best-effort, never fatal
     artwork = None
@@ -545,15 +549,15 @@ def _finish_install(args, *, slug: str, display_name: str, game_dir: Path, wine_
             "The Steam shortcut", add_steam_shortcut_native,
             display_name, slug, game_exe, game_dir, play_proton, artwork,
             launch_options=format_launch_options(prof) if profile_owns_options(prof) else None,
-            native=native)
+            native=native, store_auth=store_auth)
 
     desktop_path = None
     if not args.no_desktop and config.get('desktop', True):
         desktop_path = _best_effort("The app-menu entry", write_desktop_entry,
-                                    display_name, slug, launch, artwork)
+                                    display_name, slug, launch, artwork, store_auth=store_auth)
 
     heroic_app_name = None
-    if not args.no_heroic and config.get('heroic', True) and not native:
+    if not args.no_heroic and config.get('heroic', True) and not native and not store_auth:
         heroic_app_name = _best_effort(
             "The Heroic entry", add_heroic_entry,
             display_name, slug, game_exe, wine_prefix, play_proton, artwork,

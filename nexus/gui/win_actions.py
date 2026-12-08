@@ -341,10 +341,12 @@ class ActionsMixin:
             if self.prefs.overrides.pop(slug, None) is not None:
                 self.prefs.save()
                 self.reload_library()
-        elif action == 'gog-galaxy':
+        elif action in ('gog-galaxy', 'epic-launcher'):
             url = str(game.get('install_url') or '')
-            if url.startswith('goggalaxy://'):
-                self.run(['--open-url', url], f"Opening {name} in GOG Galaxy", slug, 'launch')
+            gog = action == 'gog-galaxy'
+            if url.startswith('goggalaxy://' if gog else 'com.epicgames.launcher://'):
+                self.run(['--open-url', url], f"Opening {name} in "
+                         f"{'GOG Galaxy' if gog else 'the Epic Games Launcher'}", slug, 'launch')
         elif action == 'repack-page':
             url = (game.get('repack_online') or {}).get('url') or ''
             if url.startswith('https://fitgirl-repacks.site/'):   # the pinned site only
@@ -867,8 +869,16 @@ class ActionsMixin:
                 notify_desktop(f"{job.title} failed", job.detail or "Open Nexus for "
                                "the log.")
         first = cli_args(job.argv)[:1]
-        if first == ['--gog-sync'] and self.SETTINGS not in self._lazy:
-            self.settings.gog_refresh()             # what the sync found, on its row
+        if first == ['--store-sync'] and self.SETTINGS not in self._lazy:
+            self.settings.store_refresh(cli_args(job.argv)[1:2])    # the store's own row
+        if first == ['--store-sync'] and job.state == 'done':
+            got = job.events.get('adopted') or {}       # games another launcher installed (w-233)
+            if got.get('count'):
+                from nexus.sources import adopted_text
+                self.toast(adopted_text(str(got.get('store') or ''), int(got['count']),
+                                        got.get('by') or 'heroic'), 'success', None, 8000)
+        if first == ['--store-sync'] and self.theatre_settings.isVisible():
+            self._feed_theatre_accounts()           # Theatre's account chips (w-237)
         if job.kind == 'install-proton' or (first and first[0].startswith('--proton')):
             self.protonpage.refresh()
             if job.state == 'done' and job.kind == 'install-proton':

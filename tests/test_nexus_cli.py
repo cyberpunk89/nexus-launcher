@@ -1318,6 +1318,7 @@ class Sandbox(unittest.TestCase):
                     'steam://rungameid/440//-console', 'steam://exit', 'heroic://launch/../x',
                     'com.epicgames.launcher://apps/a%3Ab%3Ac?action=uninstall',
                     'com.epicgames.launcher://apps/a%3Ab%3A../c?action=launch&silent=true',
+                    'com.epicgames.launcher://apps/a%3Ab%3Ac?action=install&x=1',
                     'com.epicgames.launcher://store/p/x', 'https://evil.example/game/x',
                     'goggalaxy://openGameView/x'):
             r = self.cli('--open-url', bad, check=False)

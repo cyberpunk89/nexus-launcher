@@ -774,18 +774,20 @@ _LNK_SCRIPT = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:N
                "$s.TargetPath = $env:NX_TARGET; $s.Arguments = $env:NX_ARGS;"
                "$s.WorkingDirectory = $env:NX_WORKDIR;"
                "if ($env:NX_ICON) { $s.IconLocation = $env:NX_ICON };"
+               "if ($env:NX_MIN) { $s.WindowStyle = 7 };"
                "$s.Save()")
 
 
 def create_shortcut(path: Path, target: Path, args: str = '', workdir: Path | None = None,
-                    icon: Path | None = None) -> None:
-    """Write a .lnk at `path` (its folder is created). Raises OSError when
-    PowerShell couldn't."""
+                    icon: Path | None = None, minimized: bool = False) -> None:
+    """Write a .lnk at `path` (its folder is created). `minimized`: it opens
+    its window minimised (a console program that shouldn't take the screen).
+    Raises OSError when PowerShell couldn't."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, 'NX_LNK': str(path), 'NX_TARGET': str(target), 'NX_ARGS': args,
            'NX_WORKDIR': str(workdir or Path(target).parent),
-           'NX_ICON': f'{icon},0' if icon else ''}
+           'NX_ICON': f'{icon},0' if icon else '', 'NX_MIN': '1' if minimized else ''}
     r = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', _LNK_SCRIPT],
                        env=env, capture_output=True, text=True, errors='replace',
                        stdin=subprocess.DEVNULL, timeout=60,

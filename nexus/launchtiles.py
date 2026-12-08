@@ -65,6 +65,24 @@ CATEGORY_OF = {
     'PROTON_CRASH_REPORT_DIR': 'debug', 'VK_INSTANCE_LAYERS': 'debug',
 }
 _DEBUG_RE = re.compile(r'(_LOG_LEVEL|_LOG_FILE|_LOG_PATH|_DEBUG|^WINEDEBUG)$')
+# Debug variables (of the debug ones above) that make Proton, umu or Wine write
+# the game's whole command line into a log: a store's sign-in code on it would
+# land there too (cli/sunshine._logs_command_line).
+CMDLINE_LOGGERS = ('PROTON_LOG', 'UMU_LOG', 'WINEDEBUG')
+
+
+def logs_command_line(env) -> bool:
+    """`env` ({name: value}) turns on a log that records the command line:
+    PROTON_LOG or UMU_LOG set to anything but 0, or WINEDEBUG with a channel
+    switched on ('+')."""
+    for key in CMDLINE_LOGGERS:
+        value = str((env or {}).get(key) or '').strip().strip('\'"').strip()
+        if key == 'WINEDEBUG':
+            if '+' in value:
+                return True
+        elif value not in ('', '0'):
+            return True
+    return False
 # Variables that can get a game (or an account) in trouble.
 RISKY = {'PROTON_DXVK_GPLASYNC': 'anti-cheat', 'PROTON_EAC_RUNTIME': 'anti-cheat',
          'PROTON_BATTLEYE_RUNTIME': 'anti-cheat'}

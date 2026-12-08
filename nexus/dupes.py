@@ -7,8 +7,8 @@ import re
 
 from nexus.social import steam_appid
 
-# Which source's copy is kept, best first (Nexus installs a GOG game itself).
-DUP_ORDER = ('nexus', 'steam', 'gog', 'heroic', 'epic')
+# Which source's copy is kept, best first (Nexus installs a GOG or Epic game itself).
+DUP_ORDER = ('nexus', 'steam', 'gog', 'epic', 'heroic')
 
 SEARCH_JUNK = re.compile(r"[™®©:'’\-_.,!?]+")
 
@@ -26,7 +26,7 @@ def is_installed(g: dict) -> bool:
 def mark_duplicates(games: list[dict], enabled: bool = True) -> None:
     """The same game from more than one source (a repack and a Steam copy,
     an Epic and a Steam one…) keeps one tile: installed beats owned, then
-    Nexus > Steam > GOG > Heroic > Epic (Nexus installs a GOG game itself),
+    Nexus > Steam > GOG > Epic > Heroic (Nexus installs a GOG or Epic game itself),
     then more play time. The others get
     `dup_of` (the kept slug); the kept one lists the others' sources in
     `dup_also`. Matched by Steam store id (a source's `store_appid` counts),

@@ -108,6 +108,7 @@ class Widget(unittest.TestCase):
             plain.setObjectName("PlayBig")
             plain.resize(self.btn.size())
             self.addCleanup(plain.deleteLater)
+            self.btn._sync()                    # the window's fan-out after the knob
             self.assertEqual(self.paint(), self.render_of(plain))
             self.assertEqual(self.btn.accessibleName(), "")
         self.assertNotEqual(self.paint(), self.render_of(plain))
@@ -206,6 +207,34 @@ class Widget(unittest.TestCase):
         self.game.update(playing=False)
         self.btn.setText("Play")
         self.assertFalse(self.clock().isActive())
+
+    def test_paint_does_not_touch_state(self):
+        """The face, accessible name and fitted fonts are made by state, clock and
+        size changes; painting only draws."""
+        self.btn.show()
+        self.paint()
+        with mock.patch.object(self.btn, 'setAccessibleName') as name, \
+                mock.patch.object(QPushButton, 'setText') as text, \
+                mock.patch.object(T, 'datetime') as dt, \
+                mock.patch.object(T, 'QFontMetrics', side_effect=AssertionError('fitted')):
+            self.paint()
+        name.assert_not_called()
+        text.assert_not_called()
+        dt.now.assert_not_called()
+
+    def test_knob_switched_after_the_game_runs_refreshes_and_stops_the_clock(self):
+        self.btn.show()
+        with mock.patch.dict(EVENT['knobs'], {'play_ticket': False}):
+            self.tear()
+            self.assertFalse(self.clock().isActive())
+        self.assertEqual(self.btn.accessibleName(), "")
+        self.btn._sync()                                       # what the window's fan-out does
+        self.assertTrue(self.clock().isActive())
+        self.assertEqual(self.btn.accessibleName(), "Now playing, 0 minutes")
+        with mock.patch.dict(EVENT['knobs'], {'play_ticket': False}):
+            self.btn._sync()
+            self.assertFalse(self.clock().isActive())
+            self.assertEqual(self.btn.accessibleName(), "")
 
     def test_no_clock_without_the_knob(self):
         with mock.patch.dict(EVENT['knobs'], {'play_ticket': False}):

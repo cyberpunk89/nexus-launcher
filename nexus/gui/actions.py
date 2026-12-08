@@ -44,7 +44,7 @@ ACTION_GLYPHS = {'launch': 'play', 'open-folder': 'folder', 'settings': 'setting
                  'artwork': 'image', 'hide': 'eye_off', 'uninstall': 'trash',
                  'steam-uninstall': 'trash', 'col-new': 'plus', 'move': 'arrow_right',
                  'snapshots': 'history', 'stage-pin': 'pin', 'stage-unpin': 'pin_off',
-                 'gog-galaxy': 'external'}
+                 'gog-galaxy': 'external', 'epic-launcher': 'external'}
 
 
 def action_glyph(a: 'GameAction') -> str:
@@ -168,19 +168,22 @@ def _game_actions(game: dict, theatre: bool) -> list[GameAction]:
                         'play'))
     elif src == 'nexus' and (game.get('repack_online') or {}).get('url'):
         out.insert(1, A('repack-page', "See the update on FitGirl", 'play'))
+    kept = game.get('managed_by')       # another launcher (Heroic) keeps this copy (w-233)
     if src == 'nexus':
         out += [A('settings', "Game settings…", 'play', desk=True),
                 A('remove-steam' if game.get('steam') else 'add-steam', "In Steam",
                   'stores', checked=bool(game.get('steam'))),
-                A('remove-heroic' if game.get('heroic') else 'add-heroic', "In Heroic",
-                  'stores', checked=bool(game.get('heroic'))),
+                *([] if kept else [
+                    A('remove-heroic' if game.get('heroic') else 'add-heroic', "In Heroic",
+                      'stores', checked=bool(game.get('heroic')))]),
                 A('follow-base', "Use my base profile", 'tools'),
                 A('set-proton', "Proton version…", 'tools'),
                 A('refetch-art', "Re-fetch artwork", 'tools'),
                 A('backup-saves', "Back up saves now", 'tools'),
                 A('restore-saves', "Restore save backup", 'tools'),
-                (A('verify-files', "Verify and repair files", 'tools') if game.get('store_spec')
-                 else A('check-integrity', "Check file integrity", 'tools')),
+                *([] if kept else [
+                    A('verify-files', "Verify and repair files", 'tools') if game.get('store_spec')
+                    else A('check-integrity', "Check file integrity", 'tools')]),
                 *([A('snapshots', "Snapshots (undo an update)…", 'tools', desk=True),
                    A('move', "Move to another drive…", 'tools', desk=True)]
                   if game.get('owned_dir') else []),
@@ -200,6 +203,9 @@ def _game_actions(game: dict, theatre: bool) -> list[GameAction]:
     if src == 'gog' and not is_installed(game) \
             and str(game.get('install_url') or '').startswith('goggalaxy://'):
         out.insert(1, A('gog-galaxy', "Open in GOG Galaxy", 'play', desk=True))  # Install: Nexus's
+    if src == 'epic' and not is_installed(game) \
+            and str(game.get('install_url') or '').startswith('com.epicgames.launcher://'):
+        out.insert(1, A('epic-launcher', "Open in Epic Games Launcher", 'play', desk=True))
     if src == 'steam':
         out += [A('steam-page', "Open in Steam", 'tools'),
                 A('steam-props', "Steam properties…", 'tools'),
@@ -223,7 +229,7 @@ def _game_actions(game: dict, theatre: bool) -> list[GameAction]:
     elif src == 'steam':
         out.append(A('steam-uninstall', "Uninstall in Steam…", 'danger', danger=True))
     if not is_installed(game):           # nothing on disk yet: install, or tidy up
-        out = [a for a in out if a.key in ('launch', 'steam-page', 'gog-galaxy', 'artwork',
+        out = [a for a in out if a.key in ('launch', 'steam-page', 'gog-galaxy', 'epic-launcher', 'artwork',
                                             'favorite', 'hide', 'col-new')
                or a.key.startswith('col:')]
     if theatre:

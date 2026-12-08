@@ -1,0 +1,82 @@
+# Showtime (w-199): the release of Stranger Than Heaven on PC, 15 January 2027,
+# with a week before and two after. The format is described in nexus/events.py;
+# festive.toml is the plain example. Festive runs 1 Dec to 6 Jan: no overlap.
+#
+# IP rule (the repo is public): original art and palettes only. No game
+# logos, key art or character names. The game's title is plain text here
+# (`game`, the offer), never styled like its logotype. The palettes, the
+# record, the sleeve and the seal are Nexus's own. No `appid`: Steam's id is
+# not known yet, so the Upcoming show card shows no price.
+
+key = "showtime"
+name = "Showtime"
+start = 2027-01-07
+end = 2027-01-29
+game = "Stranger Than Heaven"
+release = 2027-01-15
+offer = "{game} is almost here. Try the {name} look until {end}? Your own look comes back after."
+restored = "Your own look is back. The {name} look stays in Settings → Looks."
+
+# Original palettes: a dark showroom and a light poster.
+[[themes]]
+key = "showroom"
+name = "Showroom"
+base = "#100f14"
+surface = "#17151c"
+overlay = "#211e29"
+overlay_hi = "#322e3d"
+text = "#f5ead6"
+subtle = "#d8cdb8"
+muted = "#9a917f"
+
+[[themes]]
+key = "poster"
+name = "Poster"
+kind = "light"
+status = "dawn"
+base = "#f2e8d5"
+surface = "#fbf5e8"
+overlay = "#e6d9bf"
+overlay_hi = "#d6c6a5"
+text = "#1b2748"
+subtle = "#3a4668"
+muted = "#6b7391"
+
+# The first Look is the one the offer's "Try it" applies.
+[[looks]]
+key = "showroom"
+name = "Showroom"
+theme = "showroom"
+accent = "#e8692c"
+partner = "#e8b23a"
+glow = "vivid"
+corners = "sharp"
+
+[[looks]]
+key = "poster"
+name = "Poster"
+theme = "poster"
+accent = "#a94512"
+partner = "#24407e"
+glow = "subtle"
+corners = "sharp"
+
+# v1 stays quiet: no sounds, no confetti.
+[knobs]
+background = "grain"
+background_strength = "subtle"
+cover_screen = "subtle"
+home_widget = "countdown"
+theatre_bg = "record"
+play_ticket = true
+jp_accents = true
+logo = "vertical"
+sounds = false
+confetti = false
+
+# Japanese accents (jp_accents): drawn small, in the Japanese subset face,
+# only while the event is worn. Plain text; `kicker` sits above the
+# Upcoming show card, `resume` beside "Jump back in" and Continue ("continue").
+[jp]
+kicker = "ショータイム"
+resume = "つづきから"

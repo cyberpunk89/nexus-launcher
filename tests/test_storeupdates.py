@@ -78,6 +78,26 @@ class Check(tg.Content):
         self.assertEqual(calls, ['1000002'])
         self.assertFalse(su.cache_path().exists())
 
+    def test_one_store_down_does_not_silence_the_other(self):
+        from nexus.sources import epic_content as ec
+        epic = self.epic_entry()
+        for order in ((epic, game()), (game(), epic)):
+            if su.cache_path().exists():
+                su.cache_path().unlink()
+            calls = []
+
+            def latest(entry):
+                calls.append(entry['store'])
+                if entry['store'] == 'epic':
+                    raise ec.EpicError("sign in again", 'auth')
+                return {'build': '4444', 'version': '2.54'}
+            got = su.check([*order, self.epic_entry('Other')], latest=latest, now=NOW)
+            self.assertEqual(got['gog:1000002']['build'], '4444')
+            self.assertNotIn('epic:Demo', got)
+            self.assertEqual(sorted(calls), ['epic', 'gog'])         # epic asked once, then skipped
+            self.assertEqual(json.loads(su.cache_path().read_text())['games']['gog:1000002']['build'],
+                             '4444')
+
     def test_signed_out_is_quiet(self):
         gog.token_path().unlink()
         get = FakeGet({})
@@ -112,6 +132,51 @@ class Check(tg.Content):
             self.assertEqual(su.check([{'slug': 'a'}], now=NOW), {})
         self.assertEqual(get.calls, [])
         self.assertFalse(su.cache_path().exists())
+
+    def epic_entry(self, app='Demo', build='1.0'):
+        return {'slug': f'epic-{app}'.lower(), 'store': 'epic', 'store_id': app,
+                'store_build': build, 'store_platform': 'windows'}
+
+    def epic_sign_in(self):
+        from nexus.sources import account
+        path = account.token_path('epic')
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({'access_token': 'tok-A', 'refresh_token': 'r-A',
+                                    'expires_at': time.time() + 3600}))
+
+    def test_epic_signed_out_stops_quietly(self):
+        from unittest import mock
+        from nexus import net
+        from nexus.sources import epic_content as ec
+        ec._LATEST.clear()
+        get = FakeGet({})
+        with mock.patch.object(net, 'get', get):
+            got = su.check([self.epic_entry(), self.epic_entry('Other')], now=NOW)
+        self.assertEqual((got, get.calls), ({}, []))
+        self.assertFalse(su.cache_path().exists())
+
+    def test_epic_newer_build_is_an_update_from_one_request(self):
+        from unittest import mock
+        from nexus import net
+        from nexus.sources import epic_content as ec
+        ec._LATEST.clear()
+        self.epic_sign_in()
+        get = FakeGet({'*': [
+            {'appName': 'Demo', 'namespace': 'nsdemo', 'catalogItemId': 'itemdemo',
+             'buildVersion': '2.0'},
+            {'appName': 'Other', 'namespace': 'nsother', 'catalogItemId': 'itemother',
+             'buildVersion': '1.0'}]})
+        entries = [self.epic_entry(), self.epic_entry('Other')]
+        with mock.patch.object(net, 'get', get):
+            su.check(entries, now=NOW)
+        self.assertEqual(len(get.calls), 1)
+        self.assertEqual(su.updates(entries), {'epic-demo': {'build': '2.0', 'version': '2.0'}})
+
+    def test_an_adopted_game_is_never_asked(self):
+        e = {**self.epic_entry(), 'adopted': 'heroic'}
+        su.check([e, game(adopted='heroic')], latest=self.latest, now=NOW)
+        self.assertEqual(self.asked, [])
+        self.assertEqual(su.updates([e]), {})
 
 
 class Updates(tg.Content):

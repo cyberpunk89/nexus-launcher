@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 
 from nexus import paths as NX
+from nexus.sources import launcher_name
 
 from .common import atomic_write
 
@@ -68,6 +69,10 @@ def cmd_check_integrity(slug: str, rebaseline: bool = False) -> None:
     entry = registry_get(slug)
     if not entry or not entry.get('wine_prefix'):
         print(f"'{slug}' is not a managed game with a prefix", file=sys.stderr)
+        sys.exit(1)
+    if entry.get('adopted'):
+        print(f"{launcher_name(entry['adopted'])} keeps this copy: check or verify it there.",
+              file=sys.stderr)
         sys.exit(1)
     game_dir = Path(entry['wine_prefix']).parent
     if not game_dir.is_dir():

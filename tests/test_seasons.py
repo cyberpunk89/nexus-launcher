@@ -4,6 +4,7 @@ unchanged. Dates are always passed in: nothing here reads the clock."""
 
 import os
 import tempfile
+import dataclasses
 import unittest
 from datetime import date
 from pathlib import Path
@@ -21,6 +22,7 @@ from nexus.gui.theme import APPEARANCE_DEFAULT, normalize_appearance, PRESETS  #
 FESTIVE = seasons.season_look(seasons.SEASONS[0])
 OWN = seasons.look_part(normalize_appearance({}))      # the default Rose Pine look
 EMPTY = seasons.clean_season(None)
+FEST = seasons.SEASONS[:1]       # Festive alone: Showtime (w-199) ships next to it
 
 
 class Table(unittest.TestCase):
@@ -29,7 +31,7 @@ class Table(unittest.TestCase):
                           (date(2026, 12, 31), True), (date(2027, 1, 1), True),
                           (date(2027, 1, 6), True), (date(2027, 1, 7), False),
                           (date(2027, 7, 1), False)):
-            self.assertEqual(seasons.current(d) is not None, inside, d)
+            self.assertEqual(seasons.current(d, FEST) is not None, inside, d)
 
     def test_key_is_the_year_it_starts_in(self):
         s = seasons.SEASONS[0]
@@ -83,7 +85,7 @@ class Offer(unittest.TestCase):
     def test_offered_in_the_window_only(self):
         self.assertIsNotNone(seasons.should_offer(EMPTY, {}, self.DEC))
         self.assertIsNone(seasons.should_offer(EMPTY, {}, date(2026, 11, 30)))
-        self.assertIsNone(seasons.should_offer(EMPTY, {}, date(2027, 1, 7)))
+        self.assertIsNone(seasons.should_offer(EMPTY, {}, date(2027, 1, 7), FEST))
 
     def test_once_per_season_across_the_new_year(self):
         block = {**EMPTY, 'offered': 2026}
@@ -170,10 +172,12 @@ class Worn(unittest.TestCase):
         cat = (seasons.events.Event('k', "K", (1, 1), (1, 2), seasons.SEASONS[0].looks,
                                     knobs={'background': 'snow', 'logo': 'seal'}),)
         block = seasons.events.clean_events(None)
-        block['by_key']['k'] = {'offered': None, 'tried': False, 'knobs': {'logo': 'vertical',
+        block['by_key']['k'] = {'offered': None, 'tried': False, 'knobs': {'logo': 'default',
                                                                            'background': 'lasers'}}
         _, knobs = seasons.worn(self.FEST_AP, block, cat)
-        self.assertEqual((knobs['logo'], knobs['background']), ('vertical', 'snow'))
+        self.assertEqual((knobs['logo'], knobs['background']), ('default', 'snow'))
+        block['by_key']['k']['knobs'] = {'logo': 'vertical'}         # another event's: no (w-238)
+        self.assertEqual(seasons.worn(self.FEST_AP, block, cat)[1]['logo'], 'seal')
 
     def test_own_look_is_none(self):
         self.assertIsNone(seasons.worn(normalize_appearance({}), seasons.events.clean_events(None)))
@@ -192,7 +196,7 @@ class Worn(unittest.TestCase):
 class Sections(unittest.TestCase):
     """w-226: the Special events cards by state."""
     FIX = events_mod.catalogue(os.path.join(os.path.dirname(__file__), 'fixtures', 'events'))
-    CAT = seasons.SEASONS + FIX
+    CAT = FEST + FIX
 
     def keys(self, today, state):
         return [s.key for s, _l, _o in seasons.event_sections(self.CAT, EMPTY, today)[state]]
@@ -317,7 +321,197 @@ class Window(unittest.TestCase):
         dict(self.toasts[0][1])["Not this year"]()
         self.assertEqual(self.restyles, [])
         self.assertIsNone(self.win.prefs.season['restore'])
-        self.assertFalse(self.win.offer_season(date(2026, 12, 20)))
+        self.assertFalse(self.win.offer_season(date(2026, 12, 20), catalogue=FEST))
+
+
+    def test_check_events_restores_and_offers_on_a_new_day(self):
+        # Audit 2026-12-08: a Nexus left running (tray) still restores the
+        # own look and makes the offer when the day turns; once a day.
+        self.win.offer_season(date(2026, 12, 3), catalogue=FEST)
+        dict(self.toasts[0][1])["Try it"]()
+        self.win.prefs.appearance = normalize_appearance(self.restyles[-1])
+        self.toasts.clear(), self.restyles.clear()
+        saved_cat, self.win._events_cat = self.win._events_cat, FEST
+        self.addCleanup(setattr, self.win, '_events_cat', saved_cat)
+        self.win._event_day = date(2027, 1, 6)
+        self.assertFalse(self.win.check_events(date(2027, 1, 6)))      # same day: nothing
+        self.assertTrue(self.win.check_events(date(2027, 1, 7)))
+        self.assertEqual(len(self.restyles), 1)
+        self.assertEqual(seasons.look_part(normalize_appearance(self.restyles[0])), OWN)
+        self.assertEqual(len(self.toasts), 1)                           # the restored text
+        self.assertFalse(self.win.check_events(date(2027, 1, 7), force=True))
+
+    def test_check_events_waits_for_theatre_and_offers_after(self):
+        saved_cat, self.win._events_cat = self.win._events_cat, FEST
+        self.addCleanup(setattr, self.win, '_events_cat', saved_cat)
+        self.win._theatre = True
+        self.assertFalse(self.win.check_events(date(2026, 12, 3), force=True))
+        self.win._theatre = False
+        self.assertTrue(self.win.check_events(date(2026, 12, 3), force=True))
+        self.assertEqual([a[0] for a in self.toasts[0][1]], ["Try it", "Not this year"])
+
+
+FEST_EV = seasons.SEASONS[0]
+VESP_EV = events_mod.Event(
+    'vespers', "Vespers", date(2026, 12, 8), date(2026, 12, 25),
+    ({'key': 'vespers', 'name': "Vespers", 'theme': 'midnight', 'accent': '#dc4851',
+      'partner': 'none', 'glow': 'subtle', 'corners': 'sharp', 'snow': False},),
+    game="A Game", priority=1, free=True)
+PRIO = (FEST_EV, VESP_EV)                 # file order: Festive first, Vespers wins by priority
+VESPERS = seasons.season_look(VESP_EV)
+
+
+class Priority(unittest.TestCase):
+    """w-238: a release event (priority 1) beats Festive inside its window;
+    Festive's borrow waits under it and comes back on 26 December."""
+    IN, AFTER, FEST_END = date(2026, 12, 10), date(2026, 12, 26), date(2027, 1, 7)
+    OWN_AP = {**APPEARANCE_DEFAULT, 'theme': 'moon'}
+    FEST_AP = {**APPEARANCE_DEFAULT, **FESTIVE}
+    VESP_AP = {**APPEARANCE_DEFAULT, **VESPERS}
+
+    def empty(self):
+        return events_mod.clean_events(None)
+
+    def festive_borrowed(self):
+        """Festive tried on 3 December over the user's own look."""
+        return seasons.after_try(self.empty(), self.OWN_AP, FEST_EV, date(2026, 12, 3))
+
+    def nested(self):
+        block = seasons.mark_offered(self.festive_borrowed(), VESP_EV, self.IN)
+        return seasons.after_try(block, self.FEST_AP, VESP_EV, self.IN)
+
+    def test_current_is_the_highest_priority(self):
+        for d, want in ((date(2026, 12, 7), 'festive'), (date(2026, 12, 8), 'vespers'),
+                        (date(2026, 12, 25), 'vespers'), (self.AFTER, 'festive')):
+            self.assertEqual(seasons.current(d, PRIO).key, want, d)
+
+    def test_vespers_is_offered_first(self):
+        self.assertIs(seasons.should_offer(self.empty(), self.OWN_AP, self.IN, PRIO), VESP_EV)
+
+    def test_festive_wearer_is_offered_vespers_once(self):
+        block = self.festive_borrowed()
+        self.assertIs(seasons.should_offer(block, self.FEST_AP, self.IN, PRIO), VESP_EV)
+        block = seasons.mark_offered(block, VESP_EV, self.IN)
+        self.assertIsNone(seasons.should_offer(block, self.FEST_AP, date(2026, 12, 11), PRIO))
+
+    def test_no_lower_priority_offer_over_a_borrow(self):
+        block = seasons.after_try(self.empty(), self.OWN_AP, VESP_EV, self.IN)
+        self.assertIsNone(seasons.should_offer(block, self.VESP_AP, self.IN, PRIO))
+        self.assertIsNone(seasons.should_offer(self.nested(), self.VESP_AP, self.IN, PRIO))
+
+    def test_try_nests_festive_under_vespers(self):
+        b = self.nested()['borrowed']
+        self.assertEqual((b['key'], b['restore'], b['applied']), ('vespers', FESTIVE, VESPERS))
+        self.assertEqual(b['then'], self.festive_borrowed()['borrowed'])
+        self.assertEqual(seasons.look_part(normalize_appearance(b['then']['restore'])),
+                         seasons.look_part(normalize_appearance(self.OWN_AP)))
+
+    def test_festive_is_back_on_26_december_then_own_look_on_7_january(self):
+        block = self.nested()
+        self.assertEqual(seasons.settle(block, self.VESP_AP, date(2026, 12, 25), PRIO),
+                         (block, None, False))
+        out, ap, back = seasons.settle(block, self.VESP_AP, self.AFTER, PRIO)
+        self.assertTrue(back)
+        self.assertEqual(seasons.look_part(ap), FESTIVE)
+        self.assertEqual(out['borrowed'], self.festive_borrowed()['borrowed'])   # active again
+        out2, ap2, back2 = seasons.settle(out, ap, self.FEST_END, PRIO)
+        self.assertTrue(back2)
+        self.assertEqual(seasons.look_part(ap2), seasons.look_part(normalize_appearance(self.OWN_AP)))
+        self.assertIsNone(out2['borrowed'])
+
+    def test_both_over_at_once_brings_the_own_look(self):
+        out, ap, back = seasons.settle(self.nested(), self.VESP_AP, date(2027, 1, 9), PRIO)
+        self.assertTrue(back)
+        self.assertEqual(seasons.look_part(ap), seasons.look_part(normalize_appearance(self.OWN_AP)))
+        self.assertIsNone(out['borrowed'])
+
+    def test_a_look_changed_during_vespers_stays_and_both_borrows_go(self):
+        changed = {**self.VESP_AP, 'accent': 'gold'}
+        out, ap, back = seasons.settle(self.nested(), changed, self.AFTER, PRIO)
+        self.assertEqual((ap, back, out['borrowed']), (None, False, None))
+
+    def own_look(self):
+        return seasons.look_part(normalize_appearance(self.OWN_AP))
+
+    def test_trying_festive_while_vespers_is_worn_keeps_the_own_look_innermost(self):
+        plain = seasons.after_try(self.empty(), self.OWN_AP, VESP_EV, self.IN)
+        for start in (self.nested(), plain):
+            block = seasons.after_try(start, self.VESP_AP, FEST_EV, date(2026, 12, 12))
+            b = block['borrowed']
+            self.assertEqual(b['key'], 'festive')
+            out, ap, back = seasons.settle(block, self.FEST_AP, self.AFTER, PRIO)
+            self.assertEqual((out, ap, back), (block, None, False))    # Festive stays
+            out, ap, back = seasons.settle(block, self.FEST_AP, self.FEST_END, PRIO)
+            self.assertTrue(back)
+            self.assertEqual(seasons.look_part(ap), self.own_look())
+            self.assertIsNone(out['borrowed'])
+
+    def test_trying_a_third_event_keeps_the_deepest_borrow(self):
+        third = dataclasses.replace(VESP_EV, key='third', name='Third')
+        block = seasons.after_try(self.nested(), self.VESP_AP, third, self.IN)
+        b = block['borrowed']
+        self.assertEqual((b['key'], b['then']['key']), ('third', 'festive'))
+        self.assertNotIn('then', b['then'])
+        self.assertEqual(b['then']['restore'], self.festive_borrowed()['borrowed']['restore'])
+
+    def test_trying_the_worn_event_again_keeps_its_restore(self):
+        block = seasons.after_try(self.nested(), self.VESP_AP, VESP_EV, self.IN)
+        self.assertEqual(block['borrowed'], self.nested()['borrowed'])
+
+    def test_a_declined_vespers_is_no_festive_offer_in_its_window(self):
+        block = seasons.mark_offered(self.empty(), VESP_EV, self.IN)       # declined
+        for d in (date(2026, 12, 8), self.IN, date(2026, 12, 25)):
+            self.assertIsNone(seasons.should_offer(block, self.OWN_AP, d, PRIO), d)
+        self.assertIs(seasons.should_offer(block, self.OWN_AP, self.AFTER, PRIO), FEST_EV)
+        self.assertIs(seasons.should_offer(self.empty(), self.OWN_AP, date(2026, 12, 7), PRIO),
+                      FEST_EV)
+
+    def test_settle_prefs_says_festive_is_back(self):
+        test = self
+
+        class Prefs:
+            events = test.nested()
+            appearance = dict(test.VESP_AP)
+            saved = 0
+
+            def save(self):
+                self.saved += 1
+        p = Prefs()
+        self.assertEqual(seasons.settle_prefs(p, self.AFTER, PRIO), "The Festive look is back.")
+        self.assertEqual(seasons.look_part(p.appearance), FESTIVE)
+        self.assertEqual(p.events['borrowed']['key'], 'festive')
+
+    def test_glow_or_snow_changed_while_worn_still_restores(self):
+        # Audit 2026-12-08: turning Glow off calms an event; it is still worn
+        # (worn() ignores Glow and Snow), so the restore must still run.
+        calmed = {**self.VESP_AP, 'glow': 'off', 'snow': True}
+        plain = seasons.after_try(self.empty(), self.OWN_AP, VESP_EV, self.IN)
+        out, ap, back = seasons.settle(plain, calmed, self.AFTER, PRIO)
+        self.assertTrue(back)
+        self.assertEqual(seasons.look_part(ap), self.own_look())
+        self.assertIsNone(out['borrowed'])
+
+    def test_festive_glow_changed_then_vespers_still_unwinds_both(self):
+        fest = {**self.FEST_AP, 'glow': 'off'}
+        block = seasons.after_try(self.festive_borrowed(), fest, VESP_EV, self.IN)
+        out, ap, back = seasons.settle(block, {**self.VESP_AP, 'glow': 'off'}, self.AFTER, PRIO)
+        self.assertTrue(back)
+        self.assertEqual(out['borrowed']['key'], 'festive')
+        out2, ap2, back2 = seasons.settle(out, ap, self.FEST_END, PRIO)
+        self.assertTrue(back2)
+        self.assertEqual(seasons.look_part(ap2), self.own_look())
+
+    def test_back_to_mine_goes_to_the_innermost_own_look(self):
+        block, ap = seasons.back_to_mine(self.nested(), self.VESP_AP)
+        self.assertIsNone(block['borrowed'])
+        self.assertEqual(seasons.look_part(ap), seasons.look_part(normalize_appearance(self.OWN_AP)))
+
+    def test_then_survives_the_saved_block(self):
+        block = self.nested()
+        again = events_mod.clean_events(block, events_mod.legacy_view(block), seasons.clean_look)
+        self.assertEqual(again['borrowed'], block['borrowed'])
+        legacy = events_mod.legacy_view(block)
+        self.assertEqual((legacy['restore'], legacy['applied']), (None, None))   # top is Vespers
 
 
 if __name__ == '__main__':

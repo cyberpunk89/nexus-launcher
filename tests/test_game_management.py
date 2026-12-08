@@ -193,6 +193,60 @@ class MoveCopy(unittest.TestCase):
                              'launcher': '/b/g/launch.sh', 'install_base': '/b'})
 
 
+class UninstallAdopted(unittest.TestCase):
+    """Uninstall deletes only <base>/<slug>, and never anything of another
+    launcher's that an adopted game points at."""
+
+    def owned(self, entry, base='/b', slug='g'):
+        from nexus.cli import uninstall as U
+        return U._owned_game_dir({'install_base': base, **entry}, Path('/elsewhere'), slug)
+
+    def test_owned_dir_equal_to_install_dir_is_not_owned(self):
+        with tempfile.TemporaryDirectory() as t:
+            base = Path(t) / 'games'
+            (base / 'g' / 'sub').mkdir(parents=True)
+            far = Path(t) / 'heroic' / 'Game'
+            far.mkdir(parents=True)
+            adopted = {'adopted': 'heroic', 'install_base': str(base)}
+            for theirs in ({'install_dir': str(base / 'g')},               # the same folder
+                           {'install_dir': str(base / 'g' / 'sub')},       # inside it
+                           {'exe': str(base / 'g' / 'sub' / 'x.exe')},
+                           {'install_dir': str(base)},                     # it holds ours
+                           {'install_dir': str(far), 'exe': str(base / 'g' / 'x.exe')}):
+                with self.subTest(theirs=theirs):
+                    self.assertIsNone(self.owned({**adopted, **theirs}, str(base)))
+            self.assertEqual(self.owned({**adopted, 'install_dir': str(far),
+                                         'exe': str(far / 'x.exe')}, str(base)), base / 'g')
+            # not adopted: nothing changes
+            self.assertEqual(self.owned({'install_dir': str(base / 'g')}, str(base)), base / 'g')
+
+    def test_egl_folder_equal_to_base_slug_untouched(self):
+        """Windows paths: an Epic Games Launcher folder that is, holds or sits
+        in <base>\\<slug> (any case, either slash) is never Nexus's to delete."""
+        base = 'C:\\Games'
+        egl = {'adopted': 'egl', 'platform': 'windows', 'install_base': base}
+        for theirs in ({'install_dir': 'c:/games/G'}, {'install_dir': 'C:\\GAMES\\g\\sub'},
+                       {'exe': 'C:\\Games\\g\\Bin\\x.exe'}, {'install_dir': 'C:\\Games'}):
+            with self.subTest(theirs=theirs):
+                self.assertIsNone(self.owned({**egl, **theirs}, base, slug='g'))
+
+    def test_move_refuses_an_adopted_game(self):
+        said = io.StringIO()
+        with patch_cli('registry_get', side_effect=lambda s: {
+                'slug': 'g', 'adopted': 'heroic', 'install_base': '/b', 'display_name': 'G'}), \
+                redirect_stdout(said):
+            self.assertEqual(MV.cmd_move(Path('/b'), 'g', '/elsewhere', as_json=True), 1)
+        self.assertIn('Heroic keeps', said.getvalue())
+
+    def test_path_within_on_windows_paths(self):
+        import ntpath
+        from nexus.cli.common import path_within
+        self.assertTrue(path_within('C:\\Games\\Heroic\\Demo', 'c:/games/heroic', ntpath))
+        self.assertTrue(path_within('C:\\Games\\Demo', 'C:\\games\\demo\\', ntpath))
+        self.assertFalse(path_within('C:\\Games\\DemoTwo', 'C:\\Games\\Demo', ntpath))
+        self.assertFalse(path_within('D:\\Games\\Demo', 'C:\\Games\\Demo', ntpath))
+
+
 class FakeBtrfs:
     """Subvolumes as plain folders, snapshots as copies."""
 

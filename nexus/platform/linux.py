@@ -404,7 +404,7 @@ def quiet_setup(argv):
     raise NotImplementedError("quiet_setup is Windows-only")
 
 
-def create_shortcut(path, target, args='', workdir=None, icon=None):
+def create_shortcut(path, target, args='', workdir=None, icon=None, minimized=False):
     """Windows .lnk files; Linux writes .desktop entries (cli/desktop.py)."""
     raise NotImplementedError("create_shortcut is Windows-only")
 

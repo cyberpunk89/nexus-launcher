@@ -276,7 +276,7 @@ class DealsFree(unittest.TestCase):
         own grid; unticking a store drops its group."""
         d = self.page()
         heads = lambda: [lab.text() for lab in d.findChildren(QLabel)    # noqa: E731
-                         if lab.objectName() == 'SectionTitle' and not lab.isHidden()]
+                         if lab.objectName() == 'StoreHeading' and not lab.isHidden()]
         stores = [g['store'] for g in FREE['items']]
         want = [f"{freebies.LABEL[s]} · {stores.count(s)}"
                 for s in freebies.SERVICES if s in stores]

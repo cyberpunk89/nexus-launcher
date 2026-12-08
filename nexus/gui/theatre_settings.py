@@ -16,7 +16,6 @@ from PyQt6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QVBoxLayout, QWidg
 
 from .actions import ActionSheet
 from .common import ATTRACT_MINUTES, THEATRE_STARTS, VOLUME_STEPS
-from nexus import events
 from .theme import EVENT, G, LOOK, P, SP, THEMES
 
 SWITCH = ((False, "Off"), (True, "On"))
@@ -91,28 +90,46 @@ class VolumeMeter(QWidget):
         pt.end()
 
 
-class CouchRow(QPushButton):
+ROW_H = 44                                   # a couch row's height, before the scale
+ACCOUNTS_GROUP = "Accounts"                  # the sheet's accounts section (w-237)
+
+
+class CouchRowBase(QPushButton):
+    """A row of Theatre's sheet: its title left, a value word right, focus
+    by the D-pad (`focused` tells the sheet, for the help line)."""
+    focused = pyqtSignal(object)             # this row got focus
+
+    def __init__(self, key: str, title: str, scale: float = 1.0):
+        super().__init__()
+        self.key = key
+        self.setObjectName("CouchRow")
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setMinimumHeight(int(ROW_H * scale))
+        self.box = QHBoxLayout(self)
+        self.box.setContentsMargins(int(SP['3'] * scale), 0, int(SP['3'] * scale), 0)
+        self.box.setSpacing(int(SP['2'] * scale))
+        self.box.addWidget(label(title, "CouchTitle"), 1)
+        self.text = label("", "CouchValue")
+
+    def focusInEvent(self, ev):
+        super().focusInEvent(ev)
+        self.focused.emit(self)
+
+
+class CouchRow(CouchRowBase):
     """One couch setting: its title left, its value right (a word between
     ‹ › while focused, a switch, or the volume pills). A or a click steps
     forward and wraps round; Left/Right step either way and stop at the
     ends (the row keeps those arrows: input._native_arrows)."""
     NATIVE_ARROWS = True
     stepped = pyqtSignal(str, object)        # key, the new value
-    focused = pyqtSignal(object)             # this row got focus
 
     def __init__(self, key: str, title: str, choices: tuple, scale: float = 1.0):
-        super().__init__()
-        self.key, self.choices = key, choices
+        super().__init__(key, title, scale)
+        self.choices = choices
         self.value = choices[0][0]
-        self.setObjectName("CouchRow")
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.setMinimumHeight(int(44 * scale))
-        h = QHBoxLayout(self)
-        h.setContentsMargins(int(SP['3'] * scale), 0, int(SP['3'] * scale), 0)
-        h.setSpacing(int(SP['2'] * scale))
-        h.addWidget(label(title, "CouchTitle"), 1)
+        h = self.box
         self.switch = self.meter = self.lt = self.gt = None
-        self.text = label("", "CouchValue")
         if choices is SWITCH:
             from .settings import Switch
             self.switch = Switch(title)
@@ -169,9 +186,8 @@ class CouchRow(QPushButton):
             super().keyPressEvent(ev)
 
     def focusInEvent(self, ev):
-        super().focusInEvent(ev)
         self._chevrons(True)
-        self.focused.emit(self)
+        super().focusInEvent(ev)
 
     def focusOutEvent(self, ev):
         super().focusOutEvent(ev)
@@ -183,6 +199,24 @@ class CouchRow(QPushButton):
                 w.setVisible(on)
 
 
+class AccountCouchRow(CouchRowBase):
+    """An account in Theatre's sheet (w-237): its name left, its chip's word
+    right. A or a click does the card's thing: sync a store, refresh
+    friends, or leave Theatre for its row in Settings."""
+    chosen = pyqtSignal(str)                 # 'account.<key>'
+
+    def __init__(self, key: str, title: str, scale: float = 1.0):
+        super().__init__(key, title, scale)
+        self.box.addWidget(self.text)
+        self.clicked.connect(self._chosen)
+
+    def set_status(self, st):
+        self.text.setText(st.chip)
+
+    def _chosen(self):
+        self.chosen.emit(self.key)
+
+
 class TheatreSettings(ActionSheet):
     """Theatre's settings sheet: the ActionSheet's panel (scrim, title,
     close_sheet and its focus return, X and a click outside close it),
@@ -191,6 +225,7 @@ class TheatreSettings(ActionSheet):
     leaves Theatre for the desktop's Settings."""
     changed = pyqtSignal(str, object)        # key, value: the window saves it
     all_settings = pyqtSignal()
+    account = pyqtSignal(str, str, str)      # (account key, verb, row): the window acts
 
     def __init__(self, parent: QWidget, scale: float = 1.0):
         super().__init__(parent, scale)
@@ -221,6 +256,11 @@ class TheatreSettings(ActionSheet):
         self.event_box.setContentsMargins(0, 0, 0, 0)
         self.event_box.setSpacing(0)
         self.rows.addLayout(self.event_box)
+        self.account_box = QVBoxLayout()         # ACCOUNTS: built on the first set_accounts
+        self.account_box.setContentsMargins(0, 0, 0, 0)
+        self.account_box.setSpacing(0)
+        self.rows.addLayout(self.account_box)
+        self.accounts: dict = {}                 # account key -> its AccountStatus
         self.rows.addStretch()
         self.help = label("", "CouchHelp", wrap=True)
         lay = self.panel.layout()
@@ -228,7 +268,7 @@ class TheatreSettings(ActionSheet):
         self.btn_all = QPushButton("All settings  ·  leaves Theatre")
         self.btn_all.setObjectName("SheetRow")
         set_glyph_icon(self.btn_all, G['settings'], sc(18), 'subtext', hover_role=None)
-        self.btn_all.setMinimumHeight(sc(44))
+        self.btn_all.setMinimumHeight(sc(ROW_H))
         self.btn_all.clicked.connect(self._all)
         self.foot_rows.addWidget(self.btn_all)
         self.foot.show()
@@ -251,6 +291,8 @@ class TheatreSettings(ActionSheet):
         lists (theme.EVENT, kept by MainWindow._sync_event)."""
         self._build_event_rows()
         for key, row in self.rows_by_key.items():
+            if key.startswith('account.'):       # not a value: set_accounts
+                continue
             if key.startswith('event.'):
                 row.set_value(EVENT['knobs'].get(key[6:]))
             else:
@@ -287,6 +329,48 @@ class TheatreSettings(ActionSheet):
             self.rows_by_key[row.key] = row
             self.event_help[row.key] = r.help
 
+    def sync_event_enabled(self):
+        """After an event.* step: a row may depend on another (Background
+        strength on the background). Re-enable in place: rows are not rebuilt,
+        so the D-pad focus stays."""
+        from .event_panel import panel_rows
+        from . import seasons
+        cat = self.events_cat if self.events_cat is not None else seasons.SEASONS
+        ev = next((e for e in cat if e.key == EVENT['key']), None)
+        for r in (panel_rows(ev, EVENT['knobs']) if ev is not None else []):
+            row = self.rows_by_key.get(f'event.{r.key}')
+            if row is not None and row.isEnabled() != r.enabled:
+                row.setEnabled(r.enabled)
+
+    def set_accounts(self, sts: dict):
+        """The ACCOUNTS group from each account's status (accounts.py): a row
+        per account, its chip's word on the right; its line is the help."""
+        from .accounts import BY_KEY
+        self.accounts = dict(sts)
+        scale = self._scale
+        if not any(k.startswith('account.') for k in self.rows_by_key):
+            self.account_box.addSpacing(int(SP['2'] * scale))
+            self.account_box.addWidget(label(ACCOUNTS_GROUP.upper(), "SheetSection"))
+            for key in sts:
+                row = AccountCouchRow(f'account.{key}', BY_KEY[key].name, scale)
+                row.chosen.connect(self._account_chosen)
+                row.focused.connect(self._row_focused)
+                self.account_box.addWidget(row)
+                self.rows_by_key[row.key] = row
+        for key, st in sts.items():
+            row = self.rows_by_key.get(f'account.{key}')
+            if row is not None:
+                row.set_status(st)
+        if self._last and self._last.startswith('account.'):
+            self._row_focused(self.rows_by_key[self._last], remember=False)
+
+    def _account_chosen(self, row_key: str):
+        key = row_key.split('.', 1)[1]
+        st = self.accounts.get(key)
+        if st is None:
+            return
+        self.account.emit(key, st.verb, st.fix_row or key)
+
     def _sync_volume(self):
         """Volume is greyed while sounds are off, the Ribbon's background
         under Tabs."""
@@ -300,10 +384,13 @@ class TheatreSettings(ActionSheet):
             self._sync_volume()
         self.changed.emit(key, value)
 
-    def _row_focused(self, row: CouchRow):
-        self._last = row.key
+    def _row_focused(self, row, remember: bool = True):
+        if remember:
+            self._last = row.key
         sound = row.key in ('sounds', 'volume') and self.sound_problem
-        self.help.setText(sound or HELP.get(row.key) or self.event_help.get(row.key, ''))
+        acct = self.accounts.get(row.key[8:]) if row.key.startswith('account.') else None
+        self.help.setText(sound or HELP.get(row.key) or self.event_help.get(row.key, '')
+                          or (acct.line if acct is not None else ''))
 
     def _all(self):
         self.close_sheet(restore=False)

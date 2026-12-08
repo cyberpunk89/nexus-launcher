@@ -19,8 +19,8 @@ from PyQt6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 from nexus import events
 
 from .settings import SegmentedControl, SettingRow, SettingsSection, Switch
-from .theme import G, P, SP, THEMES
-from .widgets import label
+from .theme import G, P, scaled, SP, THEMES
+from .widgets import crumb_row, label
 
 SWITCH = ((False, "Off"), (True, "On"))
 
@@ -28,23 +28,29 @@ SWITCH = ((False, "Off"), (True, "On"))
 LABELS = {
     'background': ("Background", "What is drawn behind Home and Theatre.",
                    {'none': "None", 'snow': "Snow", 'grain': "Grain", 'dots': "Dots",
-                    'tint': "Tint"}),
+                    'tint': "Tint", 'stone': "Stone"}),
     'background_strength': ("Background strength", "How strong the background is.",
                             {'off': "Off", 'subtle': "Subtle", 'full': "Full"}),
-    'cover_screen': ("Cover screen", "A fine screen over game covers, so they match.",
-                     {'off': "Off", 'subtle': "Subtle"}),
+    'cover_screen': ("Cover screen", "What game covers wear: a fine screen, or cracked "
+                     "glass on the cover you point at.",
+                     {'off': "Off", 'subtle': "Subtle", 'crack': "Crack"}),
     'home_widget': ("Home widget", "What the event adds to Home.",
                     {'none': "None", 'advent': "Advent", 'countdown': "Countdown"}),
+    'widget_art': ("Countdown art", "What the countdown is drawn on.",
+                   {'sleeve': "Sleeve", 'plaque': "Plaque", 'crown': "Crown"}),
     'theatre_bg': ("Theatre background", "What Theatre shows behind the games.",
-                   {'none': "None", 'record': "Record"}),
+                   {'none': "None", 'record': "Record", 'nave': "Nave"}),
     'play_ticket': ("Ticket Play button", "Play (and Buy) drawn as a ticket.", None),
+    'play_style': ("Play button", "A drip under Play when you point at it, and drips along "
+                   "the top of Home's Stage. Plain takes both off.",
+                   {'plain': "Plain", 'drip': "Drip"}),
     'jp_accents': ("Japanese accents", "A few headings with Japanese lettering.", None),
     'logo': ("Logo", "How the Nexus wordmark is drawn.",
-             {'default': "Default", 'vertical': "Vertical", 'seal': "Seal"}),
+             {'default': "Default", 'vertical': "Vertical", 'seal': "Seal", 'drip': "Drip"}),
     'sounds': ("Event sounds", "Sounds that belong to the event.", None),
     'confetti': ("Confetti", "A burst when you start a game.", None),
 }
-STRENGTH_ON = ('grain', 'dots', 'tint')
+STRENGTH_ON = ('grain', 'dots', 'tint', 'stone')
 
 
 @dataclass(frozen=True)
@@ -60,14 +66,18 @@ class PanelRow:
 
 def panel_rows(ev, knobs: dict) -> list[PanelRow]:
     """A row per knob the event lists, in KNOBS order, valued from `knobs`
-    (resolve_knobs). The strength row is greyed unless the background is a
-    texture."""
+    (resolve_knobs), offering only the neutral value and the event's own
+    (events.knob_choices). A row left with one choice is not shown. The
+    strength row is greyed unless the background is a texture."""
     out = []
     for k, spec in events.KNOBS.items():
         if k not in ev.knobs or k not in LABELS:
             continue
+        vals = events.knob_choices(ev, k)
+        if len(vals) < 2:
+            continue
         title, help_, texts = LABELS[k]
-        choices = SWITCH if texts is None else tuple((v, texts.get(v, str(v))) for v in spec[1])
+        choices = SWITCH if texts is None else tuple((v, texts.get(v, str(v))) for v in vals)
         value = knobs.get(k, spec[0])
         out.append(PanelRow(k, title, help_, choices, value, texts is None,
                             k != 'background_strength' or knobs.get('background') in STRENGTH_ON))
@@ -89,9 +99,10 @@ class Chip(QWidget):
         super().__init__()
         t = look['theme']
         pal = THEMES.get(t, ('', {}))[1]
-        self.colours = [pal.get('base', '#000000'), pal.get('text', '#ffffff'),
-                        look['accent'], look['partner']]
-        self.setFixedSize(112, 40)
+        self.colours = [pal.get('base', P['bg']), pal.get('text', P['text']),
+                        look['accent'],
+                        look['accent'] if look['partner'] == 'none' else look['partner']]
+        self.setFixedSize(scaled(112), scaled(40))
         self.setToolTip(look['name'])
 
     def paintEvent(self, ev):
@@ -171,16 +182,9 @@ class EventPage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(SP['3'])
-        crumbs = QHBoxLayout()
-        crumbs.setSpacing(0)
-        self.crumb = QPushButton("Special events")
-        self.crumb.setObjectName("LaunchLinkMuted")
-        self.crumb.setToolTip("Back to Settings › Special events")
-        self.crumb.clicked.connect(self.back)
-        crumbs.addWidget(self.crumb)
-        self.crumb_tail = label("", "LaunchHint")
-        crumbs.addWidget(self.crumb_tail)
-        crumbs.addStretch(1)
+        crumbs, self.crumb, self.crumb_tail = crumb_row(
+            "Special events", "Back to Settings › Special events", self.back,
+            G['chevron_left'])
         outer.addLayout(crumbs)
         self.title = label("", "CategoryTitle")
         outer.addWidget(self.title)
@@ -214,7 +218,7 @@ class EventPage(QWidget):
     def load(self, ev, knobs: dict, state: str, using: bool, can_back: bool, today=None):
         """`state`: now / coming / past; `using`: one of its Looks is worn."""
         self.ev = ev
-        self.crumb_tail.setText(f"› {ev.name}")
+        self.crumb_tail.setText(f" › {ev.name}")
         self.title.setText(ev.name)
         self.dates.setText(dates_line(ev, today))
         while self.chips.count():

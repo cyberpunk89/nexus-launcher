@@ -519,6 +519,19 @@ def valid_slug(slug: str) -> bool:
     return bool(slug) and _SLUG_RE.fullmatch(slug) is not None
 
 
+def path_within(path, folder, pm=os.path) -> bool:
+    """`path` is `folder` or inside it. Links are followed (the real paths
+    are compared) and, with `pm` = ntpath, case and slash direction don't
+    matter. Compares text, never touches the disk but to resolve links."""
+    if pm is os.path:
+        try:
+            path, folder = os.path.realpath(path), os.path.realpath(folder)
+        except OSError:
+            return True                 # can't tell: the caller treats it as unsafe
+    p, f = (pm.normcase(pm.normpath(str(x))) for x in (path, folder))
+    return p == f or p.startswith(f.rstrip(pm.sep) + pm.sep)
+
+
 def require_slug(slug: str, flag: str) -> str:
     if not valid_slug(slug):
         print(f"{flag}: {slug!r} is not a game slug (see --list)", file=sys.stderr)

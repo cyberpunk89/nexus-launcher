@@ -1,5 +1,6 @@
 """Sunshine (game streaming): one apps.json entry per game."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -346,7 +347,7 @@ def _try_launcher(slug: str, entry: dict, prof: dict) -> str:
 
 def cmd_launch(install_base: Path, slug: str, force: bool = False, wait: bool = False,
                try_proton: str | None = None, try_env=(), try_unset=(), try_wrapper=(),
-               try_place=(), as_json: bool = False) -> None:
+               try_place=(), as_json: bool = False, from_steam: bool = False) -> None:
     """Start a game through its launch tracker. `try_proton`: this one run
     with another installed Proton (umu launchers read PROTONPATH from the
     environment), nothing saved — the crash helper's "Try another Proton".
@@ -356,7 +357,9 @@ def cmd_launch(install_base: Path, slug: str, force: bool = False, wait: bool = 
     nothing is saved (protongen's debug runs). `as_json`: stdout carries one
     JSON result (with `wait`, once the game has exited: exit code, duration,
     log path); `wait` + `as_json` always launches from Nexus, since a Steam
-    launch has no result to give."""
+    launch has no result to give. `from_steam`: Steam's shortcut runs this
+    (a game that needs its store's sign-in, w-232): never back through Steam,
+    and stays until the game exits so Steam sees it running."""
     say = (lambda m: print(m, file=sys.stderr)) if as_json else print
     trying = bool(try_env or try_unset or try_wrapper or try_place)
     entry = registry_get(slug) or {}
@@ -373,7 +376,8 @@ def cmd_launch(install_base: Path, slug: str, force: bool = False, wait: bool = 
         # The base profile changed since launch.sh was written (w-181).
         if ensure_launchers_current(slug, load_config()):
             entry = registry_get(slug) or entry
-    if entry.get('launch_via') == 'steam' and steam_shortcut_url(entry) \
+    wait = wait or from_steam
+    if not from_steam and entry.get('launch_via') == 'steam' and steam_shortcut_url(entry) \
             and not os.environ.get('NEXUS_MANGOHUD_EXTRA') \
             and not trying and not (wait and as_json):
         # A benchmark, a try run or a scripted run that needs its result
@@ -454,12 +458,18 @@ def cmd_launch(install_base: Path, slug: str, force: bool = False, wait: bool = 
         print(json.dumps(res))
         sys.stdout.flush()
 
+    from nexus.sources import needs_store_auth
+    store_auth = needs_store_auth(entry)
+    if store_auth:                     # an old log's "ready" line must not count
+        out.unlink(missing_ok=True)
     tracker = platform.spawn_detached(
         [*NX.cli_command(same_python=True), '--track-session', slug, launcher], env=env)
-    try:
-        rc = tracker.wait(timeout=3)
-    except subprocess.TimeoutExpired:
-        rc = None      # still running — the normal case for a game
+    rc = _await_sign_in(tracker, out) if store_auth else None
+    if rc is None:
+        try:
+            rc = tracker.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            rc = None      # still running — the normal case for a game
     if rc not in (None, 0):
         print(f"'{slug}' exited immediately with code {rc}. Output: {out}", file=sys.stderr)
         for line in _defender_notes(entry, launched):
@@ -479,6 +489,28 @@ def cmd_launch(install_base: Path, slug: str, force: bool = False, wait: bool = 
         result(code)
         sys.exit(code)
     result(rc if wait else None)
+
+
+SIGN_IN_WAIT = 90          # seconds --launch waits for a store's sign-in (Epic retries 429s)
+
+
+def _await_sign_in(tracker, out: Path, limit: float | None = None):
+    """A game that needs its store's sign-in: wait until the tracker has it
+    (its SIGN_IN_READY line in the launch log) or has ended (a refused
+    sign-in exits 1, its reason in the log). -> the tracker's exit code, or
+    None once the sign-in is there (or `limit` passed)."""
+    deadline = time.monotonic() + (SIGN_IN_WAIT if limit is None else limit)
+    while time.monotonic() < deadline:
+        try:
+            return tracker.wait(timeout=0.5)
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            if SIGN_IN_READY in out.read_text(encoding='utf-8', errors='replace'):
+                return None
+        except OSError:
+            pass
+    return None
 
 
 def cmd_track_session(slug: str, launcher: str) -> None:
@@ -594,13 +626,16 @@ _ERROR_ELEVATION_REQUIRED = 740
 _ERROR_CANCELLED = 1223
 
 
-def _start_game(launcher: str, exe: bool, fh) -> int:
-    """Run the launcher and wait for it; its exit code. Anything that stops it
+def _start_game(launcher: str, exe: bool, fh, extra=()) -> int:
+    """Run the launcher and wait for it; its exit code. `extra` goes after
+    it, onto the game's own command line (launch.sh passes "$@" on): a
+    store's sign-in, never written anywhere. Anything that stops it
     from starting goes into the log: the tracker's own stderr goes nowhere,
     so an uncaught error would only show as "exited with code 1"."""
     cwd = Path(launcher).parent if exe else None
+    extra = list(extra)
     try:
-        return subprocess.run([launcher] if exe else ['bash', launcher], cwd=cwd,
+        return subprocess.run([launcher, *extra] if exe else ['bash', launcher, *extra], cwd=cwd,
                               stdout=fh, stderr=subprocess.STDOUT,
                               stdin=subprocess.DEVNULL).returncode
     except OSError as e:
@@ -611,7 +646,7 @@ def _start_game(launcher: str, exe: bool, fh) -> int:
              "prompt (its output isn't logged)\n")
     fh.flush()
     try:
-        return platform.run_elevated(launcher, [], cwd=cwd).wait()
+        return platform.run_elevated(launcher, extra, cwd=cwd).wait()
     except platform.ElevationCancelled:
         fh.write("# the admin prompt was declined, so the game didn't start\n")
         return _ERROR_CANCELLED
@@ -632,6 +667,82 @@ def _system_block() -> list[str]:
         return []
 
 
+_EXPORT_RE = re.compile(r'^\s*(?:export\s+)?([A-Z_][A-Z0-9_]*)=(.*)$', re.M)
+
+
+def _logs_command_line(launcher: str) -> bool:
+    """This run writes the game's command line into a log
+    (launchtiles.logs_command_line: PROTON_LOG, UMU_LOG, WINEDEBUG=+...), set
+    in the caller's environment or in the launcher (protongen's debug runs
+    put it in the try launcher)."""
+    from nexus.launchtiles import logs_command_line
+    if logs_command_line(os.environ):
+        return True
+    try:
+        text = Path(launcher).read_text(encoding='utf-8', errors='replace')
+    except (OSError, ValueError):
+        return False
+    found = {}
+    for key, value in _EXPORT_RE.findall(text):
+        try:
+            words = shlex.split(value, comments=True)
+        except ValueError:
+            words = [value]
+        found[key] = words[0] if words else ''
+    return logs_command_line(found)
+
+
+SIGN_IN_READY = "# store sign-in: ready"   # the tracker's line --launch waits for (w-232)
+
+
+def _store_auth(entry: dict, launcher: str, fh):
+    """The store-auth hook (sources.STORE_AUTH): the arguments a store's
+    game needs on its own command line, asked for now, just before it
+    starts. -> (args, module or None); (None, None) when the game can't
+    start (the reason is in the log). Nothing it returns is written."""
+    from nexus import sources
+    try:
+        mod = sources.store_auth(entry)
+    except ImportError:
+        mod = None
+    if mod is None:
+        return [], None
+
+    def say(line: str) -> None:
+        fh.write(f"# {line}\n")
+    try:
+        args = mod.launch_args(entry, auth=not _logs_command_line(launcher), say=say)
+        fh.write(SIGN_IN_READY + "\n")
+        fh.flush()
+        return args, mod
+    except Exception as e:                  # noqa: BLE001 — the store's own error text is safe
+        msg = str(e) if getattr(e, 'kind', None) else "The store's sign-in failed"
+        fh.write(f"# {msg}; the game wasn't started\n")
+        return None, None
+
+
+@contextlib.contextmanager
+def _terminate_as_exit():
+    """While inside, SIGTERM ends the tracker through SystemExit, so its
+    finally blocks run (a store's token file is removed). Main thread only."""
+    import signal
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def stop(signum, frame):
+        raise SystemExit(128 + signum)
+    try:
+        before = signal.signal(signal.SIGTERM, stop)
+    except (ValueError, OSError):
+        yield
+        return
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
 def _run_session(slug: str, launcher: str, out: Path, started: datetime,
                  notes: list[str] = ()) -> tuple[int, float]:
     """Run launch.sh (Linux) or the game's exe from its own folder (Windows),
@@ -645,10 +756,24 @@ def _run_session(slug: str, launcher: str, out: Path, started: datetime,
         fh.flush()
         packaged = launcher.startswith('shell:AppsFolder\\')
         exe = not launcher.endswith('.sh')
+        signed = registry_get(slug) or {}   # what the sign-in was made for; cleaned up with it
+        extra, auth = ([], None) if packaged else _store_auth(signed, launcher, fh)
+        fh.flush()
+        if extra is None:           # the store said no (sign in again): nothing started
+            fh.write("\n# exited 1 after 0.0 min\n")
+            return 1, 0.0
         if packaged:                # a Store app: Windows starts it, we follow its folder
             rc = 0 if platform.open_url(launcher) else 1
-        else:
-            rc = _start_game(launcher, exe, fh)
+        elif auth is None:
+            rc = _start_game(launcher, exe, fh, extra)
+        else:                       # its token file goes whatever ends the run (SIGTERM too)
+            with _terminate_as_exit():
+                try:
+                    rc = _start_game(launcher, exe, fh, extra)
+                finally:
+                    del extra
+                    if hasattr(auth, 'launch_done'):
+                        auth.launch_done(signed)
         # A launcher stub can start the real game and exit; the session lasts
         # as long as anything still runs in the game's prefix (or folder).
         entry = registry_get(slug) or {}

@@ -11,8 +11,12 @@ import unittest
 from unittest import mock
 
 from nexus import features, net
+from nexus.sources import epic_content as ec
 from nexus.sources import gog_content as gc
+from tests import epic_bytes as eb
+from tests import test_epic_content as tec
 from tests import test_gog_content as tg
+from tests import test_store_install as tsi
 from tests import test_store_native as tn
 from tests.test_gog_content import FakeGet
 
@@ -415,6 +419,243 @@ class NativeEdition(NativeStoreBase):
             for flag in ('--store-update', '--store-verify'):
                 code, out, err = self.store_cmd(flag, get=FakeGet({}))
                 self.assertEqual((code, self.result(out)['error']['kind']), (1, 'unsupported'))
+
+
+# --- Epic (w-233): verify, repair and update over the fake CDN ----------------
+
+NEW_DATA = bytes([7]) * 400
+
+
+class PathCdn(tec.FakeCdn):
+    """A FakeCdn that remembers the chunk files it was asked for."""
+
+    def __init__(self, files, down=()):
+        super().__init__(files, down)
+        self.chunks = []
+
+    def get(self, url, **kw):
+        from urllib.parse import urlsplit
+        path = urlsplit(url).path
+        if path.endswith('.chunk'):
+            self.chunks.append(path.rsplit('/', 1)[-1])
+        return super().get(url, **kw)
+
+
+def no_md5(items):
+    return [{k: v for k, v in f.items() if k != 'md5'} for f in items]
+
+
+def epic_world(datas, files, **meta):
+    """(manifest bytes, {cdn path: bytes}) of a build with `datas` as chunks."""
+    raw = tec.build(m=eb.meta(**{**tsi.PREREQ, **meta}), files=files,
+                    chunks=tec.chunks_for(datas))
+    m = ec.load(raw, {})
+    out = {'/Builds/Demo/man.manifest': raw}
+    for d, c in zip(datas, m.chunks.values()):
+        out['/Builds/Demo/' + ec.chunk_path(c, m.version)] = eb.chunk(d, eb._unwords(c.key))
+    return raw, out, m
+
+
+class EpicBase(tsi.EpicInstallBase):
+    """Epic build 1.0 installed (tests.test_store_install.EpicInstallBase's
+    fakes); `go_live` then makes the store list another build."""
+
+    def setUp(self):
+        super().setUp()
+        self.cdn = PathCdn(self.files)
+        ec._RESOLVED.clear()
+        code, out, err = self.install()
+        self.assertEqual(code, 0, out + err)
+        self.game = self.base / 'demo-game'
+        self.root = self.game / 'pfx/drive_c/Games/demo-game'
+        self.cdn.chunks.clear()
+        self.tools.clear()
+        self.get.calls.clear()
+
+    def go_live(self, raw, files, build='2.0'):
+        self.get.routes[tsi.INFO] = tec.record(raw, buildVersion=build)
+        self.get.routes['https://cdn-one.example/Builds/Demo/man.manifest'] = raw
+        self.cdn.files = {**self.cdn.files, **files}
+        ec._RESOLVED.clear()
+
+    def chunk_files(self, *indexes):
+        """The CDN file names of chunks of the first world (by index)."""
+        m = ec.load(tec.build(), {})
+        keys = list(m.chunks.values())
+        return {ec.chunk_path(keys[i], m.version).rsplit('/', 1)[-1] for i in indexes}
+
+    def result(self, out):
+        lines = [json.loads(line) for line in out.splitlines() if line.startswith('{')]
+        return lines[-1] if lines else None
+
+    def store_cmd(self, flag, *extra):
+        from nexus.cli import common
+        common.use_logger(common.Logger())
+        code, out, err = self.run_cli(flag, 'epic:Demo', '--json', '--install-dir',
+                                      str(self.base), *extra)
+        return code, self.result(out), out, err
+
+    def corrupt(self, rel):
+        path = self.root / rel
+        data = bytearray(path.read_bytes())
+        data[3] ^= 0xFF
+        path.write_bytes(bytes(data))
+        return path
+
+
+class EpicVerify(EpicBase):
+    def test_no_saved_manifest_and_newer_live_build_says_update_first(self):
+        (self.game / '.nexus/store-manifest.json').unlink()
+        raw, files, _ = epic_world(tec.DATA + [NEW_DATA], no_md5(tec.files()))
+        self.go_live(raw, files)
+        self.corrupt('Game/Data/part.bin')
+        code, result, out, err = self.store_cmd('--store-verify')
+        self.assertEqual((code, result['error']['kind']), (1, 'gone'), out + err)
+        self.assertIn('update', result['error']['message'].lower())
+        self.assertEqual(self.cdn.chunks, [])               # nothing was fetched
+
+    def test_no_saved_manifest_and_same_live_build_is_resolved(self):
+        (self.game / '.nexus/store-manifest.json').unlink()
+        self.corrupt('Game/Data/part.bin')
+        code, result, out, err = self.store_cmd('--store-verify')
+        self.assertEqual((code, result['broken'], result['repaired']), (0, 1, 1), out + err)
+        self.assertTrue((self.game / '.nexus/store-manifest.json').is_file())
+
+    def test_corrupted_file_refetched_alone(self):
+        path = self.corrupt('Game/Data/part.bin')
+        code, result, out, err = self.store_cmd('--store-verify')
+        self.assertEqual((code, result['broken'], result['repaired']), (0, 1, 1), out + err)
+        self.assertEqual(path.read_bytes(), tec.DATA[1][200:] + tec.DATA[2])
+        self.assertEqual(set(self.cdn.chunks), self.chunk_files(1, 2))
+        self.assertEqual(len(self.cdn.chunks), 2)
+        self.cdn.chunks.clear()
+        self.assertEqual(self.store_cmd('--store-verify')[1]['broken'], 0)
+        self.assertEqual(self.cdn.chunks, [])
+
+    def test_nothing_broken_needs_no_network(self):
+        self.get = FakeGet({})                              # any request raises
+        self.cdn = PathCdn({})
+        code, result, out, err = self.store_cmd('--store-verify')
+        self.assertEqual((code, result['broken'], result['repaired']), (0, 0, 0), out + err)
+        self.assertEqual(self.get.calls, [])
+
+    def test_repair_after_epic_moved_on_says_update_first(self):
+        keep = [f for f in no_md5(tec.files()) if f['name'] != 'Game/Data/part.bin']
+        raw, files, _ = epic_world(tec.DATA[:2], keep)      # the new build dropped chunk 2
+        self.go_live(raw, files)
+        self.corrupt('Game/Data/part.bin')
+        code, result, out, err = self.store_cmd('--store-verify')
+        self.assertEqual(code, 1, out + err)
+        self.assertIn('update', result['error']['message'].lower())
+        for bad in ('://', '?', 'QTOK', tec.TOKEN):
+            self.assertNotIn(bad, out + err)
+
+
+class EpicUpdate(EpicBase):
+    def update(self):
+        from nexus.cli import common
+        common.use_logger(common.Logger())
+        return self.run_cli('--store-update', 'epic:Demo', '--yes', '--install-dir',
+                            str(self.base), '--no-steam', '--no-heroic', '--no-desktop',
+                            '--no-artwork')
+
+    def build2(self, **meta):
+        extra = [dict(name='Game/Data/new.bin', sha1=__import__('hashlib').sha1(NEW_DATA).digest(),
+                      parts=[(eb.guid(4), 0, len(NEW_DATA))])]
+        return epic_world(tec.DATA + [NEW_DATA], no_md5(tec.files()) + extra, build='2.0', **meta)
+
+    def test_fetches_only_changed_chunks(self):
+        raw, files, m = self.build2()
+        self.go_live(raw, files)
+        code, out, err = self.update()
+        self.assertEqual(code, 0, out + err)
+        new_key = [c for c in m.chunks.values() if c.window == len(NEW_DATA)][0]
+        self.assertEqual(self.cdn.chunks,
+                         [ec.chunk_path(new_key, m.version).rsplit('/', 1)[-1]])
+        self.assertEqual((self.root / 'Game/Data/new.bin').read_bytes(), NEW_DATA)
+        e = self.entry()
+        self.assertEqual((e['store_build'], e['store_version']), ('2.0', '2.0'))
+        saved = json.loads((self.game / '.nexus/store-manifest.json').read_text())
+        self.assertEqual((saved['build'], saved['deps']), ('2.0', ['prereq:pre-1']))
+
+    def test_prereq_not_rerun_and_epic_extra_refreshed(self):
+        raw, files, _ = self.build2(cmd='-fast -newer')
+        self.go_live(raw, files)
+        code, out, err = self.update()
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.tools, [])                    # the prerequisite ran once, at install
+        self.assertEqual(self.entry()['epic'], {'ns': 'nsdemo', 'item': 'itemdemo',
+                                                'args': ['-fast', '-newer'],
+                                                'offline': False, 'ot': False})
+
+    def test_new_exe_rewrites_launcher(self):
+        old = [f for f in no_md5(tec.files()) if f['name'] != 'Game/Bin/game.exe']
+        old.append(dict(name='Game/Bin/game2.exe', sha1=__import__('hashlib').sha1(
+            tec.DATA[0][:600]).digest(), flags=4, parts=[(tec.G[0], 0, 600)]))
+        raw, files, _ = epic_world(tec.DATA, old, build='2.0', exe='Game/Bin/game2.exe')
+        self.go_live(raw, files)
+        code, out, err = self.update()
+        self.assertEqual(code, 0, out + err)
+        exe = self.root / 'Game/Bin/game2.exe'
+        self.assertEqual(self.entry()['exe'], str(exe))
+        self.assertIn('game2.exe', (self.game / 'launch.sh').read_text())
+        self.assertFalse((self.root / 'Game/Bin/game.exe').exists())
+
+    def test_a_chosen_program_that_is_still_there_stays(self):
+        raw, files, _ = epic_world(tec.DATA, no_md5(tec.files()), build='2.0',
+                                   exe='Game/Data/tail.bin')
+        self.go_live(raw, files)
+        before = self.entry()['exe']
+        code, out, err = self.update()
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.entry()['exe'], before)
+
+
+class EpicUninstall(EpicBase):
+    def test_removes_folder_and_manifest(self):
+        ovt = self.root.parents[2] / 'nexus/epic/nsdemoitemdemo.ovt'   # drive_c/nexus/epic
+        ovt.parent.mkdir(parents=True)
+        ovt.write_bytes(b'x')                       # a token a killed run left behind
+        self.assertTrue((self.game / '.nexus/store-manifest.json').is_file())
+        code, out, err = self.run_cli('--uninstall', 'demo-game', '--yes', '--install-dir',
+                                      str(self.base), '--no-steam', '--no-heroic')
+        self.assertEqual(code, 0, out + err)
+        self.assertFalse(self.game.exists())        # the folder, its manifest and the .ovt
+        self.assertIsNone(self.entry())
+        self.assertEqual(sorted(p.name for p in self.base.iterdir()), [])
+
+
+class EpicSaved(EpicBase):
+    def test_a_resolved_manifest_keeps_the_prereq_key(self):
+        (self.game / '.nexus/store-manifest.json').unlink()
+        self.corrupt('Game/Data/part.bin')
+        code, result, out, err = self.store_cmd('--store-verify')
+        self.assertEqual(code, 0, out + err)
+        saved = json.loads((self.game / '.nexus/store-manifest.json').read_text())
+        self.assertEqual(saved['deps'], ['prereq:pre-1'])       # not run again by the next update
+
+    def test_gog_ids_are_digits_epic_ones_are_names(self):
+        code, result, out, err = self.run_cli('--store-verify', 'gog:abc', '--json')[0], None, None, None
+        self.assertEqual(code, 2)
+
+
+class EpicAdopted(EpicBase):
+    """A game Heroic installed and Nexus adopted: Heroic keeps its files."""
+
+    def setUp(self):
+        super().setUp()
+        self.reg.write_text(self.reg.read_text().replace('"store": "epic"',
+                                                         '"store": "epic", "adopted": "heroic"'))
+        self.get.calls.clear()
+
+    def test_verify_and_update_point_to_heroic(self):
+        for flag in ('--store-verify', '--store-update'):
+            with self.subTest(flag):
+                code, result, out, err = self.store_cmd(flag)
+                self.assertEqual((code, result['error']['kind']), (1, 'managed'), out + err)
+                self.assertIn('Heroic keeps this copy', result['error']['message'])
+        self.assertEqual((self.get.calls, self.cdn.chunks), ([], []))
+        self.assertEqual(self.entry()['store_build'], '1.0')
 
 
 if __name__ == '__main__':

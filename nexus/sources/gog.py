@@ -5,7 +5,10 @@ GOG Galaxy (or an offline installer) put on this PC from the registry.
 Secrets: the pasted code, the access token and the refresh token only ever
 live in the token file (0600) and in the request URLs. Every network error
 is rebuilt here without its URL, so none of them reaches a log, an
-exception's text or the CLI's output."""
+exception's text or the CLI's output.
+
+The token file, refresh timing, owned cache, sign-out and status are the
+shared account engine's (sources/account.py, w-227); ADAPTER is GOG's half."""
 
 import json
 import logging
@@ -16,7 +19,8 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from .. import depot, net, paths, platform
+from .. import depot, net, platform
+from . import account
 
 log = logging.getLogger(__name__)
 
@@ -43,19 +47,11 @@ class GogError(Exception):
 
 
 def token_path() -> Path:
-    return paths.CONFIG_DIR / 'gog' / 'token.json'
+    return account.token_path('gog')
 
 
 def owned_path() -> Path:
-    return paths.CACHE_DIR / 'gog' / 'owned.json'
-
-
-def _read(path: Path):
-    try:
-        data = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
+    return account.owned_path('gog')
 
 
 def auth_url() -> str:
@@ -91,7 +87,7 @@ def _token_request(params: dict, get, what: str) -> dict:
     url = f"{TOKEN}?" + urlencode({'client_id': CLIENT_ID, 'client_secret': CLIENT_SECRET,
                                    **params})
     try:
-        data = json.loads(get(url, timeout=20))
+        data = json.loads(get(url, timeout=20, secret=True))
     except net.NetError as e:
         status = getattr(e, 'status', None)
         kind = 'auth' if status in (400, 401, 403) else 'network'
@@ -113,64 +109,23 @@ def _token_request(params: dict, get, what: str) -> dict:
     return token
 
 
-SAVE_FAILED = "Couldn't save the GOG sign-in"
-
-
-def _save(path: Path, obj, message: str = SAVE_FAILED) -> None:
-    """net.write_private, with a full disk or a locked folder as a GogError
-    (its text without the path's contents)."""
-    try:
-        net.write_private(path, obj)
-    except OSError:
-        log.warning("gog: can't write %s", path.name)
-        raise GogError(message, 'save') from None
-
-
 def sign_in(text: str, *, get=None) -> dict:
     """Trade the pasted code (or GOG's redirect address) for tokens and keep
     them. {signed_in, user_id}. GogError for a bad paste (before any
     request) or a refused code."""
-    get = get or net.get
-    code = parse_code(text)
-    if code is None:
-        raise GogError("That isn't a GOG sign-in code. Copy the whole address GOG's page "
-                       "ends on, or the code after code=.", 'input')
-    token = _token_request({'grant_type': 'authorization_code', 'code': code,
-                            'redirect_uri': REDIRECT}, get, "GOG sign-in")
-    old = _read(token_path()) or {}
-    if not old or str(old.get('user_id') or '') != token['user_id']:
-        # Another account (or none known): its list must not show for this one,
-        # even when the first sync fails.
-        owned_path().unlink(missing_ok=True)
-    _save(token_path(), token)
-    return {'signed_in': True, 'user_id': token['user_id']}
+    return account.sign_in(ADAPTER, text, get)
 
 
 def sign_out() -> None:
     """Forget the tokens and the owned list."""
-    for path in (token_path(), owned_path()):
-        try:
-            path.unlink()
-        except FileNotFoundError:
-            pass
+    account.sign_out(ADAPTER)
 
 
 def _access(get) -> str:
     """A usable access token, renewed first when it's within REFRESH_EARLY
-    of expiring. GogError('auth') when signed out or GOG refused."""
-    token = _read(token_path())
-    if not token or not token.get('refresh_token'):
-        raise GogError("Not signed in to GOG", 'auth')
-    try:
-        expires_at = float(token.get('expires_at') or 0)
-    except (TypeError, ValueError):
-        expires_at = 0.0
-    if token.get('access_token') and expires_at - time.time() > REFRESH_EARLY:
-        return token['access_token']
-    token = _token_request({'grant_type': 'refresh_token',
-                            'refresh_token': token['refresh_token']}, get, "Renewing GOG sign-in")
-    _save(token_path(), token)
-    return token['access_token']
+    of expiring (gog_content._bytes calls it). GogError('auth') when signed
+    out or GOG refused."""
+    return account.access(ADAPTER, get)
 
 
 PRODUCTS = 'https://embed.gog.com/account/getFilteredProducts'
@@ -206,11 +161,76 @@ def _games(products) -> list[dict]:
     return out
 
 
+def _fetch_owned(access: str, get) -> list[dict]:
+    """Every page of getFilteredProducts (games only). GogError on failure."""
+    games, total, page = [], 1, 1
+    while page <= min(total, MAX_PAGES):
+        try:
+            raw = get(f"{PRODUCTS}?" + urlencode({'mediaType': 1, 'page': page}),
+                      timeout=30, headers={'Authorization': f'Bearer {access}'})
+        except net.NetError as e:
+            status = getattr(e, 'status', None)
+            if status in (401, 403):
+                raise GogError(AUTH_AGAIN, 'auth') from None
+            raise GogError("Couldn't reach GOG" + (f" (HTTP {status})" if status else ""),
+                           'network') from None
+        try:
+            data = json.loads(raw)
+            total = int(data.get('totalPages') or 1)
+        except (ValueError, TypeError, AttributeError):
+            raise GogError("GOG's game list wasn't readable", 'network') from None
+        games += _games(data.get('products'))
+        page += 1
+    return games
+
+
+class _Adapter:
+    """GOG on the account engine (sources/account.py). The engine calls
+    these directly: sync renews the token through account.access, not
+    through gog._access (that wrapper is for gog_content and the tests).
+    REFRESH_EARLY reads the module's value at call time."""
+    name, label, error = 'gog', 'GOG', GogError
+
+    @property
+    def REFRESH_EARLY(self) -> int:
+        return REFRESH_EARLY
+    PROMPT = "Paste the address GOG's page ended on (or its code): "
+    BAD_CODE = ("That isn't a GOG sign-in code. Copy the whole address GOG's page "
+                "ends on, or the code after code=.")
+
+    @staticmethod
+    def auth_url() -> str:
+        return auth_url()
+
+    @staticmethod
+    def parse_code(text: str):
+        return parse_code(text)
+
+    @staticmethod
+    def exchange(code: str, get) -> dict:
+        return _token_request({'grant_type': 'authorization_code', 'code': code,
+                               'redirect_uri': REDIRECT}, get, "GOG sign-in")
+
+    @staticmethod
+    def refresh(token: dict, get) -> dict:
+        return _token_request({'grant_type': 'refresh_token',
+                               'refresh_token': token['refresh_token']}, get,
+                              "Renewing GOG sign-in")
+
+    @staticmethod
+    def fetch_owned(access: str, get) -> list[dict]:
+        return _fetch_owned(access, get)
+
+    @staticmethod
+    def who(token: dict) -> str:
+        return str(token.get('user_id') or '')
+
+
+ADAPTER = _Adapter()
+
+
 def owned_cache() -> dict:
-    c = _read(owned_path()) or {}
-    games = c.get('games')
-    return {'synced_at': c.get('synced_at'), 'games': games if isinstance(games, list) else [],
-            'error': c.get('error') if isinstance(c.get('error'), dict) else None}
+    return account.owned_cache(ADAPTER)
 
 
 def sync(*, get=None) -> dict:
@@ -218,48 +238,12 @@ def sync(*, get=None) -> dict:
     getFilteredProducts, games only) into the owned cache, and return it.
     A failure keeps the games already cached and records the error (kind
     'auth': sign in again; 'network'). GogError when not signed in."""
-    get = get or net.get
-    old = owned_cache()
-    if not token_path().exists():
-        raise GogError("Not signed in to GOG", 'auth')
-    games, total, page = [], 1, 1
-    try:
-        access = _access(get)
-        while page <= min(total, MAX_PAGES):
-            try:
-                raw = get(f"{PRODUCTS}?" + urlencode({'mediaType': 1, 'page': page}),
-                          timeout=30, headers={'Authorization': f'Bearer {access}'})
-            except net.NetError as e:
-                status = getattr(e, 'status', None)
-                if status in (401, 403):
-                    raise GogError(AUTH_AGAIN, 'auth') from None
-                raise GogError("Couldn't reach GOG" + (f" (HTTP {status})" if status else ""),
-                               'network') from None
-            try:
-                data = json.loads(raw)
-                total = int(data.get('totalPages') or 1)
-            except (ValueError, TypeError, AttributeError):
-                raise GogError("GOG's game list wasn't readable", 'network') from None
-            games += _games(data.get('products'))
-            page += 1
-    except GogError as e:
-        log.warning("gog: sync failed (%s)", e.kind)
-        out = {**old, 'error': {'kind': e.kind,
-                                'message': AUTH_AGAIN if e.kind == 'auth' else str(e),
-                                'at': time.time()}}
-    else:
-        seen = set()
-        games = [g for g in games if not (g['id'] in seen or seen.add(g['id']))]
-        out = {'synced_at': time.time(), 'games': games, 'error': None}
-    _save(owned_path(), out, "Couldn't save the GOG game list")
-    return out
+    return account.sync(ADAPTER, get)
 
 
 def status() -> dict:
     """{signed_in, synced_at, count, error}: the files only, no request."""
-    c = owned_cache()
-    return {'signed_in': bool((_read(token_path()) or {}).get('refresh_token')),
-            'synced_at': c['synced_at'], 'count': len(c['games']), 'error': c['error']}
+    return account.status(ADAPTER)
 
 
 GOG_KEY = r'SOFTWARE\WOW6432Node\GOG.com'

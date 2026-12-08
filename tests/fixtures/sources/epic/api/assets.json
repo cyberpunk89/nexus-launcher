@@ -1,0 +1,17 @@
+[
+  {"appName": "Kestrel", "labelName": "Live-Windows", "buildVersion": "1.2.0-Windows",
+   "catalogItemId": "itemkestrel", "namespace": "nskestrel", "metadata": {}},
+  {"appName": "KestrelSoundtrack", "labelName": "Live-Windows", "buildVersion": "1.0",
+   "catalogItemId": "itemsoundtrack", "namespace": "nskestrel", "metadata": {}},
+  {"appName": "Foundry", "labelName": "Live-Windows", "buildVersion": "3.1",
+   "catalogItemId": "itemfoundry", "namespace": "nsfoundry", "metadata": {}},
+  {"appName": "UEAsset", "labelName": "Live-Windows", "buildVersion": "4.0",
+   "catalogItemId": "itemue", "namespace": "ue", "metadata": {}},
+  {"appName": "Shipyard", "labelName": "Live-Windows", "buildVersion": "7.7",
+   "catalogItemId": "itemshipyard", "namespace": "nsshipyard", "metadata": {}},
+  {"appName": "Kestrel", "labelName": "Live-Windows", "buildVersion": "1.2.0-Windows",
+   "catalogItemId": "itemkestrel", "namespace": "nskestrel", "metadata": {}},
+  {"appName": "../Escape", "labelName": "Live-Windows", "buildVersion": "1",
+   "catalogItemId": "itemescape", "namespace": "nsescape", "metadata": {}},
+  {"namespace": "nsbroken"}
+]

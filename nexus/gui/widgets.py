@@ -574,6 +574,61 @@ class RecordBackdrop(QObject):
             self.show(path, mode, inks, field, foot, 0)
 
 
+class NaveBackdrop(QObject):
+    """Vespers' Theatre backdrop (w-238, theatre_bg = 'nave'): one still
+    image of the whole window (effects.nave_image), baked on the worker and
+    shown through GradientBackground.set_record. One kept result, keyed by
+    size and colours; a resize asks again once it settles (RESIZE_MS). The
+    focused game doesn't change it, so nothing moves."""
+
+    RESIZE_MS = 150
+
+    def __init__(self, bg: GradientBackground):
+        super().__init__(bg)
+        self.bg = bg
+        self._img = None                         # (key, QImage)
+        self._want = None
+        self._colours = None
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(self.RESIZE_MS)
+        self._timer.timeout.connect(lambda: self._colours and self.show(self._colours))
+        bg.installEventFilter(self)
+
+    def show(self, colours):
+        self._colours = tuple(QColor(c).name() for c in colours)
+        w, h = self.bg.width(), self.bg.height()
+        if w <= 0 or h <= 0:
+            return
+        dpr = max(1.0, self.bg.devicePixelRatioF())
+        key = (w, h, dpr, self._colours)
+        self._want = key
+        if self._img is not None and self._img[0] == key:
+            self.bg.set_record(self._img[1], QRect(0, 0, w, h))
+            return
+        in_thread(lambda w=w, h=h, dpr=dpr, c=self._colours: effects.nave_image(w, h, c, dpr),
+                  lambda img, _err, key=key: self._done(key, img))
+
+    def _done(self, key, img):
+        if img is None:
+            return
+        self._img = (key, img)
+        if key == self._want and alive(self.bg):
+            self.bg.set_record(img, QRect(0, 0, key[0], key[1]))
+
+    def clear(self):
+        if self._want is None and self._colours is None:
+            return
+        self._want = self._colours = None
+        self._timer.stop()
+        self.bg.set_record(None, None)
+
+    def eventFilter(self, obj, ev):
+        if obj is self.bg and ev.type() == QEvent.Type.Resize and self._colours is not None:
+            self._timer.start()
+        return False
+
+
 # --------------------------------------------------------------------------
 # FlowLayout (reflowing grid) — adapted from the Qt example
 # --------------------------------------------------------------------------
@@ -1020,6 +1075,43 @@ def _style_icon_label(lab: QLabel):
                       + (f" color: {c};" if c else ""))
 
 
+_SVG = {}
+
+
+def svg_pixmap(path, color: str, px: int, dpr: float = 2.0) -> QPixmap | None:
+    """A one-colour SVG (a store logo) as a px-square pixmap, painted in color
+    with its aspect kept. The renderer is loaded once per file; None without
+    QtSvg or a valid file, so callers fall back to text or a glyph."""
+    key = str(path)
+    if key not in _SVG:
+        r = None
+        try:
+            from PyQt6.QtSvg import QSvgRenderer
+            if Path(key).exists():
+                r = QSvgRenderer(key)
+                r = r if r.isValid() else None
+        except ImportError:
+            pass
+        _SVG[key] = r
+    r = _SVG[key]
+    if r is None:
+        return None
+    side = int(px * dpr)
+    pm = QPixmap(side, side)
+    pm.fill(Qt.GlobalColor.transparent)
+    vb = r.viewBoxF()
+    k = min(side / vb.width(), side / vb.height()) if vb.width() and vb.height() else 1
+    w, h = vb.width() * k, vb.height() * k
+    pt = QPainter(pm)
+    pt.setRenderHint(QPainter.RenderHint.Antialiasing)
+    r.render(pt, QRectF((side - w) / 2, (side - h) / 2, w, h))
+    pt.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+    pt.fillRect(pm.rect(), QColor(color))
+    pt.end()
+    pm.setDevicePixelRatio(dpr)
+    return pm
+
+
 def glyph_pixmap(glyph: str, color: str, px: int, dpr: float = 2.0) -> QPixmap:
     pm = QPixmap(int(px * dpr), int(px * dpr))
     pm.setDevicePixelRatio(dpr)
@@ -1102,6 +1194,25 @@ def label(text: str = '', name: str | None = None, wrap: bool = False) -> QLabel
         lab.setObjectName(name)
     lab.setWordWrap(wrap)
     return lab
+
+
+def crumb_row(title: str, tip: str, slot, glyph: str | None = None):
+    """A sub-page's crumb back to where it opened from: a muted link (with a
+    back chevron, `glyph`), then a tail the page fills ("› Epic Games").
+    (layout, button, tail); the button runs `slot` (a signal or bound method)."""
+    lay = QHBoxLayout()
+    lay.setSpacing(0)
+    btn = QPushButton(title)
+    btn.setObjectName("LaunchLinkMuted")
+    btn.setToolTip(tip)
+    if glyph:
+        set_glyph_icon(btn, glyph, 14, 'muted', hover_role='text')
+    btn.clicked.connect(slot)
+    lay.addWidget(btn)
+    tail = label("", "LaunchHint")
+    lay.addWidget(tail)
+    lay.addStretch(1)
+    return lay, btn, tail
 
 
 def amp(text: str) -> str:
@@ -1206,6 +1317,7 @@ def clear_layout(lay):
             w.deleteLater()
         elif item.layout() is not None:
             clear_layout(item.layout())
+            item.layout().deleteLater()             # takeAt leaves the nested layout alive
 
 
 def start_steam() -> None:

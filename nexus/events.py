@@ -21,12 +21,24 @@ File format (see festive.toml):
     game               optional, the game's title as plain text
     appid, release     optional: the game's app id (int) and release day (TOML date)
     offer, restored    optional toast texts; {name}, {end} and {game} fill in
+    priority           optional 0-9 (default 0): inside its window an event
+                       beats one of lower priority (a release event over a
+                       yearly one, w-238); bad values are 0 with a log line
+    free               optional true for a free-to-play game: the Home widget
+                       offers Wishlist / Install / Play, never a price
+    font               optional bundled display face (assets/fonts/<font>.ttf,
+                       a [a-z0-9-] name); missing or bad: Oswald stands in
     [[themes]]         palettes it adds (key, name, base, surface, overlay,
                        overlay_hi, text, subtle, muted; kind = "light";
                        status = "dawn" | "latte" for a light theme's status colours)
     [[looks]]          Looks it adds (key, name, theme, accent, partner, glow,
                        corners, snow); the first is the one "Try it" applies
     [knobs]            the event's own value for each knob in KNOBS it supports
+    [jp]               optional Japanese strings for the jp_accents knob (plain
+                       text, drawn small in FONTS.jp while the event is worn and
+                       the knob is on): `kicker` above the Home widget's heading,
+                       `resume` beside the "Jump back in" / Continue headings.
+                       Anything else in the table is ignored with a log line.
 """
 
 import functools
@@ -50,14 +62,16 @@ RESTORED_TEXT = "Your own look is back. The {name} look stays in Settings → Lo
 # Knob: (default, the values it takes). An event lists the knobs it supports
 # with its own value; the user's value wins, and only for a knob the event has.
 KNOBS = {
-    'background':   ('none', ('none', 'snow', 'grain', 'dots', 'tint')),
+    'background':   ('none', ('none', 'snow', 'grain', 'dots', 'tint', 'stone')),
     'background_strength': ('subtle', ('off', 'subtle', 'full')),
-    'cover_screen': ('off', ('off', 'subtle')),
+    'cover_screen': ('off', ('off', 'subtle', 'crack')),
     'home_widget':  ('none', ('none', 'advent', 'countdown')),
-    'theatre_bg':   ('none', ('none', 'record')),
+    'widget_art':   ('sleeve', ('sleeve', 'plaque', 'crown')),   # the countdown's art (w-238)
+    'theatre_bg':   ('none', ('none', 'record', 'nave')),
     'play_ticket':  (False, (False, True)),
+    'play_style':   ('plain', ('plain', 'drip')),         # Play's own look (w-238)
     'jp_accents':   (False, (False, True)),
-    'logo':         ('default', ('default', 'vertical', 'seal')),
+    'logo':         ('default', ('default', 'vertical', 'seal', 'drip')),
     'sounds':       (False, (False, True)),
     'confetti':     (False, (False, True)),
 }
@@ -68,6 +82,7 @@ _MD = re.compile(r'(\d\d)-(\d\d)')
 PALETTE = ('base', 'surface', 'overlay', 'overlay_hi', 'text', 'subtle', 'muted')
 LOOK_FIELDS = ('theme', 'accent', 'partner', 'glow', 'corners')
 STATUS_SETS = ('dark', 'dawn', 'latte')
+JP_KEYS = ('kicker', 'resume')
 LEGACY_KEY = 'festive'            # the event the old `season` block belongs to
 
 
@@ -85,6 +100,10 @@ class Event:
     restored: str = RESTORED_TEXT
     appid: int | None = None          # the game's Steam app id (price lookup)
     release: date | None = None       # the game's release day (countdown, sleeve)
+    jp: dict = field(default_factory=dict)    # JP_KEYS -> short Japanese text (jp_accents)
+    priority: int = 0                 # higher wins inside its window (w-238)
+    free: bool = False                # free-to-play: no price, Wishlist / Install / Play
+    font: str | None = None           # bundled display face name (assets/fonts/<font>.ttf)
 
     @property
     def recurring(self) -> bool:
@@ -157,7 +176,43 @@ def _parse(raw: dict, fname: str) -> Event:
     return Event(key, name.strip(), start, end, looks, themes,
                  _knobs(raw.get('knobs'), fname), _game(raw.get('game'), fname), **texts,
                  appid=_appid(raw.get('appid'), fname),
-                 release=_release(raw.get('release'), fname))
+                 release=_release(raw.get('release'), fname),
+                 jp=_jp(raw.get('jp'), fname),
+                 priority=_priority(raw.get('priority'), fname),
+                 free=_free(raw.get('free'), fname),
+                 font=_font(raw.get('font'), fname))
+
+
+def _priority(raw, fname) -> int:
+    if raw is None:
+        return 0
+    if type(raw) is int and 0 <= raw <= 9:
+        return raw
+    log.warning("event file %s: priority must be a whole number 0-9, ignored", fname)
+    return 0
+
+
+def _free(raw, fname) -> bool:
+    if raw is None:
+        return False
+    if type(raw) is bool:
+        return raw
+    log.warning("event file %s: free must be true or false, ignored", fname)
+    return False
+
+
+def _font(raw, fname) -> str | None:
+    if raw is None:
+        return None
+    if isinstance(raw, str) and KEY_RE.fullmatch(raw):
+        return raw
+    log.warning("event file %s: font must be a bundled face name, ignored", fname)
+    return None
+
+
+def by_priority(evs) -> tuple:
+    """`evs` with the highest priority first; equal ones keep their order."""
+    return tuple(sorted(evs, key=lambda e: -e.priority))
 
 
 def _dates(start, end) -> tuple:
@@ -231,6 +286,24 @@ def _knobs(raw, fname) -> dict:
             out[k] = v
         else:
             log.warning("event file %s: knob %s = %r ignored", fname, k, v)
+    return out
+
+
+def _jp(raw, fname) -> dict:
+    """The [jp] strings: short single-line plain text under JP_KEYS; anything
+    else is ignored with a log line."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        log.warning("event file %s: [jp] must be a table, ignored", fname)
+        return {}
+    out = {}
+    for k, v in raw.items():
+        text = ' '.join(v.split()) if isinstance(v, str) and v.isprintable() else ''
+        if k in JP_KEYS and text and len(text) <= 24 and not any(c in text for c in '<>&'):
+            out[k] = text
+        else:
+            log.warning("event file %s: jp %s = %r ignored", fname, k, v)
     return out
 
 
@@ -308,16 +381,36 @@ def end_text(ev: Event) -> str:
 
 # --- Knobs -------------------------------------------------------------------
 
+NEUTRAL = ('none', 'off', 'default', 'plain', False)   # a knob's "nothing of the event's"
+ALL_LEVELS = ('background_strength',)                  # knobs that keep every value
+
+
+def knob_choices(ev: Event, k: str) -> tuple:
+    """The values the user may pick for knob `k` under this event: the
+    knob's neutral value and the one the event's file sets, in KNOBS order,
+    never another event's values (w-238). Background strength keeps all its
+    levels. Empty for a knob the event doesn't list."""
+    if k not in ev.knobs or k not in KNOBS:
+        return ()
+    vals = KNOBS[k][1]
+    if k in ALL_LEVELS:
+        return tuple(vals)
+    mine = ev.knobs[k]
+    return tuple(v for v in vals if v in NEUTRAL or v == mine)
+
+
 def resolve_knobs(ev: Event, user) -> dict:
     """Every knob's value: the default, then the event's, then the user's.
     A user value only counts for a knob the event supports and only when it
-    is one of the knob's values."""
+    is one of that event's choices (knob_choices)."""
     user = user if isinstance(user, dict) else {}
     out = {k: spec[0] for k, spec in KNOBS.items()}
     for k, v in ev.knobs.items():
         out[k] = v
-        if _valid_knob(k, user.get(k)):
-            out[k] = user[k]
+        u = user.get(k)
+        if _valid_knob(k, u) and any(u is c or (type(u) is type(c) and u == c)
+                                     for c in knob_choices(ev, k)):
+            out[k] = u
     return out
 
 
@@ -325,6 +418,8 @@ def resolve_knobs(ev: Event, user) -> dict:
 # library.json `events`:
 #   offer     "Offer me new events": False means no offer toast
 #   restore   "Restore my own look": False drops `borrowed`, the look stays
+#   placed    event keys whose Home card was put on Home once (w-238; absent
+#             when none): never again, so a card the user removed stays gone
 #   borrowed  the one event look being worn: {key, window, restore (the
 #             user's own look), applied (the event's)}; the restore only runs
 #             while the look still equals `applied`
@@ -355,13 +450,15 @@ def clean_events(raw, legacy_season=None, look=_keep_look) -> dict:
             out['by_key'][k] = {'offered': _year(v.get('offered')), 'tried': v.get('tried') is True,
                                 'knobs': dict(v['knobs']) if isinstance(v.get('knobs'), dict)
                                 else {}}
-    b = raw.get('borrowed')
-    if isinstance(b, dict) and isinstance(b.get('key'), str) and KEY_RE.fullmatch(b['key']) \
-            and _year(b.get('window')) is not None:
-        restore, applied = look(b.get('restore')), look(b.get('applied'))
-        if restore and applied:                 # one without the other can't be restored
-            out['borrowed'] = {'key': b['key'], 'window': b['window'],
-                               'restore': restore, 'applied': applied}
+    placed = raw.get('placed') if isinstance(raw.get('placed'), list) else []
+    placed = sorted({k for k in placed if isinstance(k, str) and KEY_RE.fullmatch(k)})
+    if placed:                        # events whose Home card was put on Home once (w-238)
+        out['placed'] = placed
+    out['borrowed'] = _borrow(raw.get('borrowed'), look)
+    if out['borrowed'] is not None:
+        then = _borrow(raw['borrowed'].get('then'), look)
+        if then is not None and then['key'] != out['borrowed']['key']:
+            out['borrowed']['then'] = then        # the borrow under it (w-238), one level
     season = legacy_season if isinstance(legacy_season, dict) else {}
     restore, applied = look(season.get('restore')), look(season.get('applied'))
     cleaned = {'offered': _year(season.get('offered')),
@@ -378,6 +475,16 @@ def clean_events(raw, legacy_season=None, look=_keep_look) -> dict:
     if mine is not None and (cleaned['offered'] is None or cleaned['offered'] < mine):
         cleaned['offered'] = mine
     return out if cleaned == legacy_view(out) else with_legacy(out, cleaned)
+
+
+def _borrow(b, look) -> dict | None:
+    """A borrowed look with valid values, or None. `then` is the caller's."""
+    if isinstance(b, dict) and isinstance(b.get('key'), str) and KEY_RE.fullmatch(b['key']) \
+            and _year(b.get('window')) is not None:
+        restore, applied = look(b.get('restore')), look(b.get('applied'))
+        if restore and applied:                 # one without the other can't be restored
+            return {'key': b['key'], 'window': b['window'], 'restore': restore, 'applied': applied}
+    return None
 
 
 def _entry(block: dict, key: str) -> dict:

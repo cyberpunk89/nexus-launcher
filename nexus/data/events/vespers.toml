@@ -1,0 +1,59 @@
+# Vespers (w-238): a gothic-horror look for the 1.0 release of the game below
+# on 11 December 2026, free to play. The format is described in
+# nexus/events.py; festive.toml is the plain example. It overlaps Festive
+# (1 Dec to 6 Jan) on purpose: priority 1 beats Festive's 0 inside its window,
+# so a Festive wearer gets this offer once and Festive comes back on 26 Dec.
+#
+# IP rule (the repo is public): original art and palettes only. No game
+# logos, key art or character names. The game's title is plain text here
+# (`game`), set in Nexus's own type, never styled like its logotype. The
+# cracks, drips, stone, rose window, ravens and candelabras are bundled
+# third-party masks credited in docs/CREDITS.md, tinted with this palette.
+
+key = "vespers"
+name = "Vespers"
+start = 2026-12-08
+end = 2026-12-25
+game = "Path of Exile 2"
+appid = 2694490
+release = 2026-12-11
+priority = 1
+free = true
+font = "grenze-gotisch"
+offer = "Try the {name} look until {end}? Your current look comes back after."
+restored = "Your own look is back. Vespers stays in Settings → Special events."
+
+# Original palette: a cold nave at night, bone text, one crimson.
+[[themes]]
+key = "vespers"
+name = "Vespers"
+base = "#0a0b0f"
+surface = "#111319"
+overlay = "#1a1c24"
+overlay_hi = "#292b36"
+text = "#e8e3d6"
+subtle = "#c6c0b2"
+muted = "#8e8a86"
+
+# Solid crimson buttons (partner "none"): base ink on the crimson reads 4.8:1,
+# on a crimson-to-dried-blood gradient it would fall to 2.3:1. The dried blood
+# of the drips is the accent darkened in the painters.
+[[looks]]
+key = "vespers"
+name = "Vespers"
+theme = "vespers"
+accent = "#dc4851"
+partner = "none"
+glow = "subtle"
+corners = "sharp"
+
+# v1 stays quiet: no sounds, no confetti (not listed), nothing moves on the desktop.
+[knobs]
+background = "stone"
+background_strength = "subtle"
+cover_screen = "crack"
+home_widget = "countdown"
+widget_art = "crown"
+theatre_bg = "nave"
+logo = "drip"
+play_style = "drip"

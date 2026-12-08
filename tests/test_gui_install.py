@@ -158,6 +158,27 @@ class Unfinished(unittest.TestCase):
         busy = {a.key: a for a in nx.game_actions({**g, 'busy': True})}
         self.assertFalse(busy['verify-files'].enabled)
 
+    @linux_only
+    @linux_features
+    def test_adopted_game_hides_verify_move(self):
+        """w-233: a game Heroic keeps up to date has no verify, integrity, move,
+        snapshot or In Heroic entries, and its pill says who keeps it."""
+        g = {'slug': 'a', 'source': 'nexus', 'launcher': '/a', 'store': 'epic',
+             'store_id': 'Demo', 'managed_by': 'heroic', 'owned_dir': False, 'heroic': False}
+        keys = [a.key for a in nx.game_actions(g)]
+        for gone in ('verify-files', 'check-integrity', 'move', 'snapshots', 'add-heroic',
+                     'remove-heroic', 'install-update'):
+            self.assertNotIn(gone, keys)
+        self.assertIn('launch', keys)
+        self.assertIn('settings', keys)
+        plain = [a.key for a in nx.game_actions({**g, 'managed_by': None})]
+        self.assertIn('check-integrity', plain)
+        self.assertIn('add-heroic', plain)
+        from unittest import mock
+        panel = mock.Mock(_context_facts=lambda: {})
+        pills = nx.DetailsPanel._pills(panel, {**g, 'installed': True})
+        self.assertIn(("Kept up to date by Heroic", None), pills)
+
     def test_store_actions_on_windows_too(self):
         """The Windows edition installs store games itself (w-210), so it
         verifies and updates them too."""

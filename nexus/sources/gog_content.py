@@ -645,7 +645,7 @@ def _owned_title(pid: str) -> str:
     for g in gog.owned_cache()['games']:
         if isinstance(g, dict) and str(g.get('id')) == pid:
             return str(g.get('title') or pid)
-    raise GogError("That game isn't in your GOG library (nexus-cli --gog-sync reads it again)",
+    raise GogError("That game isn't in your GOG library (nexus-cli --store-sync gog reads it again)",
                    'not-owned')
 
 

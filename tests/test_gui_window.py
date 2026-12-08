@@ -732,6 +732,46 @@ class Window(unittest.TestCase):
             w.settings.library_stale.emit()
         reload.assert_called_once_with()
 
+    def test_store_sync_jobs_refresh_their_own_row(self):
+        """w-228: a finished --store-sync gog refreshes GOG's row only; --store-sync epic,
+        Epic's only. Each through its own account's status call."""
+        w = self.win
+        w.settings.load()
+        for argv, who, other in ((['--store-sync', 'gog'], 'gog', 'epic'),
+                                 (['--store-sync', 'epic'], 'epic', 'gog')):
+            job = nx.Job([*nx.CLI, *argv], "Reading games", None, 'task')
+            job.state = 'done'
+            with mock.patch.object(w.settings.stores[who], 'status') as mine, \
+                    mock.patch.object(w.settings.stores[other], 'status') as theirs:
+                w._job_done(job)
+            mine.assert_called_once_with()
+            theirs.assert_not_called()
+        job = nx.Job([*nx.CLI, '--store-sync', 'nonesuch'], "Reading games", None, 'task')
+        job.state = 'done'
+        w._job_done(job)                                # an unknown store: ignored
+
+    def test_epic_sync_adopted_toast(self):
+        """w-233: a --store-sync that adopted games from Heroic says so once;
+        one that adopted none says nothing more than 'done'."""
+        w = self.win
+        w.settings.load()
+        for events, count in (({'adopted': {'store': 'epic', 'count': 2}}, 1),
+                              ({'adopted': {'store': 'epic', 'count': 1, 'by': 'egl'}}, 1), ({}, 0)):
+            job = nx.Job([*nx.CLI, '--store-sync', 'epic'], "Reading games", None, 'task')
+            job.state, job.events = 'done', events
+            toasts = []
+            with mock.patch.object(w, 'toast', lambda text, *a, **k: toasts.append(text)), \
+                    mock.patch.object(w.settings.stores['epic'], 'status'):
+                w._job_done(job)
+            said = [t for t in toasts if 'Adopted' in t]
+            self.assertEqual(len(said), count, toasts)
+            if count:
+                self.assertEqual(said[0], (
+                    "Adopted 2 Epic games from Heroic; Heroic keeps their files and updates"
+                    if events['adopted']['count'] == 2 else
+                    "Adopted 1 Epic game from Epic Games Launcher; Epic Games Launcher keeps "
+                    "its files and updates"))
+
     def test_gog_chip_hidden_until_a_gog_game(self):
         w = self.win
         self.assertTrue(w.chips['gog'].isHidden())
@@ -5225,6 +5265,66 @@ class Window(unittest.TestCase):
         self.assertEqual(w.current(), w.SETTINGS)
         self.assertEqual(w.settings.current_category(), 'playing')
 
+    def test_theatre_accounts_rows_from_the_cli_without_settings(self):
+        """w-237: Theatre's sheet has an ACCOUNTS group, a row per account with
+        its chip's word; the stores' rows from the CLI's status, the rest from
+        config.toml and the last friends answer. Desktop Settings stays unbuilt."""
+        w = self.win
+        calls = []
+        with patch_gui('cli_json', lambda args, cb, *a, **k: calls.append((list(args), cb))):
+            built = w.page_built(w.SETTINGS)
+            w.activateWindow()
+            w.set_theatre(True)
+            QApplication.processEvents()
+            w.open_theatre_settings()
+            rows = w.theatre_settings.rows_by_key
+            self.assertEqual([k for k in rows if k.startswith('account.')],
+                             ['account.gog', 'account.epic', 'account.gamedb', 'account.sgdb',
+                              'account.steam'])
+            self.assertEqual(rows['account.epic'].text.text(), "Looking\u2026")
+            epic = next(cb for args, cb in calls if args[:2] == ['--store-status', 'epic'])
+            epic({'signed_in': True, 'count': 4, 'synced_at': None,
+                  'error': {'kind': 'auth', 'message': "again", 'at': 1700000000.0}}, '')
+            self.assertEqual(rows['account.epic'].text.text(), "Needs you")
+            rows['account.epic'].setFocus()
+            QApplication.processEvents()
+            self.assertIn("4 games stay listed", w.theatre_settings.help.text())
+            self.assertEqual(rows['account.sgdb'].text.text(),
+                             "Linked" if w.config.get('api_key') else "Not linked")
+            w.theatre_settings.sync(w.prefs.controls, w.prefs.appearance)   # values skip them
+            self.assertEqual(rows['account.epic'].text.text(), "Needs you")
+            self.assertEqual(w.page_built(w.SETTINGS), built)
+            w.theatre_settings.close_sheet()
+            w.set_theatre(False)
+
+    def test_theatre_account_rows_act(self):
+        """w-237: A on a linked store syncs it; on an account to set up it
+        leaves Theatre for that account's page in Settings."""
+        w = self.win
+        calls = []
+        with patch_gui('cli_json', lambda args, cb, *a, **k: calls.append((list(args), cb))), \
+                mock.patch.object(w, '_on_request') as req:
+            w.set_theatre(True)
+            w.open_theatre_settings()
+            rows = w.theatre_settings.rows_by_key
+            gog = next(cb for args, cb in calls if args[:2] == ['--store-status', 'gog'])
+            gog({'signed_in': True, 'count': 2, 'synced_at': None, 'error': None}, '')
+            rows['account.gog'].click()
+            self.assertEqual(req.call_args[0][0], ['--store-sync', 'gog'])
+            self.assertTrue(w._theatre)
+            calls.clear()                                    # the sync ends: chips ask again
+            job = nx.Job([*nx.CLI, '--store-sync', 'gog'], "Reading games", None, 'task')
+            job.state = 'done'
+            w._job_done(job)
+            self.assertIn(['--store-status', 'gog', '--json'], [a for a, _ in calls])
+            w.config = {**w.config, 'api_key': None}
+            w._push_theatre_accounts()
+            rows['account.sgdb'].click()                     # Add a key: the desktop
+        self.assertFalse(w._theatre)
+        self.assertEqual(w.current(), w.SETTINGS)
+        self.assertEqual(w.settings.current_category(), 'accounts')
+        self.assertEqual(w.settings.categories['accounts'].view, 'sgdb')
+
     def test_theatre_settings_sync_desktop(self):
         """w-63: a change on the couch shows in desktop Settings, and one made
         on the desktop shows in the sheet next time it opens."""
@@ -5921,6 +6021,47 @@ class Window(unittest.TestCase):
             self.win.on_game_action('gog-galaxy', dict(game))
         self.assertEqual(ran, [['--open-url', galaxy]])
 
+    EPIC_KESTREL = {'slug': 'epic-Kestrel', 'display_name': 'Kestrel Run', 'source': 'epic',
+                    'app_name': 'Kestrel', 'installed': False,
+                    'install_url': 'com.epicgames.launcher://apps/nsk%3Aitemk%3AKestrel'
+                                   '?action=install',
+                    'epic': {'ns': 'nsk', 'item': 'itemk', 'app': 'Kestrel', 'third_party': ''}}
+
+    def test_epic_install_on_windows(self):
+        """The Windows edition installs an owned Epic game itself too: the
+        w-232 "install it in the launcher" toast is gone."""
+        w = self.win
+        started, ran, toasts = [], [], []
+        with mock.patch.object(w, '_start_install', lambda cmd, name, slug='':
+                               started.append((nx.cli_args(cmd), name, slug))), \
+                mock.patch.object(w, '_poll_torrents', lambda: None), \
+                mock.patch.object(w, 'run', lambda argv, *a, **k: ran.append(argv)), \
+                mock.patch.object(w, 'toast', lambda text, *a, **k: toasts.append(text)), \
+                mock.patch.object(nx.win_downloads, 'has',
+                                  lambda name: name not in ('proton', 'native_games')):
+            w._request_install(dict(self.EPIC_KESTREL))
+        self.assertEqual(started, [(['--store-install', 'epic:Kestrel', '--yes', '--log',
+                                     '--defer-steam'], 'Kestrel Run', 'epic-Kestrel')])
+        self.assertEqual((ran, toasts), ([], []))
+
+    def test_epic_egl_second_action(self):
+        from nexus.cli import running
+        game = self.EPIC_KESTREL
+        acts = [(a.key, a.label) for a in nx.game_actions(game)]
+        self.assertEqual(acts[0][0], 'launch')
+        self.assertIn(('epic-launcher', "Open in Epic Games Launcher"), acts)
+        self.assertEqual(nx.action_glyph(next(a for a in nx.game_actions(game)
+                                              if a.key == 'epic-launcher')), nx.G['external'])
+        store_page = {**game, 'install_url': 'https://store.epicgames.com/browse?q=Kestrel'}
+        for other in (store_page, {**game, 'installed': True}, {**game, 'source': 'gog'}):
+            self.assertNotIn('epic-launcher', [a.key for a in nx.game_actions(other)])
+        ran = []
+        with mock.patch.object(self.win, 'run', lambda argv, *a, **k: ran.append(argv)):
+            self.win.on_game_action('epic-launcher', dict(game))
+            self.win.on_game_action('epic-launcher', dict(store_page))   # not the launcher's: nothing
+        self.assertEqual(ran, [['--open-url', game['install_url']]])
+        self.assertTrue(running._OPEN_URL_RE.match(game['install_url']))   # the CLI opens it
+
     def test_store_update_offered_without_proton(self):
         from nexus import features
         with mock.patch.object(features, 'FEATURES', frozenset(features.WINDOWS)):
@@ -6017,6 +6158,35 @@ class Window(unittest.TestCase):
             self.assertEqual(len(asked), 1)
         started, asked, _t = self.gog_install({'choice': 'ask'}, {'prefer_native': False})
         self.assertEqual((asked, len(started)), ([], 1))       # no preference: no question
+
+    def test_epic_install_queues_store_install(self):
+        # Install on an owned Epic row: Nexus installs it from Epic itself
+        # (--store-install epic:APP; the row's store-page install_url is never
+        # opened); a game another store manages says where to install it.
+        w = self.win
+        game = {'slug': 'epic-Kestrel', 'display_name': 'Kestrel Run', 'source': 'epic',
+                'app_name': 'Kestrel', 'installed': False,
+                'install_url': 'https://store.epicgames.com/browse?q=Kestrel%20Run',
+                'epic': {'ns': 'nsk', 'item': 'itemk', 'app': 'Kestrel', 'third_party': ''}}
+        self.assertTrue(nx.play_enabled(game))
+        self.assertEqual(nx.play_label(game), "Install")
+        started, ran, asked, toasts = [], [], [], []
+        with mock.patch.object(w, '_start_install', lambda cmd, name, slug='':
+                               started.append((nx.cli_args(cmd), name, slug))), \
+                mock.patch.object(w, '_poll_torrents', lambda: None), \
+                mock.patch.object(w, 'run', lambda argv, *a, **k: ran.append(argv)), \
+                mock.patch.object(w, 'toast', lambda text, *a, **k: toasts.append(text)), \
+                patch_gui('cli_json', lambda argv, *a, **k: asked.append(argv)), \
+                mock.patch.object(nx.win_downloads, 'has', lambda name: True):
+            w._request_install(dict(game))
+            self.assertEqual(started, [(['--store-install', 'epic:Kestrel', '--yes', '--log',
+                                         '--defer-steam'], 'Kestrel Run', 'epic-Kestrel')])
+            self.assertEqual((ran, asked), ([], []))        # no versions to ask about
+            third = {**game, 'epic': {**game['epic'], 'third_party': 'Origin'}}
+            w._request_install(third)
+            self.assertEqual(len(started), 1)
+            self.assertEqual(ran, [])
+            self.assertIn("Install Kestrel Run in the EA app", toasts[-1])
 
     def test_store_install_polls_without_repacks_and_shows_its_card(self):
         # Repack features off: a store install still gets its card on
@@ -10890,16 +11060,49 @@ class EventSync(unittest.TestCase):
         with mock.patch.object(w.restyler, 'restyle') as restyle, \
                 mock.patch.object(w.prefs, 'save') as save, \
                 mock.patch.object(w, 'set_appearance') as set_ap:
-            w.set_event_knobs('showtime-test', {'background_strength': 'full', 'logo': 'seal',
+            w.set_event_knobs('showtime-test', {'background_strength': 'full', 'logo': 'default',
                                                 'confetti': True, 'jp_accents': 'x'})
         restyle.assert_not_called()
         set_ap.assert_not_called()
         save.assert_called_once()
         saved = w.prefs.events['by_key']['showtime-test']['knobs']
-        self.assertEqual(saved, {'background_strength': 'full', 'logo': 'seal'})   # valid only
+        self.assertEqual(saved, {'background_strength': 'full', 'logo': 'default'})   # valid only
         self.assertEqual(self.theme.EVENT['knobs']['background_strength'], 'full')
-        self.assertEqual(self.theme.EVENT['knobs']['logo'], 'seal')
+        self.assertEqual(self.theme.EVENT['knobs']['logo'], 'default')
         self.assertIs(self.theme.EVENT['knobs']['jp_accents'], True)               # event's own
+
+    def test_theatre_strength_row_follows_the_background_step(self):
+        """Background strength is greyed unless the background is a texture: a
+        step on the sheet re-enables it in place (same row object, no rebuild)."""
+        w = self.win
+        self.wear('poster-test')
+        w.set_theatre(True)
+        w.theatre_settings.events_cat = self.cat
+        w.open_theatre_settings()
+        rows = w.theatre_settings.rows_by_key
+        strength = rows['event.background_strength']
+        self.assertEqual(self.theme.EVENT['knobs']['background'], 'grain')
+        self.assertTrue(strength.isEnabled())
+        w._theatre_setting('event.background', 'none')
+        self.assertIs(rows['event.background_strength'], strength)
+        self.assertFalse(strength.isEnabled())
+        w._theatre_setting('event.background', 'grain')
+        self.assertIs(rows['event.background_strength'], strength)
+        self.assertTrue(strength.isEnabled())
+
+    def test_ticket_buttons_follow_the_knob_live(self):
+        from nexus.gui.ticket import TicketButton
+        w = self.win
+        self.wear('poster-test')
+        tb = TicketButton("Play", game=lambda: {'playing': False})
+        tb.setParent(w)
+        self.assertEqual(tb.accessibleName(), "Play" if self.theme.EVENT['knobs'].get(
+            'play_ticket') else "")
+        w.set_event_knobs('showtime-test', {'play_ticket': False})
+        self.assertEqual(tb.accessibleName(), "")
+        self.assertFalse(tb._clock.isActive())
+        w.set_event_knobs('showtime-test', {'play_ticket': True})
+        self.assertEqual(tb.accessibleName(), "Play")
 
 
 class MotionPlay(unittest.TestCase):

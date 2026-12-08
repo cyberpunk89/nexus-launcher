@@ -69,6 +69,80 @@ class EpicSource(unittest.TestCase):
                              Path('C:\\ProgramData', 'Epic', 'EpicGamesLauncher', 'Data', 'Manifests'))
 
 
+class EglAdopt(unittest.TestCase):
+    """The Epic Games Launcher's own installs (w-234): its *.item manifests,
+    cross-checked with LauncherInstalled.dat."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix='nexus-egl-'))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.manifests = self.tmp / 'Manifests'
+        self.manifests.mkdir()
+        self.dat = self.tmp / 'LauncherInstalled.dat'
+        self.listed = []
+
+    def item(self, app='Kestrel', *, listed=True, exe='Bin/Kestrel.exe', **kw):
+        import json
+        folder = self.tmp / 'Epic Games' / app
+        if exe:
+            (folder / exe).parent.mkdir(parents=True, exist_ok=True)
+            (folder / exe).write_bytes(b'MZ')
+        rec = {'FormatVersion': 0, 'bIsIncompleteInstall': False, 'DisplayName': f'{app} Run',
+               'InstallLocation': str(folder), 'LaunchExecutable': exe,
+               'LaunchCommand': '-fast -x "a b"', 'AppName': app, 'MainGameAppName': app,
+               'AppVersionString': '1.2.3', 'CatalogNamespace': 'ns' + app,
+               'CatalogItemId': 'item' + app, **kw}
+        (self.manifests / f'{app}.item').write_text(json.dumps(rec))
+        if listed:
+            self.listed.append({'InstallLocation': str(folder), 'AppName': app,
+                                'AppVersion': '1.2.3'})
+        self.dat.write_text(json.dumps({'InstallationList': self.listed}))
+        return folder
+
+    def find(self):
+        return epic.egl_installs(self.manifests, self.dat)
+
+    def test_finder_reads_items_and_dat(self):
+        folder = self.item()
+        found, listed = self.find()
+        [f] = found
+        self.assertEqual((f.app, f.title, f.build, f.by), ('Kestrel', 'Kestrel Run', '1.2.3', 'egl'))
+        self.assertEqual((f.exe, f.install_dir), (folder / 'Bin/Kestrel.exe', folder))
+        self.assertEqual(f.args, ('-fast', '-x', 'a b'))
+        self.assertEqual((f.prefix, f.proton), (None, None))
+        self.assertEqual(listed, {'Kestrel'})
+
+    def test_incomplete_or_unlisted_skipped(self):
+        self.item('Good')
+        self.item('Half', bIsIncompleteInstall=True)
+        self.item('Dlc', MainGameAppName='Good')
+        self.item('Stale', listed=False)                    # a leftover manifest
+        self.item('Gone', exe='')
+        self.item('Out', exe='../../escape.exe')
+        (self.manifests / 'broken.item').write_text('{ nope')
+        found, listed = self.find()
+        self.assertEqual([f.app for f in found], ['Good'])
+        self.assertIn('Half', listed)                       # listed: not forgotten while unfinished
+        self.assertNotIn('Stale', listed)
+
+    def test_empty_main_game_name_is_the_game_and_odd_ids_make_no_launcher_url(self):
+        self.item('Solo', MainGameAppName='')
+        self.assertEqual([f.app for f in self.find()[0]], ['Solo'])
+        ok = epic._install_url('T', 'nsa', 'itemb', 'App', True)
+        self.assertTrue(ok.startswith('com.epicgames.launcher://apps/nsa%3Aitemb%3AApp'))
+        for ns, item in (('a b', 'x'), ('a%3Ab', 'x'), ('x', 'i?j'), ('\u00e9', 'x'), ('', 'x')):
+            self.assertTrue(epic._install_url('T', ns, item, 'App', True)
+                            .startswith('https://store.epicgames.com/'), (ns, item))
+
+    def test_cannot_tell_without_the_launcher_or_the_dat(self):
+        self.item()
+        self.assertIsNone(epic.egl_installs(self.tmp / 'nope', self.dat))
+        self.dat.unlink()
+        self.assertIsNone(self.find())
+        self.dat.write_text('[1]')
+        self.assertIsNone(self.find())
+
+
 class Hook(unittest.TestCase):
     def test_only_available_sources_count(self):
         here, gone = epic.Epic(FIXTURES / 'normal' / 'Manifests'), epic.Epic(FIXTURES / 'missing')

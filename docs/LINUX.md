@@ -269,10 +269,12 @@ window (or at a big Size) the page tabs fold into **More** first, then the label
     collection. Kept in `~/.config/nexus/library.json`.
   - **Installed · Not installed · Everything** — the rest of your library too: Steam games
     you own (from [Game-db](#game-db-integration)'s cached library — Steam keeps no readable
-    ownership list), your Epic / GOG / Amazon games (from Heroic's store caches) and your GOG
-    games when you [sign in to GOG](#gog-optional-no-heroic-needed). They show
+    ownership list), your Epic / GOG / Amazon games (from Heroic's store caches) and the GOG and
+    Epic games you own when you [sign in to GOG](#gog-optional-no-heroic-needed) or
+    [Epic](#epic-games-optional-no-heroic-needed). They show
     greyed art with a download mark; **Install** opens Steam's install dialog (or Heroic's
-    "install it?" prompt) and Nexus follows the download (*Installing 42%* on the tile and the
+    "install it?" prompt), or for a GOG or Epic game you own installs it from the store itself
+    ([see below](#installing-from-gog-and-epic)), and Nexus follows the download (*Installing 42%* on the tile and the
     game page) and says when it's ready. Home, featured games and Storage stay about installed
     games; a Smart shelf with the *Owned, not installed* rule lists them on Home. Off in Settings if you don't
     want them.
@@ -311,6 +313,8 @@ window (or at a big Size) the page tabs fold into **More** first, then the label
   - **Health** — the doctor as a checklist with fix buttons, including a **Performance** group
     (sched-ext scheduler, power profile, `vm.max_map_count`, open-file limit, ntsync, gaming
     tools, hybrid GPUs) that suggests commands to copy — Nexus never changes system settings.
+    It also checks for `innoextract` (optional: it unpacks GOG installers without running them
+    in Wine; 1.10 or newer also reads other installers) and names the package to install.
 - **The game page** also shows the Steam store's blurb, genres, review summary, Metacritic,
   **how long to beat** (HowLongToBeat, for every game — Game-db's figure when it has one),
   screenshots, trailers that play inside the window (Esc closes; needs
@@ -346,7 +350,12 @@ window (or at a big Size) the page tabs fold into **More** first, then the label
   Steam, Game-db, copy). The Deals tab's badge counts games on sale, and the details panel's
   progress strip shows a Game-db line for any game it knows (wishlist price, how far through you are). Up to 200 cards show at once; the line above them says how many
   matched, and search or the filters reach the rest. A refresh that fails keeps what is on
-  screen and says why in the banner.
+  screen and says why in the banner. **Get it** on a deal card finds the game's FitGirl
+  download, sends it to your torrent client and installs it when it's done; when the match is
+  only a guess, there's no torrent client or the drive is short, it asks first. If the drive
+  is short, **Make room…** (also on Downloads, a failed card and the Install page) lists the
+  games to remove, least recently played first, backs up their saves, and offers to carry on
+  once the space is free. Free cards and deals with no FitGirl download have no Get it.
 - **Artwork** — *Change artwork…* (game menu, details panel) opens a page of SteamGridDB
   images for that game — cover, banner, hero, logo, icon — for **any** game, Steam and
   Heroic included. Pick one and it's used everywhere (and on a repack's Steam shortcut);
@@ -360,7 +369,16 @@ window (or at a big Size) the page tabs fold into **More** first, then the label
   dark scrim), a **Size** (90–150 %: type and spacing everywhere, Theatre on top of its own),
   an accent colour (presets or any hex), the gradient partner for buttons and highlights (or
   solid), background glow (off / subtle / vivid, optionally tinted by the featured game's
-  art) and corner roundness. Applied live and saved with the rest of `library.json`.
+  art) and corner roundness, and a **Motion** setting (Full / Reduced / Off: Reduced keeps the
+  fades and drops slides and glides, Off snaps everything; `NEXUS_NO_MOTION=1` still wins).
+  Applied live and saved with the rest of `library.json`.
+- **Special events** (Settings, right after Look and feel) — limited-time looks: Festive and
+  Frost every December into early January. The page lists what is on now, coming and past. An
+  event that is on is offered once as a toast; **Try it** wears the look until it ends, then
+  your own look comes back (*Use this look* keeps a past one). Each event has a **Customise**
+  panel with only what that event offers (background, cover screen, Home widget, Theatre
+  background and so on), also under *Customise ›* by its swatch in Looks and in Theatre's
+  settings.
 - When Steam must be closed (it rewrites its files on exit), a banner waits and carries on by
   itself once Steam quits. Installs never wait for it: the game installs straight away and
   only its Steam shortcut waits (then **Start Steam**).
@@ -465,7 +483,7 @@ toast; View jumps to the game or the row.
 The **Discover** tab has shelves of news for your games, sales from your Game-db wishlist,
 coming-soon games and the latest news. A opens a story in a reader (LB/RB step through the
 shelf, X opens the article in the browser or copies its link) or a deal's options (open in
-Steam, grab the FitGirl repack, show the game). Without Game-db a card says so and X hides it.
+Steam, **Get it**, show the game). Without Game-db a card says so and X hides it.
 
 **Theatre search** (Y, or the search button by the clock) is full screen: the query, an
 on-screen keyboard driven with the D-pad (A types, X deletes, Y adds a space, B closes) and
@@ -670,24 +688,87 @@ Windows, with or without Heroic.
 2. Copy that whole address (or just the code after `code=`) into **Code from GOG** and press
    **Connect**. Nexus then reads your games (**Sync now** does it again).
 
-- From a terminal: `nexus-cli --gog-sign-in-url` prints the sign-in page;
-  `nexus-cli --gog-sign-in` then reads the address (or code) from stdin, with a prompt that
+- From a terminal: `nexus-cli --store-sign-in-url gog` prints the sign-in page;
+  `nexus-cli --store-sign-in gog` then reads the address (or code) from stdin, with a prompt that
   doesn't echo. The code is never a command-line argument, so it can't show up in a
-  process list or a log. `--gog-sync` reads the owned games, `--gog-status` says whether
-  you're signed in, how many games and when they were read (files only, no request), and
-  `--gog-sign-out` forgets the sign-in and the list. All take `--json`.
+  process list or a log. `--store-sync gog` reads the owned games, `--store-status gog` says
+  whether you're signed in, how many games and when they were read (files only, no request), and
+  `--store-sign-out gog` forgets the sign-in and the list. All take `--json`.
+- The same commands for any store Nexus signs in to take the store's name: `--store-sign-in-url gog`,
+  `--store-sign-in gog` (code on stdin), `--store-sync gog`, `--store-status gog` and
+  `--store-sign-out gog`. `epic` takes the
+  same five (`--store-sign-in epic` and so on).
 - The tokens live in `~/.config/nexus/gog/token.json` (0600, folder 0700), not in
   `config.toml`, so `--export-settings` leaves them out. They're renewed shortly before they
   expire; when GOG refuses them, the GOG row and Health say *Sign in to GOG again*. The owned
   list is `~/.cache/nexus/gog/owned.json` (0600).
 - Nexus signs in as GOG Galaxy does (Galaxy's public client id, the same one gogdl and
   minigalaxy use); GOG has no keys for other apps.
-- The owned games show with **Show games you own but haven't installed**. A game Heroic also
-  lists shows once, as Heroic's (Heroic can install it). **Install** on a GOG-only game opens
-  GOG Galaxy at it when Galaxy is installed (Windows), else its gog.com page.
+- The owned games show with **Show games you own but haven't installed**. **Install** on one
+  installs it from GOG itself ([below](#installing-from-gog-and-epic)); with Galaxy installed
+  (Windows) opening it there is the second action. A game installed through Nexus shows once,
+  as that copy; otherwise a game Heroic also lists shows as Heroic's.
 - On Windows, games GOG Galaxy or a GOG offline installer put on the PC are read from the
-  registry and start through their own exe (`nexus-cli --launch gog-<id>`). On Linux, Heroic
-  keeps GOG's installed games.
+  registry and start through their own exe (`nexus-cli --launch gog-<id>`). On Linux, games
+  Heroic installed stay Heroic's.
+
+## Epic Games (optional, no Heroic needed)
+
+Nexus can also sign in to Epic itself and show the games your Epic account owns, on Linux and
+Windows, with or without Heroic. It uses the same sign-in method as Heroic and legendary;
+Epic doesn't support it officially.
+
+1. **Settings → Accounts and keys → Epic Games → Open Epic Games sign-in**: sign in on Epic's
+   page. It ends on a page of text that holds an `authorizationCode`.
+2. Copy that whole page (or just the code) into **Code from Epic** and press **Connect**.
+   Nexus then reads your games (**Sync now** does it again).
+
+- From a terminal: `nexus-cli --store-sign-in-url epic` prints the sign-in page;
+  `nexus-cli --store-sign-in epic` reads the page (or code) from stdin, never from an
+  argument; `--store-sync epic`, `--store-status epic` (files only, no request) and
+  `--store-sign-out epic` do the rest. All take `--json`.
+- The tokens live in `~/.config/nexus/epic/token.json` (0600) and the owned list in
+  `~/.cache/nexus/epic/owned.json` (0600). The game details Epic's catalog gives (title,
+  art) are cached per game in `~/.cache/nexus/epic/catalog/`, so a later sync only asks about
+  new games.
+- Nexus signs in as Epic's own launcher does (its public client id, the one every third-party
+  Epic client uses). If Epic ever rotates it, `[epic] client_id`, `client_secret`,
+  `user_agent` and `label` in `config.toml` override the built-in values. Nexus asks no
+  server but Epic's own.
+- DLC and mod kits are left out. A game Heroic or the Epic Games Launcher also has shows once,
+  as the installed copy; otherwise Epic's own row wins over Heroic's.
+- **Accounts hub:** **Settings → Accounts and keys** opens on cards, one per account (GOG, Epic
+  Games, Steam, Game-db, SteamGridDB) with its logo, a state (Linked, Needs you, Not linked)
+  and one action; a card opens that account's own page with the rows above.
+
+## Installing from GOG and Epic
+
+With a store signed in, **Install** on a game you own downloads it from that store's own
+servers: no Heroic, Galaxy or Epic Games Launcher, and Nexus never fetches games you don't own.
+It checks the disk first, installs under Proton (own prefix, launcher script,
+Steam shortcut, app-menu entry, artwork) and shows one Downloads card from download to Play.
+A cut download resumes where it stopped. A third-party game Epic only hands to another launcher
+(EA app, Ubisoft Connect) isn't offered.
+
+- **Native GOG builds:** a GOG game with a Linux installer installs from that and runs with no
+  Wine or Proton. Settings → Installing → *Prefer Linux versions of GOG games* (on by default)
+  decides; when the Windows build is strictly newer, Nexus asks.
+- **Verify and repair files** (game page → Manage) checks every file and fetches again only the
+  damaged or missing ones. **Update to X** appears when the store has a newer build; only the
+  changed parts are fetched, a btrfs snapshot is taken first, and a killed update resumes.
+- **Play** on Epic signs in for you each time. A game that allows it starts offline when Epic
+  can't be reached; otherwise Nexus says to sign in again. Its Steam shortcut and app-menu entry
+  start the game through `nexus-cli --launch`, so the sign-in still happens.
+- **Heroic-installed Epic games** are picked up when you sync Epic (Nexus links Heroic's prefix
+  when it has the same Proton build). They show as *Kept up to date by Heroic*, Verify and Move
+  are hidden, and removing one from Nexus only forgets it: Heroic's files are never deleted.
+  On Windows the Epic Games Launcher's installed games are picked up the same way.
+- **Privacy:** a game's own logs (a Proton log, a crash dump) may contain a one-time Epic
+  sign-in code. Don't share them, in a bug report for instance, without checking. Nexus's own
+  logs and launch script never hold the code, and with `PROTON_LOG` on it asks for none.
+- From a terminal: `nexus-cli --store-install gog:<id>` or `epic:<app>` (`--dry-run` shows the
+  size and free space and creates nothing; `--yes` skips the question), `--store-update` and
+  `--store-verify` with the same `store:id`. All take `--json`.
 
 ## Finding a repack to install
 
@@ -1007,8 +1088,12 @@ the rare game that needs one. `--doctor` flags any prefix still carrying a winet
   Clean up. It refuses while the game runs (and while Steam runs, for a game in Steam).
 - **Any Windows game** (Install page → *Not a repack?* → *From an installer* / *From a game folder*;
   `nexus-cli --import <path> [--name …]`). A GOG-style offline installer runs in the game's own
-  prefix — silently when it's an Inno Setup one, like repacks — or a folder that already holds
-  the game is copied in. It gets the same launch.sh / Steam / Heroic / app-menu treatment as a
+  prefix — silently when it's an Inno Setup, NSIS or MSI one — or a folder that already holds
+  the game is copied in. A GOG installer that keeps its data in `-1.bin` files is refused until
+  they sit beside it, and the small GOG Galaxy downloader is refused with a pointer to the offline
+  installer. With **Settings → Installing → Unpack GOG installers without running them** on
+  (needs `innoextract`; Health checks it) a GOG installer is unpacked instead of run in Wine,
+  and falls back to running it if that fails. It gets the same launch.sh / Steam / Heroic / app-menu treatment as a
   repack and can be uninstalled; the FitGirl-only steps (MD5 check, repack safety look, update
   feed) leave it alone.
 - **Snapshots — undo an update** (btrfs only; game page → Manage → *Game and files*). New installs on a btrfs
@@ -1165,6 +1250,16 @@ list. Flags whose help says *Internal* are the app's own plumbing and may change
 | `--pause SLUG`, `--resume SLUG` | Freeze and thaw a running repack (everything in its prefix) |
 | `--stop SLUG` | Quit a running game: a repack (everything in its prefix), a Steam game (the processes under Steam's reaper for exactly that AppId) or a Heroic game (by its install folder). Asks it to close, ends what's left after 10 s; exits 1 if it isn't running. Theatre's *Quit game* runs this |
 
+**GOG and Epic** (the sign-in flags are explained [above](#gog-optional-no-heroic-needed)):
+
+| Flag | Does |
+|---|---|
+| `--store-sign-in-url STORE`, `--store-sign-in STORE`, `--store-sync STORE`, `--store-status STORE`, `--store-sign-out STORE` | Sign in to `gog` or `epic` (code on stdin), read the games you own, say where the sign-in stands, forget it |
+| `--store-install STORE:ID [--platform auto\|linux\|windows] [--dry-run]` | Install a game you own from its store (`gog:<id>`, `epic:<app>`). `--platform` picks the GOG build (default `auto` follows *Prefer Linux versions*) |
+| `--store-update STORE:ID` | Bring an installed store game to the newest build, fetching only what changed |
+| `--store-verify STORE:ID` | Check the game's files and fetch again the damaged or missing ones |
+| `--library --owned --every-copy` | Internal: keep a game you own in several stores as one row per copy (the window's duplicate setting) |
+
 **Tips and protongen:**
 
 | Flag | Does |
@@ -1183,6 +1278,7 @@ list. Flags whose help says *Internal* are the app's own plumbing and may change
 | `--repack-catalogue [--json]` | List the repacks in the local catalogue (from the last `--repack-index`), one row per game with its newest post, marked when you wishlist, own or run it |
 | `--repack-grab SLUG [--auto-install]` | Send a repack's magnet link to your torrent client, and install it when done |
 | `--torrents --all` | Every torrent in the client, not only the ones Nexus added |
+| `--no-client` | Internal: with `--torrents --all`, only the store installs, without asking the torrent client |
 | `--torrent-pause HASH…`, `--torrent-resume HASH…` | Pause / resume torrents |
 | `--torrent-auto-install HASH on\|off` | Turn "install when it finishes" on or off for a download Nexus added (the Install page's "Installs when done" toggle) |
 | `--torrent-remove HASH… [--delete-data]` | Remove torrents, and with `--delete-data` their files |

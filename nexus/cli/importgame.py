@@ -252,6 +252,20 @@ def cmd_add_exe(args, install_base: Path) -> None:
         print(f"Error: {exe} isn't inside a Wine prefix (no drive_c above it); add it "
               f"without --in-prefix.", file=sys.stderr)
         sys.exit(1)
+    add_in_place(args, exe, display_name, slug, install_base, theirs=theirs,
+                 extra={'local': True, 'import_source': str(exe), 'added_exe': True})
+
+
+def add_in_place(args, exe: Path, display_name: str, slug: str, install_base: Path, *,
+                 theirs: 'Path | None' = None, proton: 'Path | None' = None,
+                 extra: 'dict | None' = None) -> dict:
+    """Register the game at `exe` where it is (the caller has checked that
+    <install_base>/<slug> is free): Nexus's own folder holds launch.sh and a
+    prefix, a new one or, with `theirs`, a link to the prefix the game is in
+    (another launcher's), which uninstall unlinks and never deletes. `proton`
+    keeps a Proton build the game already runs with; `extra` goes into the
+    registry entry. -> _finish_install's result."""
+    game_dir = install_base / slug
     wine_prefix = game_dir / 'pfx'
     use_logger(Logger(LOG_DIR / f"{slug}-{datetime.now():%Y%m%d-%H%M%S}.log"
                       if args.log or args.debug else None))
@@ -264,24 +278,31 @@ def cmd_add_exe(args, install_base: Path) -> None:
         # Nexus's own pfx is a link to it, so launch.sh, Steam and Heroic
         # all use that prefix; uninstall removes the link, never the prefix.
         wine_prefix.symlink_to(theirs, target_is_directory=True)
-        log.print(f"  Prefix:      {theirs} (the one it's in; Proton may update it)")
+        version = theirs.parent / 'version'
+        if theirs.name == 'pfx' and version.is_file():
+            # Proton keeps the version it set the prefix up with next to pfx/ (in
+            # the compat folder). Nexus's compat folder is game_dir: with this link
+            # (the same build is pinned) Proton sees an up-to-date prefix instead of
+            # setting it up again; the link goes with the folder, the file stays.
+            (game_dir / 'version').symlink_to(version)
+        log.print(f"  Prefix:      {theirs} (the one it's in; Proton may update that prefix)")
     else:
         log.print(f"  Prefix:      {wine_prefix} (a new one)")
         write_incomplete_marker(game_dir, {'name': display_name, 'slug': slug,
                                            'import': str(exe),
                                            'started': datetime.now().isoformat(timespec='seconds')})
         log.print("\n[1/1] Setting up the prefix...")
-    pfx = prepare_prefix(game_dir, debug=args.debug)
-    runner, proton = pfx.runner, pfx.proton
+    pfx = prepare_prefix(game_dir, debug=args.debug, proton=proton)
     done = _finish_install(args, slug=slug, display_name=display_name, game_dir=game_dir,
                            wine_prefix=wine_prefix, game_exe=exe, install_base=install_base,
-                           runner=runner, proton=proton,
-                           extra={'local': True, 'import_source': str(exe), 'added_exe': True})
+                           runner=pfx.runner, proton=pfx.proton, extra=extra,
+                           pin_proton=proton)
     emit_event('installed', {'slug': slug, 'name': display_name, 'source': str(exe),
                              'repack_trashed': False, 'steam_pending': done['steam_pending']})
     log.section("Done!")
     log.print(f"  {display_name} is in your library. Launch script: {done['launch']}")
     log.close()
+    return done
 
 
 # Siblings, imported last: they import this module too, and every use

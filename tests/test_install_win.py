@@ -99,8 +99,9 @@ class Harness(unittest.TestCase):
         self.quiet.append(quiet)
         return FakeSetup(exe, args, cwd, **self.setup_kw)
 
-    def fake_lnk(self, path, target, args='', workdir=None, icon=None):
-        self.lnks.append({'path': Path(path), 'target': Path(target), 'workdir': workdir})
+    def fake_lnk(self, path, target, args='', workdir=None, icon=None, minimized=False):
+        self.lnks.append({'path': Path(path), 'target': Path(target), 'workdir': workdir,
+                          'args': args, 'minimized': minimized})
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         Path(path).write_bytes(b'lnk')
 
@@ -406,6 +407,48 @@ class StoreApp(Harness):
             self.assertEqual(self.install()[0], 0)
         self.assertIsNone(fi.registry_get('test-game')['appx'])
         self.assertEqual(self.lnks[0]['target'].name, 'TestGame.exe')
+
+class StoreAuth(Harness):
+    """A game that needs its store's sign-in at every start (Epic, w-234): its
+    Start Menu shortcut and Steam shortcut run nexus-cli --launch, the whole
+    command (from source it is python plus the script)."""
+
+    ARGV = [r'C:\Py\python.exe', r'C:\Nexus\nexus\cli\__main__.py']
+
+    def finish(self, store='epic', steam=True):
+        game = self.base / 'kestrel-run'
+        exe = game / 'Game' / 'game.exe'
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b'MZ')
+        args = entry.build_parser().parse_args(
+            [str(self.repack), '--no-artwork'] + ([] if steam else ['--no-steam']))
+        out = io.StringIO()
+        extra = {'local': True, 'store': store, 'store_id': 'Kestrel'}
+        with mock.patch('nexus.paths.cli_command', lambda same_python=False: list(self.ARGV)), \
+                mock.patch.object(IW, 'add_steam_shortcut_native', return_value=7) as add, \
+                contextlib.redirect_stdout(out):
+            IW._finish_install_win(args, slug='kestrel-run', display_name='Kestrel Run',
+                                   game_dir=game, game_exe=exe, install_base=self.base,
+                                   extra=extra)
+        self.addCleanup(self.forget, 'kestrel-run')
+        return exe, add
+
+    def test_start_menu_and_steam_go_through_launch(self):
+        exe, add = self.finish()
+        [lnk] = self.lnks
+        self.assertEqual(str(lnk['target']), self.ARGV[0])
+        self.assertEqual(lnk['args'], f'{self.ARGV[1]} --launch kestrel-run')
+        self.assertTrue(lnk['minimized'])                   # the console it opens stays down
+        self.assertEqual(add.call_args.kwargs['store_auth'], True)
+        self.assertNotIn(str(exe), lnk['args'])
+        self.assertTrue(fi.registry_get('kestrel-run')['has_desktop'])
+
+    def test_a_game_without_store_sign_in_keeps_its_exe(self):
+        exe, add = self.finish(store='gog')
+        [lnk] = self.lnks
+        self.assertEqual((lnk['target'], lnk['args'], lnk['minimized']), (exe, '', False))
+        self.assertFalse(add.call_args.kwargs.get('store_auth'))
+
 
 class WindowsUninstall(Harness):
     """--uninstall of a Windows install: unins000.exe as administrator, then

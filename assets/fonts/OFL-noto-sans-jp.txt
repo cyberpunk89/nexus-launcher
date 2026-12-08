@@ -1,6 +1,6 @@
 © 2014-2021 Adobe (http://www.adobe.com/).
 Noto is a trademark of Google Inc.
-Subset of Noto Sans CJK JP (Noto Sans CJK), renamed "Noto Sans JP Subset" by tools/subset_event_fonts.py. Glyphs: クサスネ・ー
+Subset of Noto Sans CJK JP (Noto Sans CJK), renamed "Noto Sans JP Subset" by tools/subset_event_fonts.py. Glyphs: かきつづらイクサシスタネムョ・ー
 
 -----------------------------------------------------------
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007

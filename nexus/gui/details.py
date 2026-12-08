@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QFileDial
     QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from nexus import categories, facts, gamedb
+from nexus.sources import launcher_name
 from nexus.features import has
 
 from .common import alive, HOME, MAX_NOTE
@@ -1822,6 +1823,8 @@ class DetailsPanel(QFrame):
                ("Playing now", 'success') if g.get('playing') else ('', None),
                ("Starting…", 'accent') if g.get('launching') and not g.get('playing')
                else ('', None)]
+        if g.get('managed_by'):
+            out.append((f"Kept up to date by {launcher_name(g['managed_by'])}", None))
         if g.get('repack_online') and not g.get('repack_update'):
             out.append(("Update posted", 'warning'))
         elif g.get('update_pending'):
@@ -2331,7 +2334,11 @@ class DetailsPanel(QFrame):
 
     def ask_uninstall(self):
         name = self.game.get('display_name', self.slug)
+        kept = self.game.get('managed_by')
         self.confirm_text.setText(
+            f"Remove {name} from Nexus? {launcher_name(kept)} keeps the game and its files; "
+            f"this takes it out of Steam and the app menu, and Nexus won't add it again."
+            if kept else
             f"Uninstall {name}? This deletes its install folder and removes it from Steam, "
             f"Heroic and the app menu. Logs are kept.")
         self.confirm_snaps.setChecked(False)

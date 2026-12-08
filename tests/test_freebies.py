@@ -250,7 +250,7 @@ class Cli(unittest.TestCase):
     def run_cli(self, *argv, rows=None):
         from nexus import cli
         out = io.StringIO()
-        with mock.patch.object(freebies, '_fetch', return_value=rows or [raw()]) as f, \
+        with mock.patch.object(freebies, '_fetch', return_value=rows or [raw(end='2099-12-31 00:00:00')]) as f, \
                 mock.patch.object(sys, 'argv', ['nexus-cli', *argv]), \
                 mock.patch.object(sys, 'stdout', out):
             try:

@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import QHBoxLayout, QPushButton, QWidget
 from nexus import freebies
 
 from .fmt import fmt_ago
-from .theme import FS, P, SP
+from .theme import SP
 
 EMPTY = "No free games on your services right now"
 SIDE = ('deals', 'upcoming', 'backlog')          # the sections that need Game-db
@@ -189,8 +189,7 @@ class FreeMixin:
             self.summary.setText(f"{len(items)} free game{'s' if len(items) != 1 else ''} to "
                                  f"claim on your services" if items else "")
         for store, games in freebies.by_store(items, self._services):
-            h = label(f"{freebies.LABEL[store]} · {len(games)}", "SectionTitle")
-            h.setStyleSheet(f"color: {P['text']}; font-size: {FS['base']}px; font-weight: 600;")
+            h = label(f"{freebies.LABEL[store]} · {len(games)}", "StoreHeading")
             self.list.addWidget(h)
             grid = self._host(f'free:{store}')
             for g in games:

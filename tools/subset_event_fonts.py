@@ -7,14 +7,19 @@ Nexus itself never imports it).
   so it is never mistaken for an installed Noto face. Written to
   assets/fonts/noto-sans-jp-subset.ttf with OFL-noto-sans-jp.txt beside it
   (the OFL 1.1 text and the font's own copyright line).
-- Oswald (OFL 1.1), when given with --oswald: subset to Latin (Basic Latin,
-  Latin-1, general punctuation), all its weights kept, written to
-  assets/fonts/oswald.ttf with OFL-oswald.txt. Not bundled until the user
-  has fetched it; theme.load_event_fonts falls back to Lexend meanwhile.
+- A Latin display face (OFL 1.1), given with --latin TTF STEM: subset to
+  Latin (Basic Latin, Latin-1, general punctuation), all its weights kept,
+  written to assets/fonts/<STEM>.ttf with OFL-<STEM>.txt. An event file
+  names it with `font = "<STEM>"` (w-238: Vespers' grenze-gotisch).
+  `--oswald TTF` is `--latin TTF oswald`, the default display face (w-225);
+  theme.load_event_fonts falls back to the UI face while it is missing.
+  --no-jp leaves the Japanese subset as it is.
 
     python tools/subset_event_fonts.py
     python tools/subset_event_fonts.py --source /path/NotoSansCJK-Regular.ttc
-    python tools/subset_event_fonts.py --oswald /path/Oswald[wght].ttf
+    python tools/subset_event_fonts.py --no-jp --oswald /path/Oswald[wght].ttf
+    python tools/subset_event_fonts.py --no-jp --weight 700 \
+        --latin /path/GrenzeGotisch[wght].ttf grenze-gotisch
 
 Run it again after an event file gains Japanese text (tests check the name's
 glyphs; the event's own strings are the author's to check).
@@ -23,6 +28,7 @@ glyphs; the event's own strings are the author's to check).
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 import tomllib
 from pathlib import Path
@@ -200,11 +206,15 @@ def _rename(font, family: str):
             rec.string = f"{ps};subset"
 
 
-def _subset(source: Path, index: int, unicodes, out: Path, rename: str | None = None) -> str:
+def _subset(source: Path, index: int, unicodes, out: Path, rename: str | None = None,
+            weight: int | None = None) -> str:
     from fontTools import subset
     from fontTools.ttLib import TTFont
     font = TTFont(str(source), fontNumber=index, lazy=False)
     notice = _copyright(font)
+    if weight and 'fvar' in font:               # one static weight: half the size
+        from fontTools.varLib import instancer
+        font = instancer.instantiateVariableFont(font, {'wght': weight}, updateFontNames=True)
     opts = subset.Options()
     opts.layout_features = ['*']
     opts.name_IDs = ['*']
@@ -234,21 +244,41 @@ def main(argv=None):
     ap.add_argument('--source', type=Path, default=SOURCE,
                     help=f"Noto Sans CJK (.ttc or .otf; default {SOURCE})")
     ap.add_argument('--events', type=Path, default=EVENTS, help="the event files' folder")
-    ap.add_argument('--oswald', type=Path, help="Oswald's .ttf (variable or one weight)")
+    ap.add_argument('--oswald', type=Path, help="Oswald's .ttf: --latin TTF oswald")
+    ap.add_argument('--latin', nargs=2, action='append', default=[], metavar=('TTF', 'STEM'),
+                    help="a Latin display face (variable or one weight) as assets/fonts/STEM.ttf")
+    ap.add_argument('--no-jp', action='store_true', help="leave the Japanese subset alone")
+    ap.add_argument('--weight', type=int, help="--latin: keep this one weight of a variable face")
     a = ap.parse_args(argv)
-    chars = glyphs(sorted(a.events.glob('*.toml')))
-    idx = _font_index(a.source, JP_FACE)
-    notice = _subset(a.source, idx, {ord(c) for c in chars}, JP_OUT, rename=JP_NAME)
-    _licence(FONT_DIR / 'OFL-noto-sans-jp.txt', notice,
-             f"Subset of {JP_FACE} (Noto Sans CJK), renamed \"{JP_NAME}\" by "
-             f"tools/subset_event_fonts.py. Glyphs: {''.join(sorted(chars))}")
-    print(f"{JP_OUT.relative_to(ROOT)}: {len(chars)} characters, "
-          f"{JP_OUT.stat().st_size / 1024:.1f} KB")
+    if not a.no_jp:
+        chars = glyphs(sorted(a.events.glob('*.toml')))
+        idx = _font_index(a.source, JP_FACE)
+        notice = _subset(a.source, idx, {ord(c) for c in chars}, JP_OUT, rename=JP_NAME)
+        _licence(FONT_DIR / 'OFL-noto-sans-jp.txt', notice,
+                 f"Subset of {JP_FACE} (Noto Sans CJK), renamed \"{JP_NAME}\" by "
+                 f"tools/subset_event_fonts.py. Glyphs: {''.join(sorted(chars))}")
+        print(f"{JP_OUT.relative_to(ROOT)}: {len(chars)} characters, "
+              f"{JP_OUT.stat().st_size / 1024:.1f} KB")
+    latin = [(Path(t), stem) for t, stem in a.latin]
     if a.oswald:
-        notice = _subset(a.oswald, 0, set(LATIN), OSWALD_OUT)
-        _licence(FONT_DIR / 'OFL-oswald.txt', notice,
-                 "Latin subset of Oswald by tools/subset_event_fonts.py.")
-        print(f"{OSWALD_OUT.relative_to(ROOT)}: {OSWALD_OUT.stat().st_size / 1024:.1f} KB")
+        latin.insert(0, (a.oswald, 'oswald'))
+    for ttf, stem in latin:
+        latin_face(ttf, stem, weight=a.weight if stem != 'oswald' else None)
+
+
+def latin_face(ttf: Path, stem: str, font_dir: Path = FONT_DIR, weight: int | None = None) -> Path:
+    """`ttf` cut to LATIN as font_dir/<stem>.ttf, with OFL-<stem>.txt;
+    `weight` keeps that one weight of a variable face."""
+    if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,31}', stem):
+        raise SystemExit(f"{stem!r}: the stem is [a-z0-9-] (an event's `font`)")
+    out = font_dir / f"{stem}.ttf"
+    notice = _subset(ttf, 0, set(LATIN), out, weight=weight)
+    one = f", weight {weight} only" if weight else ""
+    _licence(font_dir / f"OFL-{stem}.txt", notice,
+             f"Latin subset of {Path(ttf).name}{one}, by tools/subset_event_fonts.py.")
+    print(f"{out.relative_to(ROOT) if out.is_relative_to(ROOT) else out}: "
+          f"{out.stat().st_size / 1024:.1f} KB")
+    return out
 
 
 if __name__ == '__main__':

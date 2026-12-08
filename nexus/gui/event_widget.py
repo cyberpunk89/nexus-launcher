@@ -3,21 +3,23 @@
 One widget, several layouts. A Layout draws the card's body and says when the
 card has anything to show; the EventWidget picks the layout from the worn
 event's `home_widget` knob ('advent' → the Advent doors, 'countdown' → the
-record sleeve). AdventWidget (advent.py) is the same widget with the advent
+record sleeve, or with `widget_art` 'plaque' the stone plaque, w-238). AdventWidget (advent.py) is the same widget with the advent
 layout pinned, so a saved Home with kind `advent` keeps loading."""
 
 from datetime import date
 
 from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
-from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QRadialGradient
 from PyQt6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from nexus import gamedb
+from nexus.events import MONTHS
 
-from . import home_feed
+from . import effects, home_feed
 from .dashboard import _visible_games
+from .gameinfo import is_installed
 from .insight_widgets import _day, InsightWidget
-from .theme import EVENT, FONTS, G, GRAD, P, scaled, SP
+from .theme import EVENT, event_piece, FONTS, G, GRAD, jp_text, P, R, scaled, SP
 from .ticket import TicketButton
 from .widgets import label, plain_label
 
@@ -63,7 +65,12 @@ class EventWidget(InsightWidget):
         self._lays: dict[str, Layout] = {}
 
     def layout_key(self, hub) -> str | None:
-        return self.LAYOUT or KNOB_LAYOUT.get(EVENT['knobs'].get('home_widget'))
+        if self.LAYOUT:
+            return self.LAYOUT
+        key = KNOB_LAYOUT.get(EVENT['knobs'].get('home_widget'))
+        if key == 'sleeve' and EVENT['knobs'].get('widget_art') in ('plaque', 'crown'):
+            return EVENT['knobs']['widget_art']  # the countdown on stone or in thorns (w-238)
+        return key
 
     def lay(self, hub) -> Layout | None:
         key = self.layout_key(hub)
@@ -185,7 +192,7 @@ class RecordSleeve(QWidget):
         cx = cx0 + self.out * (cx1 - cx0)
         c = QPointF(cx, h / 2)
         pt.setPen(Qt.PenStyle.NoPen)
-        pt.setBrush(QColor('#15131a'))
+        pt.setBrush(QColor(P['bg']))
         pt.drawEllipse(c, d / 2, d / 2)
         pt.setBrush(Qt.BrushStyle.NoBrush)
         for k in (0.86, 0.74, 0.62):
@@ -196,17 +203,17 @@ class RecordSleeve(QWidget):
         pt.drawEllipse(c, d * 0.2, d * 0.2)
         pt.setBrush(accent)
         pt.drawEllipse(c, d * 0.13, d * 0.13)
-        pt.setBrush(QColor('#15131a'))
+        pt.setBrush(QColor(P['bg']))
         pt.drawEllipse(c, d * 0.025, d * 0.025)
         # the sleeve in front
         r = QRectF(1, 1, side, side)
         path = QPainterPath()
-        path.addRoundedRect(r, 4, 4)
+        path.addRoundedRect(r, R['sm'], R['sm'])
         pt.fillPath(path, accent)
         pt.setClipPath(path)
         pt.fillRect(QRectF(1, 1 + side * 0.62, side, side * 0.12), partner)
         pt.setClipping(False)
-        f = QFont(FONTS.display)
+        f = QFont(FONTS.ui)                            # the game's title: always the UI face
         f.setPixelSize(max(9, int(side * 0.115)))
         f.setBold(True)
         pt.setFont(f)
@@ -257,7 +264,7 @@ class SleeveLayout(Layout):
         from .gameinfo import can_quick_play
         g = s['g']
         return (s['ev'].key, s['ev'].game, s['state'], countdown_text(s['ev'].release, s['today']),
-                s['price'], g and (g['slug'], can_quick_play(g)))
+                s['price'], g and (g['slug'], can_quick_play(g)), jp_text('kicker'))
 
     def build(self, hub):
         s = self._state(hub)
@@ -272,11 +279,15 @@ class SleeveLayout(Layout):
         sleeve.set_state(record_out(days if st == 'countdown' else 0), ev.game)
         col = QVBoxLayout()
         col.setSpacing(SP['1_5'])
+        jp = jp_text('kicker')
+        if jp:                          # w-199: the event's Japanese kicker, small, above
+            k = label(jp, "AdventKicker")
+            f = QFont(k.font())
+            f.setFamily(FONTS.jp)
+            k.setFont(f)
+            col.addWidget(k)
         col.addWidget(label("Now showing" if st == 'owned' else "Upcoming show", "AdventKicker"))
-        title = plain_label(ev.game, "DashTitle", wrap=True)
-        f = QFont(title.font())
-        f.setFamily(FONTS.display)
-        title.setFont(f)
+        title = plain_label(ev.game, "DashTitle", wrap=True)     # Nexus's own type: plain text
         col.addWidget(title)
         if st != 'owned':
             col.addWidget(label(countdown_text(ev.release, s['today']), "Muted"))
@@ -314,3 +325,278 @@ class SleeveLayout(Layout):
         page = getattr(hub, 'dealspage', None)
         if url and page is not None:
             page._open(url)
+
+
+# ---- the stone plaque (Vespers, w-238): free-to-play rules (no Qt, no clock) ----
+def free_state(release: date | None, today: date, g: dict | None) -> str:
+    """A free game's CTA: 'play' (installed), 'install' (in the library, not
+    installed), 'steam' (out, not in the library: Install in Steam) or
+    'wishlist' (before the day). No price and no Pre-order, ever."""
+    if g is not None:
+        return 'play' if is_installed(g) else 'install'
+    return 'wishlist' if release is not None and today < release else 'steam'
+
+
+def free_cta(state: str, appid, store_url: str) -> tuple[str, str, str | None]:
+    """(the button's label, the note beside it, the URL it opens or None for
+    the game's own Install / Play)."""
+    if state == 'wishlist':
+        return "Wishlist on Steam", "Opens the store page", store_url
+    if state == 'steam':
+        return "Install in Steam", "Opens Steam", f"steam://install/{int(appid)}"
+    if state == 'install':
+        return "Install", "In your Steam library", None
+    return "Play", "", None
+
+
+def plaque_lines(release: date | None, today: date) -> tuple[str, str, str, str]:
+    """(kicker, the line under the title, the numeral, the word under it):
+    "Coming 11 December", "Free from 11 December", "5", "days" before the
+    day; "Out now", "Free to play", "11", "Dec" from it."""
+    day = f"{release.day} {MONTHS[release.month - 1]}" if release is not None else ''
+    if release is None or today >= release:
+        return ("Out now", "Free to play", str(release.day) if release else "",
+                MONTHS[release.month - 1][:3] if release else "")
+    left = (release - today).days
+    return f"Coming {day}", f"Free from {day}", str(left), "day" if left == 1 else "days"
+
+
+class StonePlaque(QWidget):
+    """A slab of the stone texture with the numeral carved in the event's
+    display face and a drip edge along its lower side. Painted from the
+    bundled masks (effects.mask_tile) in the look's colours; still."""
+
+    DRIP = 0.12                   # the room for drips under the slab, share of the height
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.numeral, self.word = "", ""
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+    def set_text(self, numeral: str, word: str):
+        self.numeral, self.word = numeral, word
+        self.setAccessibleName(f"{numeral} {word}".strip())
+        self.update()
+
+    def numeral_font(self) -> QFont:
+        f = QFont(FONTS.display)
+        f.setPixelSize(max(12, round(self.height() * 0.34)))
+        f.setBold(True)
+        return f
+
+    def paintEvent(self, ev):
+        pt = QPainter(self)
+        pt.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        dh = round(h * self.DRIP)
+        slab = QRectF(0.5, 0.5, w - 1.0, h - dh - 1.0)
+        dpr = max(1.0, self.devicePixelRatioF())
+        # The effects gate (Glow Off, High contrast): a plain slab, no
+        # stone, no hollow, no drips; the numeral stays.
+        deco = event_piece('widget_art', 'plaque')
+        pt.fillRect(slab, QColor(P['bg'] if deco else P['surface']))
+        if deco:
+            stone = effects.mask_tile('stone', int(slab.width()), int(slab.height()), P['text'],
+                                      alpha=0.30, anchor='fill', dpr=dpr)
+            if stone is not None:
+                pt.drawImage(slab.topLeft(), stone)
+            g = QRadialGradient(slab.center(), max(slab.width(), slab.height()) * 0.72)
+            g.setColorAt(0.0, QColor(0, 0, 0, 0))      # a carved hollow: dark at the edges
+            g.setColorAt(1.0, QColor(0, 0, 0, 150))
+            pt.fillRect(slab, g)
+        pt.setPen(QPen(QColor(P['border']), 1))
+        pt.drawRect(slab)
+        f = self.numeral_font()
+        pt.setFont(f)
+        pt.setPen(QColor(P['text']))
+        pt.drawText(QRectF(slab.x(), slab.y() + slab.height() * 0.10, slab.width(),
+                           slab.height() * 0.55), Qt.AlignmentFlag.AlignCenter, self.numeral)
+        wf = QFont(FONTS.display)
+        wf.setPixelSize(max(9, round(h * 0.11)))
+        wf.setBold(True)
+        wf.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 108)
+        pt.setFont(wf)
+        pt.setPen(QColor(P['accent']))
+        pt.drawText(QRectF(slab.x(), slab.y() + slab.height() * 0.66, slab.width(),
+                           slab.height() * 0.24), Qt.AlignmentFlag.AlignCenter, self.word)
+        if deco:
+            line = QColor(effects.blood(P['accent']))
+            pt.fillRect(QRectF(slab.left(), slab.bottom() - 1.5, slab.width(), 2.0), line)
+            # Drawn taller than the room under the slab: the longest drips
+            # run off the widget's edge, so the fringe never reads as beads.
+            edge = effects.mask_tile('drip-edge', int(slab.width()), round(h * 0.2),
+                                     (effects.blood(P['accent']), P['accent']), alpha=0.9,
+                                     anchor='top', dpr=dpr)
+            if edge is not None:
+                pt.drawImage(QPointF(slab.left(), slab.bottom() - 1.0), edge)
+        pt.end()
+
+
+@layout('plaque')
+class PlaqueLayout(SleeveLayout):
+    """The countdown on a stone plaque (widget_art 'plaque'): the days in the
+    event's display face, the game's title in Nexus's own type, and for a
+    free game Wishlist on Steam, Install in Steam, Install or Play."""
+    KEY = 'plaque'
+
+    def _art(self, side: int) -> QWidget:
+        art = StonePlaque()
+        art.setFixedSize(round(side * 0.95), side)
+        return art
+
+    def _mine(self, hub, ev) -> dict | None:
+        """The game in the library (installed or not), not hidden, one copy."""
+        if ev.appid is None:
+            return None
+        return next((g for g in getattr(hub, '_games', ()) if not g.get('hidden')
+                     and not g.get('dup_of') and str(g.get('appid')) == str(ev.appid)), None)
+
+    def _state(self, hub) -> dict | None:
+        s = super()._state(hub)
+        if s is None or not s['ev'].free:
+            return s
+        g = self._mine(hub, s['ev'])
+        return {**s, 'g': g, 'state': free_state(s['ev'].release, s['today'], g), 'price': None}
+
+    def signature(self, hub):
+        s = self._state(hub)
+        if s is None:
+            return None
+        g = s['g']
+        return (self.KEY, s['ev'].key, s['ev'].game, s['state'],
+                plaque_lines(s['ev'].release, s['today']), s['price'],
+                g and (g['slug'], is_installed(g)))
+
+    def build(self, hub):
+        s = self._state(hub)
+        if s is None:
+            return
+        ev = s['ev']
+        kicker, sub, numeral, word = plaque_lines(ev.release, s['today'])
+        wide = self.w.size_ == 'wide'
+        side = scaled(136 if wide else 112)
+        plaque = self._art(side)
+        plaque.set_text(numeral, word)
+        col = QVBoxLayout()
+        col.setSpacing(SP['1'])
+        k = label(kicker, "AdventKicker")
+        kf = QFont(k.font())
+        kf.setCapitalization(QFont.Capitalization.AllUppercase)
+        kf.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 112)
+        k.setFont(kf)
+        col.addWidget(k)
+        title = plain_label(ev.game, "DashTitle", wrap=True)     # Nexus's own type: plain text
+        tf = QFont(title.font())
+        tf.setPixelSize(scaled(18))
+        title.setFont(tf)
+        col.addWidget(title)
+        col.addWidget(label(sub if ev.free else countdown_text(ev.release, s['today']),
+                            "Muted"))
+        col.addSpacing(SP['1_5'])
+        row = QHBoxLayout()
+        row.setSpacing(SP['3'])
+        b, note = self._free_cta(hub, s) if ev.free else (self._cta(hub, s), '')
+        row.addWidget(b, 0)
+        if note:
+            n = label(note, "Muted")
+            row.addWidget(n, 0, Qt.AlignmentFlag.AlignVCenter)
+        row.addStretch()
+        col.addLayout(row)
+        col.addSpacing(round(side * 0.12))                # room for the button's drip
+        col.addStretch()
+        box = QHBoxLayout()
+        box.setSpacing(SP['4'])
+        box.addWidget(plaque, 0, Qt.AlignmentFlag.AlignTop)
+        box.addLayout(col, 1)
+        self.w.body.addLayout(box)
+
+    def _free_cta(self, hub, s) -> tuple[TicketButton, str]:
+        ev, g = s['ev'], s['g']
+        url = _store_url(s['summary'], ev.appid) if ev.appid is not None else ''
+        text, note, target = free_cta(s['state'], ev.appid or 0, url)
+        if s['state'] == 'play':
+            b = TicketButton(text, game=lambda: g)
+            b.clicked.connect(lambda _=False: self.w.play(hub, g))
+        elif s['state'] == 'install':                     # its page, with Install in focus
+            b = TicketButton(text)
+            b.clicked.connect(lambda _=False: hub._open_on_play(g))
+        else:
+            b = TicketButton(text)
+            b.clicked.connect(lambda _=False: self._open(hub, target))
+            if ev.appid is None:
+                b.setEnabled(False)                       # nowhere to send it
+        b.setMinimumHeight(scaled(40))
+        b.setMinimumWidth(scaled(150))
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        return b, note
+
+
+class ThornCrown(QWidget):
+    """The days inside a crown of thorns (widget_art 'crown', R3-Blood B):
+    the bundled crown mask in the overlay tone, the numeral and the word in
+    the event's display face, one drip below. Still. The effects gate (Glow
+    Off, High contrast) leaves the numeral and the word on a plain tile."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.numeral, self.word = "", ""
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+
+    def set_text(self, numeral: str, word: str):
+        self.numeral, self.word = numeral, word
+        self.setAccessibleName(f"{numeral} {word}".strip())
+        self.update()
+
+    def numeral_font(self) -> QFont:
+        f = QFont(FONTS.display)
+        f.setPixelSize(max(12, round(self.width() * 0.30)))
+        f.setBold(True)
+        return f
+
+    def paintEvent(self, ev):
+        pt = QPainter(self)
+        pt.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        dpr = max(1.0, self.devicePixelRatioF())
+        side = min(w, round(h / 1.07))
+        box = QRectF((w - side) / 2, 0, side, side)
+        if event_piece('widget_art', 'crown'):
+            crown = effects.mask_tile('crown', side, side, P['overlay'], anchor='centre',
+                                      dpr=dpr)
+            if crown is not None:
+                pt.drawImage(box.topLeft(), crown)
+            dw, dh = max(4, round(side * 0.075)), max(8, round(side * 0.14))
+            drop = effects.mask_tile('drop', dw, dh, (P['accent'], effects.blood(P['accent'])),
+                                     anchor='fill', dpr=dpr)
+            if drop is not None:
+                pt.drawImage(QPointF(box.center().x() - dw / 2, box.top() + side * 0.84), drop)
+        else:
+            path = QPainterPath()
+            path.addRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), R['sm'], R['sm'])
+            pt.fillPath(path, QColor(P['surface']))
+            pt.setPen(QPen(QColor(P['border']), 1))
+            pt.drawPath(path)
+        pt.setFont(self.numeral_font())
+        pt.setPen(QColor(P['text']))
+        pt.drawText(QRectF(box.x(), box.y() + side * 0.20, side, side * 0.42),
+                    Qt.AlignmentFlag.AlignCenter, self.numeral)
+        wf = QFont(FONTS.display)
+        wf.setPixelSize(max(9, round(side * 0.115)))
+        wf.setBold(True)
+        pt.setFont(wf)
+        pt.setPen(QColor(P['accent']))
+        pt.drawText(QRectF(box.x(), box.y() + side * 0.62, side, side * 0.16),
+                    Qt.AlignmentFlag.AlignCenter, self.word)
+        pt.end()
+
+
+@layout('crown')
+class CrownLayout(PlaqueLayout):
+    """The countdown inside a crown of thorns (widget_art 'crown'): the same
+    lines and free-to-play button as the plaque, other art."""
+    KEY = 'crown'
+
+    def _art(self, side: int) -> QWidget:
+        art = ThornCrown()
+        art.setFixedSize(side, round(side * 1.07))
+        return art

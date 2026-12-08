@@ -21,7 +21,9 @@ def load_config() -> dict:
            'snapshots_keep': 1, 'repacks': True,
            'report_relay': True, 'report_url': None, 'steam_web_api_key': None,
            'friends_enabled': False, 'friends_steamid': None, 'stats_count': None,
-           'import_steam_log': True, 'ledger': True, 'prefer_native': True}
+           'import_steam_log': True, 'ledger': True, 'prefer_native': True,
+           'epic_client_id': None, 'epic_client_secret': None, 'epic_user_agent': None,
+           'epic_label': None}
 
     try:
         import tomllib
@@ -90,6 +92,11 @@ def load_config() -> dict:
         # [gog] prefer_native: a GOG game with a Linux build installs that one (w-209).
         gg = data.get('gog') if isinstance(data.get('gog'), dict) else {}
         cfg['prefer_native'] = as_bool(gg.get('prefer_native', True))
+        # [epic] client_id / client_secret / user_agent / label: override Epic's launcher
+        # client constants (sources/epic.py) if Epic rotates them; unset: None (w-228).
+        ep = data.get('epic') if isinstance(data.get('epic'), dict) else {}
+        for k in ('client_id', 'client_secret', 'user_agent', 'label'):
+            cfg[f'epic_{k}'] = str(ep.get(k) or '').strip() or None
         rp = data.get('repacks')
         cfg['repacks'] = not isinstance(rp, dict) or rp.get('enabled', True) is not False
         try:

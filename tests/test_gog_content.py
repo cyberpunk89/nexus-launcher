@@ -835,7 +835,10 @@ class Resolve(Content):
     def test_fetcher_is_the_seam_for_the_engine(self):
         chunk = depot.Chunk(KEY, 5, 5)
         get = FakeGet({SECURE: fx('secure_link.json'), FASTLY: b'12345'})
-        self.assertEqual(gc.fetcher('1000002', get=get)(chunk), b'12345')
+        real = gc.Link
+        early = lambda *a, **k: real(*a, now=lambda: EXPIRES - 7200, **k)     # noqa: E731
+        with mock.patch.object(gc, 'Link', early):          # the fixture's link expires in real time
+            self.assertEqual(gc.fetcher('1000002', get=get)(chunk), b'12345')
         self.assertEqual(len(get.urls('secure_link')), 1)
         deps = FakeGet({f'{CONTENT}/open_link': fx('open_link.json'),
                         'https://gog-cdn-fastly.gog.com/content-system/v2/dependencies/store/ab/cd/'

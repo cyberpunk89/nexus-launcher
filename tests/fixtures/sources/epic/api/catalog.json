@@ -1,0 +1,35 @@
+{
+  "itemkestrel": {
+    "id": "itemkestrel", "namespace": "nskestrel", "title": "Kestrel Run",
+    "keyImages": [
+      {"type": "DieselGameBoxTall", "url": "https://cdn1.epicgames.com/nskestrel/tall.jpg"},
+      {"type": "DieselGameBox", "url": "https://cdn1.epicgames.com/nskestrel/wide.jpg"},
+      {"type": "Thumbnail", "url": "http://cdn1.epicgames.com/nskestrel/thumb.jpg"}
+    ],
+    "categories": [{"path": "games"}, {"path": "applications"}],
+    "customAttributes": {
+      "FolderName": {"type": "STRING", "value": "KestrelRun"},
+      "CanRunOffline": {"type": "STRING", "value": "true"},
+      "OwnershipToken": {"type": "STRING", "value": "false"}
+    }
+  },
+  "itemsoundtrack": {
+    "id": "itemsoundtrack", "namespace": "nskestrel", "title": "Kestrel Run Soundtrack",
+    "mainGameItem": {"id": "itemkestrel", "namespace": "nskestrel"},
+    "categories": [{"path": "addons"}], "customAttributes": {}
+  },
+  "itemfoundry": {
+    "id": "itemfoundry", "namespace": "nsfoundry", "title": "Foundry Mod Kit",
+    "categories": [{"path": "mods"}, {"path": "applications"}], "customAttributes": {}
+  },
+  "itemshipyard": {
+    "id": "itemshipyard", "namespace": "nsshipyard", "title": "Shipyard Tycoon",
+    "keyImages": [{"type": "OfferImageTall", "url": "https://cdn1.epicgames.com/nsshipyard/tall.jpg"}],
+    "categories": [{"path": "games"}],
+    "customAttributes": {
+      "ThirdPartyManagedApp": {"type": "STRING", "value": "Origin"},
+      "OwnershipToken": {"type": "STRING", "value": "true"},
+      "CanRunOffline": {"type": "STRING", "value": "false"}
+    }
+  }
+}

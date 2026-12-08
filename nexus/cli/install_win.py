@@ -217,6 +217,7 @@ def _finish_install_win(args, *, slug: str, display_name: str, game_dir: Path, g
     config = load_config()
     prev = registry_get(slug) or {}
     aumid = packaged_app(game_exe)
+    store_auth = needs_store_auth(extra)    # starts through nexus-cli --launch (w-234)
     if aumid:
         log.print(f"  A Store (UWP) app: it starts as its package ({aumid}).")
     artwork = None
@@ -234,12 +235,12 @@ def _finish_install_win(args, *, slug: str, display_name: str, game_dir: Path, g
         exe, opts = steam_target(game_exe, aumid)
         steam_appid = _best_effort("The Steam shortcut", add_steam_shortcut_native,
                                    display_name, slug, exe, game_dir, None, artwork,
-                                   launch_options=opts)
+                                   launch_options=opts, store_auth=store_auth)
 
     desktop_path = None
     if not args.no_desktop and config.get('desktop', True):
         desktop_path = _best_effort("The Start Menu shortcut", write_start_menu_entry,
-                                    display_name, slug, game_exe, aumid)
+                                    display_name, slug, game_exe, aumid, store_auth=store_auth)
 
     unins = sorted(game_dir.glob('unins*.exe'))
     register_game(
@@ -387,6 +388,16 @@ def cmd_add_exe_win(args, exe: Path, install_base: Path) -> None:
         print(f"Error: '{slug}' already exists. Pick another name with --name.",
               file=sys.stderr)
         sys.exit(1)
+    add_in_place_win(args, exe, display_name, slug, install_base,
+                     extra={'import_source': str(exe), 'added_exe': True, 'uninstaller': None})
+
+
+def add_in_place_win(args, exe: Path, display_name: str, slug: str, install_base: Path,
+                     extra: dict) -> dict:
+    """Register the game at `exe` where it is (the caller has settled the
+    slug): its folder is never Nexus's, so removing it from Nexus deletes
+    nothing. `extra` goes into the registry entry (--add-exe's, or an
+    adoption's, cli/adopt.py). -> _finish_install_win's result."""
     use_logger(Logger(LOG_DIR / f"{slug}-{datetime.now():%Y%m%d-%H%M%S}.log"
                       if args.log or args.debug else None))
     log.section("Adding a game")
@@ -395,13 +406,13 @@ def cmd_add_exe_win(args, exe: Path, install_base: Path) -> None:
     log.print(f"  Exe:         {exe} (left where it is)")
     done = _finish_install_win(args, slug=slug, display_name=display_name, game_dir=exe.parent,
                                game_exe=exe, install_base=install_base,
-                               extra={'local': True, 'import_source': str(exe),
-                                      'added_exe': True, 'uninstaller': None})
+                               extra={'local': True, **extra})
     emit_event('installed', {'slug': slug, 'name': display_name, 'source': str(exe),
                              'repack_trashed': False, 'steam_pending': done['steam_pending']})
     log.section("Done!")
     log.print(f"  {display_name} is in your library.  Play: nexus-cli --launch {slug}")
     log.close()
+    return done
 
 
 def packaged_app(exe: Path) -> str | None:
@@ -626,5 +637,6 @@ from .repack import (_install_session, clear_incomplete_marker, exe_candidates, 
 from .sgdb import fetch_artwork  # noqa: E402
 from nexus.installers import identify, silent_args, UNVERIFIED_SILENT  # noqa: E402
 from .steam import add_steam_shortcut_native, steam_is_running  # noqa: E402
+from nexus.sources import needs_store_auth  # noqa: E402
 from .savedata import (backup_manifest_saves, is_manifest_backup, latest_save_backup,
     manifest_save_entry, PRE_RESTORE, restore_manifest_saves)  # noqa: E402

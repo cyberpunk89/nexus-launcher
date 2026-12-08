@@ -228,6 +228,23 @@ class Run(unittest.TestCase):
         self.assertEqual(len(fetch.calls), 2)
         self.assertEqual((self.dest / 'a').read_bytes(), b'12345678')
 
+    def test_a_429_waits_what_the_server_asked_capped_at_a_minute(self):
+        from nexus import net
+        m, blobs = build({'a': b'12345678'})
+        for asked, want in ((7, 7), (500, 60), (None, 0.5)):
+            fails = [net.NetError('slow down', 429, asked)]
+            real = FakeFetch(blobs)
+
+            def fetch(chunk, real=real, fails=fails):
+                if fails:
+                    raise fails.pop()
+                return real(chunk)
+            slept = []
+            with mock.patch.object(depot, '_BACKOFF', 0.5), \
+                    mock.patch.object(depot.time, 'sleep', slept.append):
+                depot.run(depot.plan(m, self.dest / str(asked)), fetch)
+            self.assertEqual(slept, [want])
+
     def test_file_md5_mismatch_drops_part(self):
         m, blobs = build({'a': b'12345678'})
         bad = depot.Manifest('b1', (depot.Entry('a', parts=m.entries[0].parts, size=8,
@@ -317,7 +334,10 @@ class Run(unittest.TestCase):
         name = 'n' * 250
         m, blobs = build({name: b'12345678'})
         self.install(m, blobs)
-        self.assertEqual((self.dest / name).read_bytes(), b'12345678')
+        from nexus import platform        # past MAX_PATH on Windows: read it the way Nexus wrote it
+        self.addCleanup(lambda: os.remove(platform.long_path(self.dest / name)))   # before tmp's rmtree
+        with open(platform.long_path(self.dest / name), 'rb') as f:
+            self.assertEqual(f.read(), b'12345678')
 
     def test_dirs_are_made(self):
         m = depot.Manifest('b', (depot.Entry('saves/empty', kind='dir'),))

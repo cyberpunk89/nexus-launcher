@@ -1,8 +1,8 @@
 # Nexus
 
-One launcher for all your PC games. Nexus puts your Steam and Epic games (and on Linux your
-Heroic games) in one library, installs games from their Windows setup files, and keeps
-everything tidy: artwork, play time, saves, disk space. It has a TV-friendly Theatre mode
+One launcher for all your PC games. Nexus puts your Steam, GOG and Epic games (and on Linux
+your Heroic games) in one library, installs games from their Windows setup files or straight
+from your GOG and Epic accounts, and keeps everything tidy: artwork, play time, saves, disk space. It has a TV-friendly Theatre mode
 for playing from the couch with a controller.
 
 It runs on **Linux** (the main platform) and **Windows** (a newer edition, called
@@ -11,19 +11,22 @@ It runs on **Linux** (the main platform) and **Windows** (a newer edition, calle
 ![Nexus Home page on Linux: the Stage with the game you're playing, recent games and Home widgets](docs/screenshots/home.jpg)
 
 > Nexus is an unofficial hobby project, not affiliated with Valve, Epic, Heroic or any
-> store. It never downloads games by itself. Only install software you are allowed to use.
-> MIT licensed, see [LICENSE](LICENSE).
+> store. It downloads a game only when you ask it to install one you own from your GOG or
+> Epic account, and then from that store's own servers. Only install software you are allowed
+> to use. MIT licensed, see [LICENSE](LICENSE).
 
 ## Features
 
 ### One library
 
-Your Steam, Epic and repack games side by side (Heroic games too on Linux), as shelves, a
+Your Steam, GOG, Epic and repack games side by side (Heroic games too on Linux), as shelves, a
 grid or a list. Filter by source, favourites or your own **collections** (*Couch co-op*,
 *Short sessions*), and let **smart shelves** (Unfinished, Almost done, Never played, Short games,
 Co-op and more) fill themselves from what Nexus knows about each game, and you can make
 your own. A game you own twice shows
-once. Games you own but haven't installed are there too, with an Install button.
+once. Games you own but haven't installed are there too, with an Install button. Sign in to
+GOG and Epic in **Settings → Accounts and keys** (no Heroic or Galaxy needed) and the games
+you own on them show up.
 
 ![The Library page: games grouped by source on shelves](docs/screenshots/library.jpg)
 
@@ -74,6 +77,20 @@ once. Games you own but haven't installed are there too, with an Install button.
   folder, a `.torrent` or a magnet link on the window (or paste one on the Install page); the
   page shows ready repacks as covers and, for the one you pick, its size, free space, safety
   check and where it will show up.
+- **Install from GOG and Epic:** press Install on a GOG or Epic game you own and Nexus
+  downloads it from the store's own servers, with no Heroic, Galaxy or Epic Games Launcher.
+  On Linux it runs under Proton (a GOG game with a native Linux build runs without it); on
+  Windows it runs natively. **Verify and repair files** re-fetches only what is damaged,
+  **Update** only what changed, and Play signs in to Epic for you (a game that allows it
+  starts offline when Epic can't be reached). Games Heroic (Linux) or the Epic Games
+  Launcher (Windows) already installed are picked up and stay in their care: Nexus shows
+  them as kept up to date there, hides Verify and Move, and removing one from Nexus only
+  forgets it, leaving the files alone.
+- **Installers:** NSIS and MSI installers install silently, like Inno ones. A GOG `setup.exe`
+  that needs its `.bin` parts is refused until they sit beside it, and on Linux an optional
+  switch unpacks GOG installers with `innoextract` instead of running them in Wine.
+- **Make room:** when a download or install won't fit, *Make room…* lists the games to
+  remove (least recently played first, saves backed up), then carries on.
 - **Storage cleanup:** one bar per drive, a clean-up list (stray prefixes, caches, old
   installers, old logs) that goes to the Trash first, and nothing that may hold saves is
   ever pre-selected.
@@ -124,7 +141,9 @@ and Switch pads). Start it with F11, the controller's Menu button or `nexus --th
 
 - **Deals, Upcoming and Backlog** (with a [Game-db](#game-db) server): wishlist sales sorted
   by how close they are to an all-time low, a countdown for unreleased games, and tonight's
-  three picks for the time you have.
+  three picks for the time you have. **Get it** on a deal finds the game's repack download,
+  sends it to your torrent client and installs it when it's done, asking first when the match
+  is a guess.
 - **Free games** (Deals → Free, no Game-db needed): the PC games you can claim for free right
   now on Epic, Steam, GOG, itch.io and DRM-free, with a countdown and a button that opens the
   store page, filtered by the stores you use; an optional alert for each new one. Giveaways
@@ -139,7 +158,10 @@ and Switch pads). Start it with F11, the controller's Menu button or `nexus --th
 ### Make it yours
 
 Dark and light themes, accent and gradient colours, background glow, corner style and a
-90 to 150 % size for big screens. Changes save as you make them.
+90 to 150 % size for big screens. A **Motion** setting (Full, Reduced or Off) calms or stops
+the fades, slides and glides. Limited-time looks such as Festive and Frost come with
+**Settings → Special events**, where each has a *Customise* panel; Nexus offers them once
+and your own look comes back afterwards. Changes save as you make them.
 
 ![Settings, Look and feel: looks, themes, accent colours and glow](docs/screenshots/settings.jpg)
 
@@ -151,14 +173,18 @@ run natively on Windows and need a compatibility layer on Linux.
 
 | | Linux | Windows |
 |---|:---:|:---:|
-| One library for Steam and Epic games, with artwork, play time and achievements | ✓ (Epic through Heroic) | ✓ |
+| One library for Steam, GOG and Epic games, with artwork, play time and achievements | ✓ | ✓ |
 | Install a game from its `setup.exe` | ✓ (runs under Proton) | ✓ (runs natively) |
 | Smart shelves, collections, game pages, Home widgets | ✓ | ✓ |
 | Ctrl+K search across games, settings, pages, deals and news | ✓ | ✓ |
 | Ctrl+K actions: "uninstall X", "move X", "backup saves X", "proton ge X" | ✓ | ✓ (no Proton or base profile) |
 | Back up saves now, per game | ✓ | ✓ (from the Ludusavi manifest) |
 | Steam friends: who owns a game, who plays now, Friends own filter, Play together | ✓ | ✓ |
-| GOG: sign in and show the games you own, without Heroic | ✓ | ✓ (installed GOG games too) |
+| GOG and Epic: sign in and show the games you own, without Heroic | ✓ | ✓ (installed GOG games too) |
+| Install, verify, repair and update GOG and Epic games from the store | ✓ (under Proton) | ✓ (runs natively) |
+| GOG games with a native Linux build run without Proton | ✓ | — |
+| Pick up Epic games another launcher installed | ✓ (Heroic's) | ✓ (Epic Games Launcher's) |
+| Silent NSIS and MSI installers; GOG installers unpacked with `innoextract` | ✓ | NSIS and MSI only |
 | Theatre mode and controller support | ✓ | ✓ |
 | Now playing: Resume and Quit game | ✓ | ✓ |
 | Storage cleanup, health checks, move and back up games | ✓ | ✓ |
@@ -173,6 +199,7 @@ run natively on Windows and need a compatibility layer on Linux.
 | Performance presets: gamescope, MangoHud, lsfg-vk | ✓ | — |
 | protongen integration | ✓ | — |
 | Heroic games and shortcuts | ✓ | — (skipped) |
+| Settings → Accounts and keys, Motion, Special events | ✓ | ✓ |
 | Sunshine game streaming | ✓ | — (planned) |
 | Pause a running game, KDE Connect, system tuning tips | ✓ | — |
 | Installer | Git checkout and a few commands | Installer or portable zip, no admin prompt |

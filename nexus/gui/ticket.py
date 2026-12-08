@@ -3,18 +3,22 @@
 `ticket_face` is the pure part: the label, the stub text, the colour role and
 the accessible name of one state (Pre-order, Buy now, Play, Now playing). The
 TicketButton below paints it. While the event's `play_ticket` knob is off the
-button paints exactly like the plain PlayBig it replaces."""
+button paints exactly like the plain PlayBig it replaces; with `play_style`
+'drip' (Vespers, w-238) a drip gathers under its lower-right corner while the
+pointer rests on it, at Motion Full only (a tail widget beside it, since a
+button can't paint below its own edge)."""
 
 from collections import namedtuple
 from datetime import datetime
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer, pyqtProperty
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QTransform
-from PyQt6.QtWidgets import QPushButton
+from PyQt6.QtCore import QEasingCurve, QPoint, QPointF, QRectF, Qt, QTimer, pyqtProperty
+from PyQt6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QIcon, QLinearGradient, QPainter,
+                         QPainterPath, QPen, QTransform)
+from PyQt6.QtWidgets import QPushButton, QWidget
 
 from .gameinfo import session_minutes
 from .motion import flash_on_press, level, tween
-from .theme import EVENT, FONTS, GRAD, MS, P, R
+from .theme import EVENT, event_piece, FONTS, GRAD, MS, P, R
 
 Face = namedtuple('Face', 'label stub role name')
 
@@ -48,6 +52,88 @@ def _tint(role: str) -> QColor:
     return QColor(GRAD['dusk'][1] if role == 'partner' else P['accent'])
 
 
+class DripTail(QWidget):
+    """The drip under a TicketButton (play_style 'drip', R3-Blood Play A):
+    laid over the button's window (so no row or card clips it), never in a
+    layout, mouse-transparent. While the pointer rests on Play it gathers under the
+    lower-right corner: a short stalk grows first, then a round bead swells
+    at its tip (`t`, 0 to 1). On click it lets go: the bead falls and fades
+    (`fall`, 0 to 1). A procedural teardrop, crimson to dried blood."""
+
+    BEAD, LENGTH, FALL = 0.22, 0.60, 0.9     # bead across, full length, fall: shares of h
+    STALK = 0.55                             # the share of t the stalk takes; the bead after
+    INSET = 0.42                             # its centre from the button's right edge (x h)
+
+    def __init__(self, button: 'TicketButton'):
+        super().__init__(button.window())
+        self.button = button
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAccessibleName("")
+        button.destroyed.connect(self.deleteLater)
+
+    def place(self):
+        b = self.button
+        h = max(1, b.height())
+        w = round(h * self.BEAD) + 6
+        tall = round(h * (self.LENGTH + self.FALL)) + 6
+        corner = b.mapTo(self.parentWidget(), QPoint(b.width(), b.height()))
+        cx = corner.x() - round(h * self.INSET)
+        self.setGeometry(cx - w // 2, corner.y() - 1, w, tall)
+        self.raise_()
+
+    def shape(self, t: float, fall: float = 0.0) -> QPainterPath:
+        """The drop at `t` (gathered) and `fall` (let go), in this widget's
+        coordinates: a tapered stalk from the button's edge and a bead at
+        its tip, the bead's top drawn to a point (a teardrop)."""
+        h = max(1, self.button.height())
+        cx = self.width() / 2
+        stalk = min(1.0, max(0.0, t / self.STALK))
+        bead = min(1.0, max(0.0, (t - self.STALK * 0.8) / (1 - self.STALK * 0.8)))
+        d = h * self.BEAD * bead
+        tip = h * (self.LENGTH * 0.62) * stalk          # where the bead hangs
+        path = QPainterPath()
+        if fall <= 0:
+            top_w, low_w = h * 0.13, h * 0.055 + d * 0.25
+            path.moveTo(cx - top_w / 2 - h * 0.05, 0)       # a meniscus where it leaves the edge
+            path.cubicTo(cx - top_w / 2, h * 0.02, cx - low_w / 2, tip * 0.45, cx - low_w / 2, tip)
+            path.lineTo(cx + low_w / 2, tip)
+            path.cubicTo(cx + low_w / 2, tip * 0.45, cx + top_w / 2, h * 0.02,
+                         cx + top_w / 2 + h * 0.05, 0)
+            path.closeSubpath()
+        else:
+            tip += h * self.FALL * fall * fall               # it drops, faster as it goes
+        if d > 0.5:
+            r = d / 2
+            cy = tip + r * 0.9
+            drop = QPainterPath()
+            drop.moveTo(cx, cy - r * 1.9)                    # the point, up into the stalk
+            drop.cubicTo(cx + r * 0.25, cy - r * 1.3, cx + r, cy - r * 0.6, cx + r, cy)
+            drop.arcTo(QRectF(cx - r, cy - r, 2 * r, 2 * r), 0, -180)
+            drop.cubicTo(cx - r, cy - r * 0.6, cx - r * 0.25, cy - r * 1.3, cx, cy - r * 1.9)
+            path = path.united(drop)
+        return path
+
+    def paintEvent(self, ev):
+        from . import effects
+        b = self.button
+        t, fall = b._drip_t, b._fall_t
+        if t <= 0.01:
+            return
+        path = self.shape(t, fall)
+        if path.isEmpty():
+            return
+        pt = QPainter(self)
+        pt.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pt.setOpacity(1.0 - fall)
+        g = QLinearGradient(0.0, 0.0, 0.0, max(1.0, path.boundingRect().bottom()))
+        g.setColorAt(0.0, QColor(P['accent']))
+        g.setColorAt(1.0, effects.blood(P['accent']))
+        pt.fillPath(path, QBrush(g))
+        pt.end()
+
+
 class TicketButton(QPushButton):
     """PlayBig as a ticket while the play_ticket knob is on: notched ends, a
     dashed perforation and a stub on the right. Idle Play carries ADMIT ONE;
@@ -65,6 +151,11 @@ class TicketButton(QPushButton):
         self._offer: tuple[str, str | None] | None = None
         self._stub_t = 0.0
         self._target = 0.0
+        self._drip_t = 0.0                        # play_style 'drip': how far it has gathered
+        self._fall_t = 0.0                        # and how far it has fallen once let go
+        self._tail: DripTail | None = None
+        self._face: Face | None = None            # what paintEvent draws (set by _relayout)
+        self._fit: dict = {}
         flash_on_press(self)
         self._clock = QTimer(self)
         self._clock.setObjectName('ticketClock')
@@ -119,12 +210,16 @@ class TicketButton(QPushButton):
         self._sync()
 
     def _sync(self):
+        if self._offer:
+            self._offer_text()
         if not self.ticketed():
             self.setAccessibleName("")
+            self._face, self._fit = None, {}
             self.reset()
             self._clock.stop()
+            self.update()
             return
-        self.setAccessibleName(self.face().name)
+        self._relayout()
         target = 1.0 if self._torn() else 0.0
         if target != self._target:
             self._target = target
@@ -138,8 +233,47 @@ class TicketButton(QPushButton):
             self._clock.start() if want else self._clock.stop()
 
     def _tick(self):
-        self.setAccessibleName(self.face().name)
+        self._relayout()
         self.update()
+
+    def _relayout(self):
+        """Everything paintEvent needs that costs something: the face, the
+        accessible name, the stub width and the fitted fonts. Runs on state,
+        clock and size changes, never while painting."""
+        face = self.face()
+        self._face = face
+        self.setAccessibleName(face.name)
+        w, h = float(self.width()), float(self.height())
+        sw = 0.0
+        sf = self._font(0.28 * h, True)
+        if face.stub:
+            sw = min(w * 0.46, QFontMetrics(sf).horizontalAdvance(face.stub) + 0.5 * h)
+            sw = max(sw, h * 1.25)
+        area = QRectF(h * 0.3, 0, (w - sw if sw else w) - h * 0.45, h)
+        px = max(10.0, self.font().pixelSize() if self.font().pixelSize() > 0 else 0.34 * h)
+        px = max(px, 0.36 * h)
+        icon = self.icon()
+        isz = self.iconSize().width() if not icon.isNull() else 0
+        gap = 0.3 * isz if isz else 0.0
+        f = self._font(px, True)
+        while px > 9 and QFontMetrics(f).horizontalAdvance(face.label) + isz + gap > area.width():
+            px -= 1
+            f = self._font(px, True)
+        stub_text = QFontMetrics(sf).elidedText(face.stub, Qt.TextElideMode.ElideRight,
+                                                int(w - (w - sw) - 0.2 * h))
+        self._fit = {'sw': sw, 'stub_font': sf, 'stub_text': stub_text, 'area': area, 'font': f,
+                     'tw': QFontMetrics(f).horizontalAdvance(face.label), 'isz': isz, 'gap': gap}
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        if self.ticketed():
+            self._relayout()
+        self._place_tail()
+
+    def changeEvent(self, ev):
+        super().changeEvent(ev)
+        if ev.type() in (ev.Type.FontChange, ev.Type.StyleChange) and self.ticketed() and self._face:
+            self._relayout()
 
     def reset(self):
         """Stub back on (the game closed, or the page went away)."""
@@ -154,6 +288,86 @@ class TicketButton(QPushButton):
     def hideEvent(self, ev):
         super().hideEvent(ev)
         self._clock.stop()
+        tween(self, 'fall_t', 0.0, 0)
+        tween(self, 'drip_t', 0.0, 0)
+
+    # -- the drip (play_style 'drip', w-238) --
+    def dripping(self) -> bool:
+        """A drip gathers under it: the knob is 'drip' (no ticket), the
+        effects gate is open and Motion is Full (reduced or off: nothing)."""
+        return not self.ticketed() and event_piece('play_style', 'drip') and level() == 'full'
+
+    def enterEvent(self, ev):
+        super().enterEvent(ev)
+        if self.dripping() and self.isEnabled():
+            if self._tail is None or self._tail.parentWidget() is not self.window():
+                if self._tail is not None:               # another window: the old one goes
+                    self._tail.hide()
+                    self._tail.deleteLater()
+                self._tail = DripTail(self) if self.window() is not self else None
+            if self._tail is not None:
+                self._tail.place()
+                self._tail.show()
+                tween(self, 'drip_t', 1.0, MS['drip'], 'move', QEasingCurve.Type.InOutSine)
+
+    def leaveEvent(self, ev):
+        super().leaveEvent(ev)
+        if (self._drip_t > 0 or self._tail is not None) and self._fall_t <= 0:
+            tween(self, 'drip_t', 0.0, MS['base'], 'move')
+
+    def mousePressEvent(self, ev):
+        super().mousePressEvent(ev)
+        self.let_go()
+
+    def let_go(self):
+        """Clicked: a gathered drip lets go, falls and fades, then is gone."""
+        if self._tail is None or self._drip_t < 0.3 or self._fall_t > 0:
+            return
+        anim = tween(self, 'fall_t', 1.0, MS['drip'], 'move', QEasingCurve.Type.InQuad)
+        if anim is None:
+            self._end_fall()
+        else:
+            anim.finished.connect(self._end_fall, Qt.ConnectionType.SingleShotConnection)
+
+    def _end_fall(self):
+        tween(self, 'drip_t', 0.0, 0)
+        self._fall_t = 0.0
+        if self._tail is not None:
+            self._tail.hide()
+
+    def moveEvent(self, ev):
+        super().moveEvent(ev)
+        self._place_tail()
+
+    def _place_tail(self):
+        """The drip follows the button when the layout moves or resizes it."""
+        tail = getattr(self, '_tail', None)
+        if tail is not None and tail.parentWidget() is self.window():
+            tail.place()
+
+    def _get_drip_t(self) -> float:
+        return self._drip_t
+
+    def _set_drip_t(self, v: float):
+        self._drip_t = float(v)
+        if self._tail is not None:
+            if self._drip_t <= 0.0:
+                self._tail.hide()
+            else:
+                self._tail.place()
+                self._tail.update()
+
+    drip_t = pyqtProperty(float, _get_drip_t, _set_drip_t)
+
+    def _get_fall_t(self) -> float:
+        return self._fall_t
+
+    def _set_fall_t(self, v: float):
+        self._fall_t = float(v)
+        if self._tail is not None:
+            self._tail.update()
+
+    fall_t = pyqtProperty(float, _get_fall_t, _set_fall_t)
 
     def _get_stub_t(self) -> float:
         return self._stub_t
@@ -166,16 +380,15 @@ class TicketButton(QPushButton):
 
     # -- paint --
     def paintEvent(self, ev):
-        if self._offer:
-            self._offer_text()
         if not self.ticketed():
-            self.setAccessibleName("")
             return super().paintEvent(ev)
-        self.setAccessibleName(self.face().name)
+        if self._face is None:
+            self._relayout()
         self._paint_ticket()
 
     def _paint_ticket(self):
-        face = self.face()
+        face = self._face
+        fit = self._fit
         w, h = float(self.width()), float(self.height())
         pt = QPainter(self)
         pt.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -186,11 +399,7 @@ class TicketButton(QPushButton):
             fill = fill.darker(115)
         elif enabled and self.underMouse():
             fill = fill.lighter(108)
-        sw = 0.0
-        if face.stub:
-            sf = self._font(0.28 * h, True)
-            sw = min(w * 0.46, QFontMetrics(sf).horizontalAdvance(face.stub) + 0.5 * h)
-            sw = max(sw, h * 1.25)
+        sw = fit['sw']
         cut = w - sw                                  # the perforation
         body = self._outline(w, h)
         left = QPainterPath()
@@ -215,12 +424,10 @@ class TicketButton(QPushButton):
             if t < 0.5 or level() != 'full':
                 pt.drawLine(QPointF(cut, h * 0.12), QPointF(cut, h * 0.88))
             pt.setPen(ink)
-            pt.setFont(self._font(0.28 * h, True))
-            pt.drawText(QRectF(cut, 0, w - cut, h), Qt.AlignmentFlag.AlignCenter,
-                        QFontMetrics(pt.font()).elidedText(face.stub, Qt.TextElideMode.ElideRight,
-                                                           int(w - cut - 0.2 * h)))
+            pt.setFont(fit['stub_font'])
+            pt.drawText(QRectF(cut, 0, w - cut, h), Qt.AlignmentFlag.AlignCenter, fit['stub_text'])
             pt.restore()
-        self._label(pt, face, QRectF(h * 0.3, 0, (cut if sw else w) - h * 0.45, h), ink)
+        self._label(pt, face, fit, ink)
         if self.hasFocus():
             pt.setPen(QPen(QColor(P['text']), 2))
             pt.setBrush(Qt.BrushStyle.NoBrush)
@@ -254,23 +461,14 @@ class TicketButton(QPushButton):
         f.setBold(bold)
         return f
 
-    def _label(self, pt: QPainter, face: Face, area: QRectF, ink: QColor):
-        """Icon and label, centred in `area`, the label shrunk to fit."""
-        px = max(10.0, self.font().pixelSize() if self.font().pixelSize() > 0 else 0.34 * self.height())
-        px = max(px, 0.36 * self.height())
-        icon = self.icon()
-        isz = self.iconSize().width() if not icon.isNull() else 0
-        gap = 0.3 * isz if isz else 0.0
-        f = self._font(px, True)
-        while px > 9 and QFontMetrics(f).horizontalAdvance(face.label) + isz + gap > area.width():
-            px -= 1
-            f = self._font(px, True)
-        pt.setFont(f)
-        tw = QFontMetrics(f).horizontalAdvance(face.label)
+    def _label(self, pt: QPainter, face: Face, fit: dict, ink: QColor):
+        """Icon and label, centred in the fitted area (see _relayout)."""
+        area, isz, gap, tw = fit['area'], fit['isz'], fit['gap'], fit['tw']
+        pt.setFont(fit['font'])
         x = area.x() + max(0.0, (area.width() - tw - isz - gap) / 2)
         if isz:
-            pm = icon.pixmap(self.iconSize(), QIcon.Mode.Normal if self.isEnabled()
-                             else QIcon.Mode.Disabled)
+            pm = self.icon().pixmap(self.iconSize(), QIcon.Mode.Normal if self.isEnabled()
+                                    else QIcon.Mode.Disabled)
             pt.drawPixmap(QPointF(x, area.center().y() - isz / 2), pm)
             x += isz + gap
         pt.setPen(ink)

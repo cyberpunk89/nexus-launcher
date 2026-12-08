@@ -86,6 +86,25 @@ class Load(unittest.TestCase):
             self.assertEqual(FONTS.display, 'Lexend')
             self.assertEqual([c.args[0] for c in add.call_args_list], [str(fake)])
 
+    def test_event_font_field_picks_its_face_else_oswald(self):
+        """w-238: an event's `font` names a bundled face (Vespers: Grenze
+        Gotisch); a missing or unnamed one is Oswald, as before."""
+        theme.load_event_fonts(PLAIN, 'grenze-gotisch')
+        self.assertEqual(FONTS.display, 'Grenze Gotisch')
+        f = QFont(FONTS.display)
+        f.setPixelSize(28)
+        self.assertTrue(all(QFontMetrics(f).inFont(ch) for ch in "Nexus 0123456789 days"))
+        with mock.patch.object(theme, 'OSWALD_TTF', FONT_DIR / 'lexend.ttf'):
+            theme.load_event_fonts(PLAIN)
+            self.assertEqual(FONTS.display, 'Lexend')
+            with self.assertLogs(theme.log, 'INFO'):
+                theme.load_event_fonts(PLAIN, 'no-such-face')
+            self.assertEqual(FONTS.display, 'Lexend')
+            theme.load_event_fonts(PLAIN, '../lexend')      # not a face name: not read
+            self.assertEqual(FONTS.display, 'Lexend')
+        theme.load_event_fonts(None, 'grenze-gotisch')      # no event: the UI face
+        self.assertEqual(FONTS.display, FONTS.ui)
+
     def test_jp_subset_only_for_jp_knobs_and_once(self):
         with self.spy() as add:
             theme.load_event_fonts(PLAIN)
@@ -126,7 +145,7 @@ class Assets(unittest.TestCase):
         credits = (ROOT / 'docs' / 'CREDITS.md').read_text(encoding='utf-8')
         for ttf in FONT_DIR.glob('*.ttf'):
             self.assertIn(ttf.name, credits)
-        for name in ('Lexend', 'Lucide', 'Nerd', 'Noto Sans CJK JP', 'Oswald'):
+        for name in ('Lexend', 'Lucide', 'Nerd', 'Noto Sans CJK JP', 'Oswald', 'Grenze Gotisch'):
             self.assertIn(name, credits)
         for ttf in ('oswald.ttf',):                    # not bundled: not listed as a file
             if not (FONT_DIR / ttf).exists():

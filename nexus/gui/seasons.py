@@ -12,7 +12,10 @@ of `events`) and then answer in that shape:
     restore  the user's own look (the PRESET_KEYS part of the appearance)
     applied  the Look "Try it" applied; the restore only runs while the look
              still equals it
-Only one event look is borrowed at a time: no offer while a restore waits.
+Only one event look is borrowed at a time: no offer while a restore waits,
+except from an event of higher priority (w-238): its "Try it" keeps the
+borrow under it as `then`, which comes back (and is the borrow again) when
+the higher one ends.
 """
 
 from datetime import date
@@ -27,8 +30,9 @@ SEASONS = events.bundled()
 
 
 def current(today: date, seasons=SEASONS) -> Event | None:
-    """The first event `today` falls in (both ends included), or None."""
-    return next((s for s in seasons if status(s, today) == 'now'), None)
+    """The event `today` falls in (both ends included) with the highest
+    priority, the first in the catalogue among equals; or None."""
+    return next((s for s in events.by_priority(seasons) if status(s, today) == 'now'), None)
 
 
 def season_key(s: Event, today: date) -> int:
@@ -102,16 +106,32 @@ def _entry(block: dict, s: Event) -> dict:
 
 
 def should_offer(block: dict, appearance: dict, today: date, seasons=SEASONS) -> Event | None:
-    """The event to offer now: the offers are on, no event look is borrowed,
-    it is on now, it wasn't offered this window and the look isn't already
-    its Look. (First-run setup, Theatre and tests are the caller's.)"""
+    """The event to offer now: the offers are on, it is on now, it wasn't
+    offered this window and the look isn't already its Look; the highest
+    priority first. While a look is borrowed only an event of higher
+    priority than the borrowed one is offered, and only over a single
+    borrow (one level of `then`). Inside a higher priority event's window
+    nothing of lower priority is offered, declined or not. (First-run setup, Theatre and tests are
+    the caller's.)"""
     block, _legacy = _in(block)
-    if not block['offer'] or block['borrowed']:
+    b = block['borrowed']
+    if not block['offer'] or (b and b.get('then')):
         return None
+    over = None
+    if b:
+        under = _event(b['key'], seasons)
+        over = under.priority if under is not None else 0
     mine = look_part(normalize_appearance(appearance))
-    for s in seasons:
-        if status(s, today) == 'now' and _entry(block, s)['offered'] != window_id(s, today) \
-                and mine != season_look(s):
+    top = None                                   # the highest priority on now
+    for s in events.by_priority(seasons):
+        if over is not None and s.priority <= over:
+            break
+        if status(s, today) != 'now':
+            continue
+        if top is not None and s.priority < top:
+            break                                # inside a higher event's window: no lower offer
+        top = s.priority
+        if _entry(block, s)['offered'] != window_id(s, today) and mine != season_look(s):
             return s
     return None
 
@@ -140,13 +160,30 @@ def mark_offered(block: dict, s: Event, today: date) -> dict:
 
 
 def after_try(block: dict, appearance: dict, s: Event, today: date) -> dict:
-    """The block once "Try it" is clicked: the user's look kept, the Look noted."""
+    """The block once "Try it" is clicked: the user's look kept, the Look
+    noted. Over another event's borrow (a higher priority one, w-238) that
+    borrow is kept under it as `then`. One level only, and the user's own
+    look always stays the innermost restore: trying the event kept under
+    (`then`) wears it again over the own look; trying a third event keeps
+    the deepest borrow and drops the middle one; trying the worn event again
+    keeps what it had."""
     block, legacy = _in(mark_offered(block, s, today))
     entry = {**_entry(block, s), 'tried': True}
-    return _out({**block, 'by_key': {**block['by_key'], s.key: entry},
-                 'borrowed': {'key': s.key, 'window': window_id(s, today),
-                              'restore': look_part(normalize_appearance(appearance)),
-                              'applied': season_look(s)}}, legacy)
+    new = {'key': s.key, 'window': window_id(s, today),
+           'restore': look_part(normalize_appearance(appearance)), 'applied': season_look(s)}
+    old = block['borrowed']
+    deep = old.get('then') if old else None
+    if old and old['key'] == s.key:
+        new = {**new, 'restore': old['restore']}
+        if deep:
+            new['then'] = deep
+    elif deep and deep['key'] == s.key:
+        new['restore'] = deep['restore']
+    elif deep:
+        new = {**new, 'restore': deep['applied'], 'then': deep}
+    elif old:
+        new['then'] = {k: old[k] for k in ('key', 'window', 'restore', 'applied')}
+    return _out({**block, 'by_key': {**block['by_key'], s.key: entry}, 'borrowed': new}, legacy)
 
 
 def _event(key, seasons) -> Event | None:
@@ -168,18 +205,35 @@ def settle(block: dict, appearance: dict, today: date,
     """(the new block, the appearance to start with or None, whether the look
     came back). Restores only while the look still equals what Try it applied;
     a look the user changed since stays, and the saved restore is dropped.
-    With "Restore my own look" off the restore is dropped and the look stays."""
+    With "Restore my own look" off the restore is dropped and the look stays.
+    A borrow kept under it (`then`, w-238) becomes the borrow again with its
+    look; when that one is over too, its own restore runs as well."""
+    return _settle(block, appearance, today, seasons)[:3]
+
+
+def _settle(block, appearance, today, seasons):
+    """settle() plus the key of the last borrow that was restored."""
     events_block, legacy = _in(block)
     b = events_block['borrowed']
     if b and not events_block['restore']:
-        return _out({**events_block, 'borrowed': None}, legacy), None, False
+        return _out({**events_block, 'borrowed': None}, legacy), None, False, None
     if not restore_due(events_block, today, seasons):
-        return block, None, False
-    out = _out({**events_block, 'borrowed': None}, legacy)
+        return block, None, False, None
+    then = b.get('then')
     ap = normalize_appearance(appearance)
-    if look_part(ap) != b['applied']:
-        return out, None, False
-    return out, {**ap, **b['restore']}, True
+    # Still wearing it the way worn() sees it: Glow and Snow may have changed
+    # (turning Glow off calms an event), which must not cancel the restore.
+    if _identity(ap) != _identity(normalize_appearance(b['applied'])):
+        return _out({**events_block, 'borrowed': None}, legacy), None, False, None
+    ap = {**ap, **b['restore']}
+    out = _out({**events_block, 'borrowed': then}, legacy)
+    if then:
+        deeper = _settle(out, ap, today, seasons)
+        if deeper[2]:
+            return deeper
+        if deeper[0] != out:                     # dropped (restore off): the look stays
+            return deeper[0], ap, True, b['key']
+    return out, ap, True, b['key']
 
 
 def settle_prefs(prefs, today: date, seasons=SEASONS) -> str | None:
@@ -189,8 +243,7 @@ def settle_prefs(prefs, today: date, seasons=SEASONS) -> str | None:
     Takes `prefs.events`, or an old-style `prefs.season`."""
     attr = 'events' if hasattr(prefs, 'events') else 'season'
     block = getattr(prefs, attr)
-    key = (_in(block)[0]['borrowed'] or {}).get('key')
-    new, ap, back = settle(block, prefs.appearance, today, seasons)
+    new, ap, back, key = _settle(block, prefs.appearance, today, seasons)
     if new != block:
         setattr(prefs, attr, new)
         if ap is not None:
@@ -198,6 +251,10 @@ def settle_prefs(prefs, today: date, seasons=SEASONS) -> str | None:
         prefs.save()
     if not back:
         return None
+    under = _in(new)[0]['borrowed']
+    if under:                                    # w-238: the borrow it kept is worn again
+        u = _event(under['key'], seasons)
+        return f"The {u.name if u else 'event'} look is back."
     s = _event(key, seasons)
     return restored_text(s) if s else "Your own look is back."
 
@@ -252,11 +309,12 @@ def can_go_back(block: dict, key: str | None = None) -> bool:
 
 def back_to_mine(block: dict, appearance: dict) -> tuple[dict, dict | None]:
     """(the new block, the appearance to go back to). The borrowed look is
-    dropped; the user's own look comes back whatever they changed since. With
-    nothing borrowed the answer is (block, None)."""
+    dropped; the user's own look comes back whatever they changed since: the
+    innermost one when a borrow was kept under it (w-238). With nothing
+    borrowed the answer is (block, None)."""
     events_block, legacy = _in(block)
     b = events_block['borrowed']
     if not b:
         return block, None
-    ap = {**normalize_appearance(appearance), **b['restore']}
+    ap = {**normalize_appearance(appearance), **(b.get('then') or b)['restore']}
     return _out({**events_block, 'borrowed': None}, legacy), normalize_appearance(ap)

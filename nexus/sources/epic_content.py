@@ -18,6 +18,7 @@ import logging
 import re
 import struct
 import threading
+import time
 import tomllib
 import zlib
 from dataclasses import dataclass, field
@@ -371,8 +372,12 @@ def to_depot(m: Manifest) -> depot.Manifest:
     return depot.Manifest(m.build_version, tuple(entries), chunks)
 
 
-def launch_exe(m: Manifest) -> str:
-    """The game's exe, relative to its folder, with forward slashes."""
+def launch_exe(m, game_root=None):
+    """The game's exe, relative to its folder, with forward slashes (`m` a
+    Manifest). With a Resolved and `game_root` (the store-neutral install's
+    call): that program under game_root as a Path, None when it isn't there."""
+    if game_root is not None:
+        return _launch_path(m, game_root)
     return m.launch_exe.replace('\\', '/')
 
 
@@ -587,10 +592,18 @@ def fetch_manifest(build: Build, *, prefer: 'str | None' = None, pool=None, get=
             pool.close()
 
 
-def fetcher(m: Manifest, bases, *, secrets=None, pool=None):
+def fetcher(m, bases=None, *, secrets=None, pool=None, deps: bool = False):
     """`fetch(chunk) -> bytes` for depot.run: the decoded data of a chunk of
     `m`, from the CDN folder in `bases` that works (the next on 403, 404, 5xx
-    or no connection; the one that worked is tried first from then on)."""
+    or no connection; the one that worked is tried first from then on). The
+    store-neutral install passes the app name (GOG's shape, `fetcher(pid)`):
+    the build this run resolved is used, else it is resolved now. Epic has
+    no shared dependency store (`deps`)."""
+    if deps:
+        raise EpicError("Epic has no shared dependencies", 'unsupported')
+    if isinstance(m, str):
+        r = _RESOLVED.get(_id(m, 'app name')) or resolve(m)
+        m, bases, secrets = r.manifest, r.bases, r.secrets
     pool = pool or net.Pool(secret=True)
     state, lock, tls = {'at': 0}, threading.Lock(), threading.local()
     raw = depot.http_fetcher(lambda chunk: tls.url, pool=pool)
@@ -598,8 +611,11 @@ def fetcher(m: Manifest, bases, *, secrets=None, pool=None):
 
     def fetch(chunk: depot.Chunk) -> bytes:
         c = m.chunks.get(chunk.key)
-        if c is None:
-            raise EpicError("Epic's file list points at a missing chunk", 'manifest')
+        if c is None:                   # a repair of an older build: Epic's newest lacks it
+            err = EpicError("Epic has moved on from the build you have; update to the "
+                            "newest first", 'gone')
+            err.status = 404            # retrying won't bring it back
+            raise err
         path = chunk_path(c, m.version)
         n, last = len(bases), None
         for step in range(n):
@@ -617,3 +633,180 @@ def fetcher(m: Manifest, bases, *, secrets=None, pool=None):
             return decode(data, c, secrets)
         raise last
     return fetch
+
+
+@dataclass(frozen=True)
+class Resolved:
+    """What installing an Epic game would take, found with nothing signed
+    shown to anyone: `game` is the depot manifest, `support` and
+    `dependencies` are empty (the launcher's own prerequisite is `prereq`,
+    run later); `build` and `version` are Epic's build version. The CDN
+    addresses and keys stay out of repr()."""
+    pid: str
+    title: str
+    build: str
+    version: str
+    lang: str
+    install_dir: str
+    game: depot.Manifest
+    support: depot.Manifest
+    dependencies: list = field(default_factory=list)
+    script: bool = False
+    download: int = 0
+    size: int = 0
+    app: str = ''
+    launch_exe: str = ''
+    launch_command: str = ''
+    prereq: 'dict | None' = None
+    ns: str = ''
+    item: str = ''
+    offline: bool = False
+    ot: bool = False
+    manifest: 'Manifest | None' = field(default=None, repr=False)
+    bases: tuple = field(default=(), repr=False)
+    secrets: dict = field(default_factory=dict, repr=False)
+
+
+def _owned_game(app: str) -> dict:
+    """The owned-cache record of `app`: EpicError 'auth' when not signed in,
+    'not-owned' when it isn't in the library, 'unsupported' for a game another
+    store manages (EA app, Ubisoft Connect: Epic only lists it)."""
+    from . import account, epic
+    if not account.token_path('epic').exists():
+        raise EpicError("Not signed in to Epic Games", 'auth')
+    for g in account.owned_cache(epic.ADAPTER)['games']:
+        if isinstance(g, dict) and str(g.get('id')) == app:
+            other = re.sub(r'[^A-Za-z0-9 ._-]', '', str(g.get('third_party') or ''))[:40].strip()
+            if other:
+                raise EpicError(f"Epic doesn't install that game: {other} manages it. "
+                                f"Install it from there.", 'unsupported')
+            return g
+    raise EpicError("That game isn't in your Epic library (nexus-cli --store-sync epic "
+                    "reads it again)", 'not-owned')
+
+
+def owned_title(pid) -> str:
+    """The title of `pid` (an app name) in your library; EpicError 'auth'
+    when signed out, 'not-owned' when it isn't yours, 'unsupported' when
+    another store manages it."""
+    g = _owned_game(_id(pid, 'app name'))
+    return str(g.get('title') or g['id'])
+
+
+def resolve(pid, *, lang: str = 'en-US', os: str = 'windows', build_id=None, get=None) -> Resolved:
+    """Everything the install of `pid` needs to know: the build record from
+    Epic (token in a header, to Epic's API only), its manifest from the first
+    CDN that serves it, and the depot manifest. `lang`, `os` and `build_id`
+    are accepted like GOG's; Epic's Live Windows build is what it gives."""
+    from . import account, epic
+    get = get or net.get
+    app = _id(pid, 'app name')
+    g = _owned_game(app)
+    ns, item = (str(g.get(k) or '') for k in ('ns', 'item'))
+    token = account.access(epic.ADAPTER, get)
+    build = manifest_info(ns, item, str(g.get('app') or app), token, label=epic.LABEL, get=get)
+    if build_id and str(build_id) not in ('0', build.build_version):
+        raise EpicError("Epic no longer lists the build you have", 'missing')   # only Live is served
+    if build.preloaded:
+        raise EpicError("Epic has that game as a preload that isn't released yet", 'preload')
+    man, bases = fetch_manifest(build, get=get)
+    game = to_depot(man)
+    title = str(g.get('title') or app)
+    folder = str(g.get('folder') or '')
+    r = Resolved(
+        pid=app, title=title, build=man.build_version, version=man.build_version, lang=lang,
+        install_dir=folder or title, game=game, support=depot.Manifest(man.build_version, ()),
+        download=sum(c.csize for c in game.chunks.values()),
+        size=sum(e.size for e in game.entries if e.kind == 'file'),
+        app=man.app_name, launch_exe=launch_exe(man), launch_command=launch_command(man),
+        prereq=prereq(man), ns=ns, item=item, offline=bool(g.get('offline')),
+        ot=bool(g.get('ot')), manifest=man, bases=tuple(bases), secrets=dict(build.secrets))
+    _RESOLVED[app] = r                  # fetcher(app) of this run uses this build
+    return r
+
+
+_RESOLVED: dict = {}                    # app -> the Resolved this process asked for last
+
+LATEST_TTL = 60                         # seconds one assets answer serves a whole check pass
+_LATEST: dict = {}                      # {'at': when, 'builds': {app: build}}
+_LATEST_LOCK = threading.Lock()
+
+
+def latest(pid, os: str = 'windows', *, get=None) -> 'dict | None':
+    """Epic's newest build of `pid` as {build, version} from the assets list
+    (the owned library's own call; nothing signed beyond the access token's
+    header): one request serves every game of a check pass. None when the
+    list doesn't have the game. EpicError 'auth' when signed out, 'network'
+    when Epic can't be reached; they say the same of every game."""
+    from . import account, epic
+    get = get or net.get
+    app = _id(pid, 'app name')
+    who = str(account.token_path('epic'))           # one answer per signed-in account
+    with _LATEST_LOCK:
+        now = time.time()
+        if not _LATEST or _LATEST.get('who') != who or now - _LATEST['at'] > LATEST_TTL:
+            builds = {a['app']: a['build'] for a in epic._assets(account.access(epic.ADAPTER, get), get)}
+            _LATEST.clear()
+            _LATEST.update(at=now, who=who, builds=builds)
+        build = _LATEST['builds'].get(app)
+    return {'build': build, 'version': build} if build else None
+
+
+def _prereq_key(p: dict) -> str:
+    return 'prereq:' + ','.join(sorted(p['ids'])) if p['ids'] else 'prereq:' + p['path']
+
+
+def setup_steps(r: Resolved, *, game_win: str, support_win: str, lang: str) -> list:
+    """What runs once the files are in place: the launcher prerequisite the
+    manifest names (a redistributable setup in the game's folder), with its
+    own arguments. `once`: the key it is saved under in the manifest's deps,
+    so it never runs again for a later build that names the same one."""
+    p = r.prereq
+    if not p or not p.get('path'):
+        return []
+    import shlex
+    try:
+        args = [a.strip('"') for a in shlex.split(p.get('args') or '', posix=False)]
+    except ValueError:
+        args = []
+    key = _prereq_key(p)
+    return [{'name': p.get('name') or 'Prerequisites', 'dep': None, 'exe': p['path'],
+             'args': args, 'once': key}]
+
+
+def redist_manifest(dep: dict, *, get=None):
+    raise EpicError("Epic has no shared dependencies", 'unsupported')
+
+
+def _launch_path(r: 'Resolved', game_root):
+    from pathlib import Path
+    if not r.launch_exe:
+        return None
+    try:
+        exe = depot.safe_join(Path(game_root), r.launch_exe)
+    except depot.DepotError:
+        return None
+    return exe if exe.is_file() else None
+
+
+LAUNCHER_KEY = r'HKCR\com.epicgames.launcher'
+
+
+def prefix_keys(r: Resolved) -> list:
+    """`reg` commands for the game's prefix: a few games look for the Epic
+    launcher's URL scheme and refuse to start without it (Heroic adds it too)."""
+    return [['add', LAUNCHER_KEY, '/ve', '/d', 'URL:com.epicgames.launcher Protocol', '/f'],
+            ['add', LAUNCHER_KEY, '/v', 'URL Protocol', '/d', '', '/f']]
+
+
+def registry_extra(r: Resolved) -> dict:
+    """What the launch needs later, kept in the game's registry entry (no
+    secret): the catalog ids, the manifest's own arguments, whether it can
+    run offline and whether it wants an ownership token."""
+    import shlex
+    try:
+        args = shlex.split(r.launch_command or '')
+    except ValueError:
+        args = (r.launch_command or '').split()
+    return {'epic': {'ns': r.ns, 'item': r.item, 'args': args, 'offline': r.offline,
+                     'ot': r.ot}}

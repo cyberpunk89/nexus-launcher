@@ -8,7 +8,7 @@ from pathlib import Path
 from PyQt6.QtCore import (pyqtSignal, QEasingCurve, QEvent, QItemSelection,
     QItemSelectionModel, QObject, QPoint, QPropertyAnimation, QRectF, QSize, Qt, QTimer,
     QVariantAnimation)
-from PyQt6.QtGui import (QBrush, QColor, QIcon, QImage, QImageReader, QLinearGradient,
+from PyQt6.QtGui import (QBrush, QColor, QFont, QIcon, QImage, QImageReader, QLinearGradient,
     QPainter, QPainterPath, QPixmap)
 from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QHeaderView, QLabel,
     QPushButton, QScrollArea, QSizePolicy, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
@@ -18,7 +18,7 @@ from ..features import has
 from . import motion
 from .fmt import fmt_hours, fmt_relative, fmt_size
 from .widget_spec import VIBES
-from .theme import (collection_look, FS, G, GRAD, LOOK, MS, P, pill_qss, R, scaled, SP, STAGE_BTN_H,
+from .theme import (collection_look, FONTS, FS, G, GRAD, jp_text, LOOK, MS, P, pill_qss, R, scaled, SP, STAGE_BTN_H,
     TILE_LIFT, TILE_W)
 from .ticket import TicketButton
 
@@ -606,6 +606,7 @@ class ShelfRow(QWidget):
         if see_all:
             name.setCursor(Qt.CursorShape.PointingHandCursor)
         head.addWidget(name)
+        self.kicker = None                    # the event's Japanese kicker (w-199)
         self.count_label = None
         if count:
             c = self.count_label = label(str(count), "ShelfCount")
@@ -660,6 +661,28 @@ class ShelfRow(QWidget):
     @property
     def pitch(self) -> int:
         return self.tile_w + self.row.spacing()
+
+    def mark_resume(self):
+        """This is a Continue / Jump back in row: it wears the worn event's
+        Japanese `resume` kicker beside its title while jp_accents is on."""
+        self.is_resume = True
+        self.sync_kicker()
+
+    def sync_kicker(self):
+        text = jp_text('resume') if getattr(self, 'is_resume', False) else ''
+        if not text:
+            if self.kicker is not None:
+                self.kicker.hide()
+            return
+        if self.kicker is None:
+            k = self.kicker = label("", "AdventKicker")
+            self.head.layout().insertWidget(self.head.layout().indexOf(self.name_label) + 1, k,
+                                            0, Qt.AlignmentFlag.AlignBottom)
+        f = QFont(self.kicker.font())
+        f.setFamily(FONTS.jp)
+        self.kicker.setFont(f)
+        self.kicker.setText(text)
+        self.kicker.show()
 
     def set_spine(self, spine: 'SpineCard'):
         """Lead the row with `spine` (before any tile is added): it sits

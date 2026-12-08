@@ -31,7 +31,7 @@ except ImportError:             # run as tests.<module>
 from tests.patching import patch_gui, set_gui  # noqa: E402
 
 if nx is not None:
-    from nexus.gui import dashboard as gdash, settings as gsettings
+    from nexus.gui import accounts as gaccounts, dashboard as gdash, settings as gsettings
     from nexus.gui.friends import FRIENDS
     from PyQt6.QtCore import QEvent, Qt
     from PyQt6.QtWidgets import (QApplication, QFrame, QLabel, QLineEdit, QPushButton,
@@ -51,7 +51,7 @@ class StatusText(unittest.TestCase):
     def test_counts_age_and_errors(self):
         from datetime import datetime
         now = datetime.fromisoformat(ANSWER['updated']).timestamp() + 125
-        st = gsettings.friends_status_text
+        st = gaccounts.friends_status_text
         self.assertEqual(st(ANSWER, now=now),
                          "10 friends · 7 public · 3 private · updated 2 min ago")
         self.assertEqual(st({**ANSWER, 'counts': {'total': 0, 'public': 0, 'private': 0}},
@@ -59,10 +59,10 @@ class StatusText(unittest.TestCase):
         bad = {**ANSWER, 'error': {'kind': 'bad-key', 'message': "Steam refused the key."}}
         self.assertEqual(st(bad, now=now), "10 friends · 7 public · 3 private · updated "
                          "2 min ago")
-        self.assertEqual(gsettings.friends_problem(bad), ("Steam refused the key.", None))
+        self.assertEqual(gaccounts.friends_problem(bad), ("Steam refused the key.", None))
         slow = {**ANSWER, 'error': {'kind': 'rate-limited', 'message': "Wait."}}
-        self.assertEqual(gsettings.friends_problem(slow), (None, "Wait."))
-        self.assertEqual(gsettings.friends_problem(ANSWER), (None, None))
+        self.assertEqual(gaccounts.friends_problem(slow), (None, "Wait."))
+        self.assertEqual(gaccounts.friends_problem(ANSWER), (None, None))
         self.assertEqual(st({**bad, 'updated': None, 'counts': {'total': 0}}),
                          "Nothing found yet.")
         self.assertEqual(st(None, 'timed out'), "Couldn't ask: timed out")
@@ -74,7 +74,7 @@ class StatusText(unittest.TestCase):
     @unittest.skipIf(nx is None, "PyQt6 not available")
     def test_gamedb_only_wording(self):
         """w-84: no Steam key, Game-db live: no Steam wording, Game-db's time."""
-        st = gsettings.friends_status_text
+        st = gaccounts.friends_status_text
         no_key = {'kind': 'no-key', 'message': 'Add a key'}
         g = {'updated': '2026-11-05T09:00:00+00:00', 'count': 2, 'error': None}
         now = datetime.fromisoformat(g['updated']).timestamp() + 125

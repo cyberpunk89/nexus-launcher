@@ -167,9 +167,6 @@ from .backup import (
     keep_secrets, strip_secrets)  # noqa: F401
 from .friends import (
     cmd_friends, FriendsError)  # noqa: F401
-from .stores import (
-    cmd_gog_sign_in, cmd_gog_sign_in_url, cmd_gog_sign_out, cmd_gog_status,
-    cmd_gog_sync)  # noqa: F401
 from .storeinstall import cmd_store_install  # noqa: F401
 from .report import (
     cmd_report_collect, cmd_report_dismiss, cmd_report_pending, cmd_report_preview,

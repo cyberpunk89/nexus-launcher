@@ -104,12 +104,16 @@ def needs_jp(knobs: dict | None) -> bool:
     return bool(knobs) and (knobs.get('jp_accents') is True or knobs.get('logo') in JP_LOGOS)
 
 
-def load_event_fonts(knobs: dict | None) -> None:
-    """The worn event's faces (w-225): FONTS.display (Oswald, else the UI
-    face) while an event is worn, FONTS.jp (the Japanese subset, else the
-    UI face) while its knobs draw Japanese. `knobs` None: no event, both
-    are the UI face and nothing is loaded. Each file is read once."""
-    FONTS.display = (_event_font(OSWALD_TTF) if knobs is not None else None) or FONTS.ui
+def load_event_fonts(knobs: dict | None, font: str | None = None) -> None:
+    """The worn event's faces (w-225): FONTS.display (the event's own `font`
+    face, w-238, else Oswald, else the UI face) while an event is worn,
+    FONTS.jp (the Japanese subset, else the UI face) while its knobs draw
+    Japanese. `knobs` None: no event, both are the UI face and nothing is
+    loaded. Each file is read once."""
+    own = None
+    if knobs is not None and isinstance(font, str) and events.KEY_RE.fullmatch(font):
+        own = _event_font(FONT_DIR / f"{font}.ttf")
+    FONTS.display = own or (_event_font(OSWALD_TTF) if knobs is not None else None) or FONTS.ui
     FONTS.jp = (_event_font(JP_TTF) if needs_jp(knobs) else None) or FONTS.ui
 
 
@@ -293,11 +297,32 @@ LOOK = {'glow': 1.0, 'art_tint': True, 'light': False, 'scale': 1.0,   # read by
 # The worn theme event and its resolved knobs, read by the painters like LOOK.
 # MainWindow._sync_event keeps it; with no event worn the key is None and the
 # knobs are the defaults.
-EVENT = {'key': None, 'knobs': {k: spec[0] for k, spec in events.KNOBS.items()}}
+EVENT = {'key': None, 'knobs': {k: spec[0] for k, spec in events.KNOBS.items()},
+         'jp': {}}                # the worn event's [jp] strings while jp_accents is on
+
+
+def event_piece(knob: str, value) -> bool:
+    """Whether the worn event draws a piece (w-238): its knob has `value`
+    and the effects gate lets it show (effects.effect_mode is not 'none':
+    Glow on, High contrast off). Whether it may move is the caller's."""
+    return bool(EVENT.get('key')) and (EVENT.get('knobs') or {}).get(knob) == value \
+        and LOOK['glow'] > 0 and not LOOK['contrast']
+
+
+def jp_text(key: str) -> str:
+    """The worn event's Japanese `kicker` or `resume` string, '' when none
+    is worn or jp_accents is off."""
+    return EVENT['jp'].get(key, '')
 
 
 def is_light() -> bool:
     return LOOK['light']
+
+
+def mono() -> str:
+    """Plain black on a light theme, plain white on a dark one: for brand
+    marks (store logos) that should not take the theme's accent."""
+    return '#000000' if LOOK['light'] else '#ffffff'
 
 
 def ui_scale() -> float:
@@ -568,7 +593,9 @@ MS = {'fast': 120, 'base': 180, 'slow': 280, 'press': 90, 'exit': 120,
       'tile_press': 280, 'tile_release': 400,
       'shelf': 640, 'hero': 900, 'ribbon': 664, 'details': 520,
       'tint': 1600, 'progress': 900, 'wheel': 4800,
-      'ticket': 220, 'record': 300}   # event kit: ticket stub reveal, record backdrop fade
+      'ticket': 220, 'record': 300,   # event kit: ticket stub reveal, record backdrop fade
+      'crack': 150, 'heal': 1200,     # Vespers (w-238): Theatre's focus card cracks, then heals
+      'drip': 900}                    # ... and the drip that gathers under Play
 EASE_IN = QEasingCurve.Type.InCubic
 EASE_OUT = QEasingCurve.Type.OutCubic
 
@@ -850,7 +877,7 @@ def build_stylesheet(scale: float = 1.0) -> str:
                           font-size: ${fs_sm}px; font-weight: 500; }
     QPushButton#TabItem:hover { background: $accent_09; color: $text; }
     QPushButton#TabItem:checked { color: $text; }
-    #ShelfTitle { color: $text; font-size: ${fs_base}px; font-weight: 600; }
+    #ShelfTitle, QLabel#StoreHeading { color: $text; font-size: ${fs_base}px; font-weight: 600; }
     #ShelfCount { color: $muted; font-size: ${fs_xs}px; padding-bottom: 2px; }
     #KickerTitle { color: $text; font-size: ${fs_display}px; font-weight: 600; }
     /* Soft tags by a page title, the Library's Filter and its popover (w-117). */
@@ -927,7 +954,7 @@ def build_stylesheet(scale: float = 1.0) -> str:
                          max-height: ${sp_3}px; padding: 0; }
     QPushButton#PosDot:checked { background: $accent; }
     QPushButton#PosDot:hover { background: $subtext; }
-    #StageArt #ShelfTitle, #StageArt #ShelfCount { color: $on_art; }
+    #StageArt #ShelfTitle, #StageArt #ShelfCount, #StageArt #AdventKicker { color: $on_art; }
     #SmartRule { background: $border; border: none; }
     #SmartHead { color: $text; font-size: ${fs_base}px; font-weight: 600; }
     #CatTitle { color: $text; font-size: ${fs_big}px; font-weight: 700; }
@@ -1498,6 +1525,16 @@ def build_stylesheet(scale: float = 1.0) -> str:
     QLabel#SavedNote[ok="true"] { color: $success; }
     QLabel#BaseToolOk { color: $success; font-size: ${fs_sm}px; }
     QLabel#RowTitle { color: $text; font-size: ${fs_sm}px; }
+    /* Accounts and keys (w-237): cards, the sub-page's header, its facts */
+    #Card[state="warning"] { border: 1px solid $warning; }
+    QLabel#OvPill[state="muted"] { background: $surface_2; color: $muted; }
+    QLabel#AccountTile { background: $surface_3; border: 1px solid $border;
+                         border-radius: ${r_xl}px; color: $accent; font-size: ${fs_xs}px;
+                         font-weight: 700; }
+    QLabel#AccountName { color: $text; font-size: ${fs_base}px; }
+    QLabel#AccountTitle { color: $text; font-size: ${fs_display}px; }
+    QLabel#AccountFact { color: $text; font-size: ${fs_lg}px; }
+    QLabel#AccountFactLabel { color: $muted; font-size: ${fs_xs}px; }
     QLabel#RowError { color: $danger; font-size: ${fs_xs}px; }
     #RowRule { background: $border; }
     QLabel#Banner { color: $text; font-size: ${fs_xs}px; }

@@ -2,7 +2,11 @@
 into GradientBackground's cached base, and the window's say-so (desktop Home
 and Theatre only). Offscreen."""
 
+import shutil
+import tempfile
+import threading
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import os
@@ -118,6 +122,186 @@ class Tile(unittest.TestCase):
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")
+class Nave(unittest.TestCase):
+    """w-238: Vespers' nave behind Theatre, one still image, clear in the
+    middle where the games sit."""
+
+    def setUp(self):
+        QApplication.instance() or QApplication([])
+
+    def test_size_dpr_and_a_clear_middle(self):
+        img = effects.nave_image(400, 250, ('#e8e3d6', '#dc4851'), 2.0)
+        self.assertEqual((img.width(), img.height()), (800, 500))
+        self.assertAlmostEqual(img.devicePixelRatio(), 2.0)
+        mid = img.pixelColor(400, 330).alpha()                 # the middle, below the rose
+        edge = max(img.pixelColor(x, y).alpha() for x in range(0, 800, 8) for y in range(0, 500, 8))
+        self.assertLess(mid, 40)
+        self.assertGreater(edge, 60)
+        self.assertIsNone(effects.nave_image(0, 10, ('#fff', '#f00')))
+
+    def test_same_seed_same_image(self):
+        a = effects.nave_image(160, 100, ('#e8e3d6', '#dc4851'))
+        b = effects.nave_image(160, 100, ('#e8e3d6', '#dc4851'))
+        self.assertEqual(a, b)
+
+
+class VespersWindow(_RibbonWindow):
+    """Vespers worn (the bundled file): stone behind desktop Home, the nave
+    behind Theatre only, never both layers at once."""
+
+    def setUp(self):
+        super().setUp()
+        from nexus.gui import theme, widgets
+        self.theme = theme
+        p = mock.patch.object(widgets, 'in_thread', side_effect=lambda fn, cb: cb(fn(), None))
+        p.start()
+        self.addCleanup(p.stop)
+        self.addCleanup(lambda: theme.EVENT.update(key=None, knobs={}))
+        self.win.set_appearance({**self.win.prefs.appearance, **theme.PRESETS['vespers'][1]},
+                                save=False)
+        QApplication.processEvents()
+
+    def test_stone_on_home_nave_in_theatre_only(self):
+        w = self.win
+        self.assertEqual(self.theme.EVENT['key'], 'vespers')
+        w.go(w.HOME)
+        QApplication.processEvents()
+        self.assertEqual(w.background.layer, ('stone', 'subtle'))
+        self.assertIsNone(w.background.record)                 # no nave on the desktop
+        w.set_theatre(True)
+        QApplication.processEvents()
+        t = w._nave._timer                                     # the debounced re-render
+        if t.isActive():
+            t.stop()
+            t.timeout.emit()
+        self.assertIsNotNone(w.background.record)
+        self.assertEqual(w.background.record[1], w.background.rect())
+        with mock.patch.dict(LOOK, {'contrast': True}):
+            w._sync_record()
+            self.assertIsNone(w.background.record)             # the gate closes it
+        w._sync_record()
+        w.set_theatre(False)
+        QApplication.processEvents()
+        self.assertIsNone(w.background.record)
+
+
+class MaskTile(unittest.TestCase):
+    """w-238: one engine draws every bundled mask (cracks, drips, stone) in a
+    theme colour, anchored to an edge or a corner, cached per size."""
+    RED = '#dc4851'
+
+    def setUp(self):
+        QApplication.instance() or QApplication([])
+        effects._TILES.clear()
+
+    def test_tinted_and_clear_outside(self):
+        t = effects.mask_tile('drop', 30, 60, self.RED, anchor='top')
+        self.assertIsInstance(t, QImage)
+        self.assertEqual((t.width(), t.height()), (30, 60))
+        full = [t.pixelColor(x, y) for y in range(60) for x in range(30)
+                if t.pixelColor(x, y).alpha() == 255]
+        self.assertTrue(full)                                # the drip itself
+        self.assertEqual(full[0].name(), self.RED)           # in the colour
+        self.assertEqual(t.pixelColor(0, 59).alpha(), 0)     # beside the drop: clear
+
+    def test_alpha_scales(self):
+        t = effects.mask_tile('drop', 30, 60, self.RED, anchor='top', alpha=0.35)
+        self.assertLessEqual(max(_alphas(t)), round(255 * 0.35) + 1)
+
+    def test_corner_impact_fades_out(self):
+        t = effects.mask_tile('crack-light', 200, 120, '#e8e3d6', anchor='top-right',
+                              share=1.2, fade_to=150)
+        near = [t.pixelColor(x, y).alpha() for y in range(0, 30) for x in range(170, 200)]
+        self.assertGreater(max(near), 100)                   # cracks at the impact corner
+        far = [t.pixelColor(x, y).alpha() for y in range(90, 120) for x in range(0, 30)]
+        self.assertEqual(max(far), 0)                        # gone by the far corner
+
+    def test_cached_and_loaded_once(self):
+        effects._MASKS.clear()
+        real = effects._load_mask
+        with mock.patch.object(effects, '_load_mask', side_effect=real) as load:
+            a = effects.mask_tile('goo', 120, 30, self.RED, anchor='top')
+            b = effects.mask_tile('goo', 120, 30, self.RED, anchor='top')
+            effects.mask_tile('goo', 160, 30, self.RED, anchor='top')
+        self.assertIs(a, b)
+        self.assertEqual(load.call_count, 1)
+
+    def test_lru_is_capped(self):
+        for i in range(effects.TILE_CAP + 10):
+            effects.mask_tile('drop', 10 + i, 20, self.RED, anchor='top')
+        self.assertEqual(len(effects._TILES), effects.TILE_CAP)
+
+    def test_bytes_are_capped_too(self):
+        with mock.patch.object(effects, 'TILE_BYTES', 3 * 200 * 200 * 4):
+            for i in range(6):
+                effects.mask_tile('drop', 200, 200, self.RED, alpha=0.1 + i / 10)
+            self.assertLessEqual(sum(t.sizeInBytes() for t in effects._TILES.values()),
+                                 3 * 200 * 200 * 4)
+            self.assertEqual(len(effects._TILES), 3)
+
+    def test_top_anchor_repeats_along_the_edge(self):
+        m = effects._mask('goo')
+        mw = round(20 * m.width() / m.height())             # the mask at 20 px high
+        t = effects.mask_tile('goo', mw * 4, 20, self.RED, anchor='top')
+        col = lambda x: [t.pixelColor(x, y).alpha() for y in range(20)]   # noqa: E731
+        self.assertEqual(col(mw // 3), col(mw + mw // 3))
+        self.assertEqual(col(mw // 3), col(3 * mw + mw // 3))
+
+    def test_ramp_fades_in_along_x(self):
+        t = effects.mask_tile('goo', 200, 20, self.RED, anchor='top', ramp=(0.3, 0.6))
+        self.assertEqual(max(t.pixelColor(x, 2).alpha() for x in range(0, 55)), 0)
+        self.assertGreater(max(t.pixelColor(x, 2).alpha() for x in range(130, 200)), 200)
+
+    def test_drip_edge_falls_back_to_goo_and_smoke_to_none(self):
+        with tempfile.TemporaryDirectory() as d:
+            shutil.copy(effects.MASK_DIR / 'goo.png', d)
+            with mock.patch.object(effects, 'MASK_DIR', Path(d)), \
+                    mock.patch.dict(effects._MASKS, clear=True):
+                edge = effects.mask_tile('drip-edge', 90, 20, self.RED, anchor='top')
+                goo = effects.mask_tile('goo', 90, 20, self.RED, anchor='top')
+                self.assertEqual(edge, goo)
+                self.assertIsNone(effects.mask_tile('smoke', 90, 20, self.RED))
+                self.assertIsNone(effects.mask_tile('no-such', 90, 20, self.RED))
+
+    def test_a_dropped_in_drip_edge_wins(self):
+        with tempfile.TemporaryDirectory() as d:
+            shutil.copy(effects.MASK_DIR / 'goo.png', d)
+            shutil.copy(effects.MASK_DIR / 'drop.png', Path(d) / 'drip-edge.png')
+            with mock.patch.object(effects, 'MASK_DIR', Path(d)), \
+                    mock.patch.dict(effects._MASKS, clear=True):
+                edge = effects.mask_tile('drip-edge', 90, 20, self.RED, anchor='top')
+                goo = effects.mask_tile('goo', 90, 20, self.RED, anchor='top')
+                self.assertNotEqual(edge, goo)
+
+    def test_dpr(self):
+        t = effects.mask_tile('drop', 30, 60, self.RED, anchor='top', dpr=2.0)
+        self.assertEqual((t.width(), t.height(), t.devicePixelRatio()), (60, 120, 2.0))
+
+    def test_pure_qimage_on_a_thread(self):
+        out = []
+        th = threading.Thread(target=lambda: out.append(effects.mask_tile(
+            'crack-dense', 64, 64, self.RED, anchor='bottom-right', fade_to=60, dpr=1.5)))
+        th.start()
+        th.join()
+        self.assertIsInstance(out[0], QImage)
+        self.assertGreater(max(_alphas(out[0])), 0)
+
+    def test_stone_is_the_grey_photo_at_8_percent(self):
+        self.assertIn('stone', effects.TEXTURES)
+        self.assertEqual(effects.LEVELS['stone'], (0.08, 0.12))
+        t = effects.texture_tile('stone', 'subtle', COLOURS)
+        self.assertIsInstance(t, QImage)
+        al = _alphas(t)
+        self.assertGreater(len(set(al)), 8)                  # a picture, not a fill
+        self.assertLessEqual(max(al), round(255 * 0.08) + 1)
+        px = t.pixelColor(*next((x, y) for y in range(t.height()) for x in range(t.width())
+                                if t.pixelColor(x, y).alpha() > 4))
+        self.assertLess(abs(px.red() - 0xf5), 60)            # the ink, grey
+        full = effects.texture_tile('stone', 'full', COLOURS)
+        self.assertGreater(max(_alphas(full)), max(al))
+
+
+@unittest.skipIf(nx is None, "PyQt6 not available")
 class Background(unittest.TestCase):
     """GradientBackground.set_layer: the texture is baked into the cached base
     once per size, look and layer; no per-frame cost."""
@@ -223,20 +407,40 @@ class Window(_RibbonWindow):
         self.assertIsNone(w.background.layer)
         self.assertIsNone(art.ArtCache.screen)
 
+    def test_japanese_kickers_only_while_worn_and_jp_accents_on(self):
+        import dataclasses
+        from nexus.gui.library import ShelfRow
+        ev = dataclasses.replace(self.win._events_cat[0], jp={'kicker': "ショー", 'resume': "つづき"})
+        self.win._events_cat = [ev]
+        row = ShelfRow("Continue", 150)
+        row.mark_resume()
+        row.setParent(self.win)
+        self.assertEqual(self.theme.EVENT['jp'], {})
+        self.wear('showroom-test')
+        self.assertEqual(self.theme.EVENT['jp'], {'kicker': "ショー", 'resume': "つづき"})
+        self.assertEqual(row.kicker.text(), "つづき")
+        self.win.set_event_knobs(ev.key, {'jp_accents': False})       # the knob off
+        self.assertEqual(self.theme.EVENT['jp'], {})
+        self.assertTrue(row.kicker.isHidden())
+        self.win.set_event_knobs(ev.key, {'jp_accents': True})
+        self.assertFalse(row.kicker.isHidden())
+        self.own()                                                      # the event not worn
+        self.assertEqual(self.theme.EVENT['jp'], {})
+        self.assertTrue(row.kicker.isHidden())
+
     def test_knobs_change_without_restyle(self):
         w = self.win
         w.go(w.HOME)
         self.wear('showroom-test')
         with mock.patch.object(w.restyler, 'restyle') as restyle:
-            w.set_event_knobs('showtime-test', {'background': 'dots',
-                                                'background_strength': 'full'})
-            self.assertEqual(w.background.layer, ('dots', 'full'))
+            w.set_event_knobs('showtime-test', {'background_strength': 'full'})
+            self.assertEqual(w.background.layer, ('grain', 'full'))
             w.set_event_knobs('showtime-test', {'background_strength': 'off'})
             self.assertIsNone(w.background.layer)
             w.set_event_knobs('showtime-test', {'background_strength': 'subtle',
                                                 'cover_screen': 'off'})
             self.assertIsNone(art.ArtCache.screen)
-            self.assertEqual(w.background.layer, ('dots', 'subtle'))
+            self.assertEqual(w.background.layer, ('grain', 'subtle'))
         restyle.assert_not_called()
 
     def test_motion_glow_and_contrast(self):
@@ -403,9 +607,11 @@ class Window(_RibbonWindow):
         self.assertEqual({m.logo for m in marks}, {'vertical'})       # the fixture's logo C
         self.assertEqual(th.FONTS.jp, th.JP_FAMILY)
         with mock.patch.object(w.restyler, 'restyle') as restyle:
-            w.set_event_knobs('showtime-test', {'logo': 'seal'})
+            w.set_event_knobs('showtime-test', {'logo': 'default'})   # w-238: only its own or neutral
         restyle.assert_not_called()
-        self.assertEqual({m.logo for m in marks}, {'seal'})
+        self.assertEqual({m.logo for m in marks}, {'default'})
+        w.set_event_knobs('showtime-test', {'logo': 'vertical'})
+        self.assertEqual({m.logo for m in marks}, {'vertical'})
         self.own()
         self.assertEqual({m.logo for m in marks}, {'default'})
         self.assertEqual((th.FONTS.display, th.FONTS.jp), (th.FONTS.ui, th.FONTS.ui))

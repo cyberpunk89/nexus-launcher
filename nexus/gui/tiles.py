@@ -4,14 +4,16 @@ import html
 import os
 
 from PyQt6.QtCore import (pyqtProperty, pyqtSignal, QEasingCurve, QPoint, QPointF,
-    QPropertyAnimation, QRectF, Qt, QTimer)
+    QPropertyAnimation, QRectF, QSequentialAnimationGroup, Qt, QTimer)
 from PyQt6.QtGui import (QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen,
     QPixmap)
 from PyQt6.QtWidgets import QFrame, QToolButton
 
 from .fmt import fmt_hours, fmt_relative, fmt_size
 from .motion import anim_ms, press
-from .theme import FONTS, FS, G, GRAD, is_light, LOOK, MS, P, pill, R, scaled, SP, TILE_LIFT, TILE_W
+from . import effects
+from .theme import (event_piece, FONTS, FS, G, GRAD, is_light, LOOK, MS, P, pill, R, scaled, SP,
+                    TILE_LIFT, TILE_W)
 
 
 class _PressIn:
@@ -88,6 +90,8 @@ class GameTile(QFrame, _PressIn):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._hover = 0.0
+        self._crack_t = 0.0                     # Theatre's crack on focus (w-238)
+        self._crack_anim = None
         self._selected = False
         self.job: Job | None = None
         self.mark_new = False                   # "New" pill: installed, never played
@@ -294,6 +298,7 @@ class GameTile(QFrame, _PressIn):
     def hideEvent(self, ev):
         super().hideEvent(ev)
         self._press_reset()
+        self._crack_stop()
         if self._spinner is not None:
             self._spinner.stop()
 
@@ -315,6 +320,67 @@ class GameTile(QFrame, _PressIn):
 
     hoverT = pyqtProperty(float, _get_hover, _set_hover)
     pressT = pyqtProperty(float, _PressIn._get_press, _PressIn._set_press)
+
+    # ---- cracked glass (Vespers, w-238; cover_screen = 'crack') ----
+    # (mask, anchor, size as a share of the longer side, fade as a share of
+    # the height, strength). The desktop: only the hovered or focused cover,
+    # from its lower-right corner, at 35 %, following the hover glow. Theatre:
+    # the focused card cracks from its top-right corner, then heals.
+    CRACK = {False: ('crack-light', 'bottom-right', 1.95, 0.83, 0.35),
+             True: ('crack-dense', 'top-right', 1.5, 0.85, 0.5)}
+
+    def _get_crack(self) -> float:
+        return self._crack_t
+
+    def _set_crack(self, v: float):
+        self._crack_t = float(v)
+        self.update()
+
+    crackT = pyqtProperty(float, _get_crack, _set_crack)
+
+    def _crack_mode(self) -> str:
+        on = self.theatre and event_piece('cover_screen', 'crack')
+        return effects.effect_mode(on, self.isVisible(), motion=anim_ms(1) > 0,
+                                   glow=LOOK['glow'], contrast=LOOK['contrast'])
+
+    def _crack_focus(self):
+        """Theatre: the focused card cracks over MS['crack'], then heals over
+        MS['heal']. Only while effects may move ('run'): reduced or no
+        motion, Glow Off and High contrast show nothing."""
+        if self._crack_mode() != 'run':
+            return
+        if self._crack_anim is None:
+            grp = QSequentialAnimationGroup(self)
+            for a, b, curve in ((0.0, 1.0, QEasingCurve.Type.OutCubic),
+                                (1.0, 0.0, QEasingCurve.Type.InOutSine)):
+                an = QPropertyAnimation(self, b'crackT', grp)
+                an.setStartValue(a)
+                an.setEndValue(b)
+                an.setEasingCurve(curve)
+                grp.addAnimation(an)
+            self._crack_anim = grp
+        self._crack_anim.stop()
+        self._crack_anim.animationAt(0).setDuration(anim_ms(MS['crack']))
+        self._crack_anim.animationAt(1).setDuration(anim_ms(MS['heal']))
+        self._crack_anim.start()
+
+    def _crack_stop(self):
+        if self._crack_anim is not None:
+            self._crack_anim.stop()
+        self._crack_t = 0.0
+
+    def _paint_crack(self, pt: QPainter, body: QRectF):
+        k = self._crack_t if self.theatre else self._hover
+        if k <= 0.01 or not event_piece('cover_screen', 'crack'):
+            return
+        name, anchor, share, fade, alpha = self.CRACK[bool(self.theatre)]
+        img = effects.mask_tile(name, int(self.tw), int(self.th), P['text'], alpha=alpha,
+                                anchor=anchor, share=share, fade_to=fade * self.th,
+                                dpr=max(1.0, self.devicePixelRatioF()))
+        if img is not None:
+            pt.setOpacity(min(1.0, k))
+            pt.drawImage(body.topLeft(), img)
+            pt.setOpacity(1.0)
 
     # Hover is a glow, not a lift (2026-12-05 Motion Lab pick): the art stays
     # put and the accent edge brightens. True brings the old lift and zoom back.
@@ -374,6 +440,7 @@ class GameTile(QFrame, _PressIn):
         if self._anim is not None:
             self._anim.stop()
         self._hover = 0.0
+        self._crack_stop()
         self._place_buttons()
         self._sync_buttons()
 
@@ -395,6 +462,8 @@ class GameTile(QFrame, _PressIn):
 
     def focusInEvent(self, ev):
         self._hovered(True)
+        if self.theatre:
+            self._crack_focus()
         super().focusInEvent(ev)
 
     def focusOutEvent(self, ev):
@@ -485,6 +554,7 @@ class GameTile(QFrame, _PressIn):
                           max(0.35 - 0.2 * self._hover, 0.28 * self._hover) if owned else
                           0.28 * self._hover)
             pt.fillRect(body, dim)
+        self._paint_crack(pt, body)
 
         # The caption (and its gradient) fades in with hover; pending tiles and
         # wide cards always show it.

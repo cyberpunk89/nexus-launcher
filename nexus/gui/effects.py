@@ -9,6 +9,11 @@
 - `record_image` / `record_place` (w-225): Theatre's "pressed record, setting
   sun" backdrop, the focused game's art pressed into grooves in two inks
   with a sun label; rendered on the worker, placed by RecordBackdrop.
+- `mask_tile` (w-238): a bundled grey mask (assets/masks: cracks, drips,
+  the stone) filled with a theme colour, anchored to an edge or a corner,
+  cached per size. Covers, the hero, Theatre's focus card, the drip edge,
+  the plaque, Play and the wordmark all draw through it; `texture_tile`'s
+  'stone' is the same mask as a tile. `nave_image`: Theatre's nave.
 
 Everything here works on QImage only, never QPixmap or a QObject, so it is
 safe on a worker thread (Pitfalls - Qt and PyQt).
@@ -18,14 +23,19 @@ from __future__ import annotations
 
 import math
 import random
+import threading
+from collections import OrderedDict
+from pathlib import Path
 
 from PyQt6.QtCore import QPointF, QRect, QRectF, Qt
-from PyQt6.QtGui import QBrush, QColor, QImage, QPainter, QPen
+from PyQt6.QtGui import QBrush, QColor, QImage, QLinearGradient, QPainter, QPen, QRadialGradient
 
-TEXTURES = ('grain', 'dots', 'tint')
+TEXTURES = ('grain', 'dots', 'tint', 'stone')
 # Alpha of each texture at background_strength subtle / full. Quiet paper:
 # the full value is still well under what would fight the text.
-LEVELS = {'grain': (0.06, 0.11), 'dots': (0.07, 0.13), 'tint': (0.05, 0.09)}
+LEVELS = {'grain': (0.06, 0.11), 'dots': (0.07, 0.13), 'tint': (0.05, 0.09),
+          'stone': (0.08, 0.12)}
+STONE_SIDE = 320                                # the stone tile, logical px (the mask's own size)
 SCREEN = {'off': None, 'subtle': 0.25}          # cover_screen knob -> strength
 GRAIN_SIDE = 128                                # grain tile, logical px
 DOT_STEP = 6                                    # dots tile: half its side, logical px
@@ -102,7 +112,8 @@ def texture_tile(preset: str, strength: str, colours, dpr: float = 1.0,
 
     grain: seeded noise (randbytes into Alpha8) in the ink colour.
     dots:  a 45° dot lattice in the accent.
-    tint:  a flat wash of the partner."""
+    tint:  a flat wash of the partner.
+    stone: the grey stone mask (w-238) in the ink; None if it is missing."""
     level = _level(preset, strength)
     if level is None:
         return None
@@ -110,6 +121,9 @@ def texture_tile(preset: str, strength: str, colours, dpr: float = 1.0,
     ink, accent, partner = (list(colours) + [None, None, None])[:3]
     accent = accent or ink
     partner = partner or accent
+    if preset == 'stone':
+        return mask_tile('stone', STONE_SIDE, STONE_SIDE, ink, alpha=level, anchor='fill',
+                         dpr=dpr)
     if preset == 'grain':
         side = -(-round(GRAIN_SIDE * dpr) // 4) * 4    # Alpha8 rows 4-byte aligned (dpr 1.1)
         top = round(255 * level)
@@ -251,3 +265,256 @@ def record_place(mode: str, w: int, h: int, horizon: int) -> QRect | None:
         r = round(min(w * 0.36, h * 0.62))
         cx, cy = w // 2, int(horizon)
     return QRect(cx - r, cy - r, 2 * r, 2 * r)
+
+
+# --- masks (w-238) -------------------------------------------------------------
+# A mask is a grey file in assets/masks (tools/event_masks.py makes them):
+# white is full ink. It is read once into Alpha8 and drawn from there, QImage
+# only, so a worker may draw it too. A name without a file falls back
+# (FALLBACK) or draws nothing: the drip edge is goo's drips until the FreeSVG
+# border is dropped in as drip-edge.png; the smoke has no file yet (Theatre's
+# fog is painted).
+
+MASK_DIR = Path(__file__).resolve().parents[2] / 'assets' / 'masks'
+FALLBACK = {'drip-edge': 'goo', 'smoke': None}
+ANCHORS = ('top', 'bottom', 'fill', 'centre', 'top-left', 'top-right', 'bottom-left',
+           'bottom-right')
+TILE_CAP = 48                                   # drawn tiles kept (LRU)
+TILE_BYTES = 24 << 20                           # and at most this many bytes of them
+_MASKS: dict = {}                               # name -> Alpha8 QImage, or None (tried)
+_TILES: OrderedDict = OrderedDict()
+_LOCK = threading.Lock()
+
+
+def _load_mask(name: str) -> QImage | None:
+    for ext in ('png', 'jpg'):
+        path = MASK_DIR / f"{name}.{ext}"
+        if path.is_file():
+            img = QImage(str(path))
+            if img.isNull():
+                return None
+            g = img.convertToFormat(QImage.Format.Format_Grayscale8)
+            ptr = g.constBits()
+            ptr.setsize(g.sizeInBytes())
+            return QImage(bytes(ptr), g.width(), g.height(), g.bytesPerLine(),
+                          QImage.Format.Format_Alpha8).copy()
+    return None
+
+
+def _mask(name: str) -> QImage | None:
+    """The mask `name` as Alpha8, read once; its fallback's when it has no
+    file; None when neither has one."""
+    seen = set()
+    while name is not None and name not in seen:
+        seen.add(name)
+        with _LOCK:
+            if name not in _MASKS:
+                _MASKS[name] = _load_mask(name)
+            m = _MASKS[name]
+        if m is not None:
+            return m
+        name = FALLBACK.get(name)
+    return None
+
+
+def blood(accent) -> QColor:
+    """Dried blood: the accent, darker (the drips' lower end, w-238)."""
+    return QColor(accent).darker(157)
+
+
+def mask_tile(name: str, w: int, h: int, colour, *, alpha: float = 1.0,
+              anchor: str = 'top-left', share: float = 1.0, dpr: float = 1.0,
+              fade_to: float | None = None, ramp: tuple | None = None) -> QImage | None:
+    """The mask `name` filled with `colour` at `alpha`, in a w x h (logical
+    px) premultiplied image at `dpr`, clear where the mask isn't. `colour`
+    may be a (top, bottom) pair: a vertical gradient (crimson to dried blood). None when the
+    mask has no file (and no fallback) or the size is empty. Cached (LRU,
+    TILE_CAP tiles and TILE_BYTES); worker-safe.
+
+    anchor  'top' / 'bottom': the mask `share` x h high, repeated along that
+            edge (drip edges). 'fill': stretched over the whole tile (the
+            stone). 'centre': `share` x the shorter side, centred. A corner
+            ('top-right', ...): the mask's centre (the crack's impact) on that
+            corner, `share` x the longer side across.
+    fade_to radial fade from the anchor point: full to 0.3 x fade_to, gone
+            at fade_to (logical px).
+    ramp    (start, end) as shares of the width: clear before start, full
+            from end (a drip edge that fades in from the middle)."""
+    m = _mask(name)
+    if m is None or w <= 0 or h <= 0 or anchor not in ANCHORS:
+        return None
+    dpr = max(1.0, float(dpr or 1.0))
+    pair = tuple(QColor(x) for x in colour) if isinstance(colour, (tuple, list)) else None
+    c = pair[0] if pair else QColor(colour)
+    key = (name, int(w), int(h), tuple(x.rgba() for x in pair) if pair else c.rgba(),
+           round(float(alpha), 3), anchor,
+           round(float(share), 3), dpr, fade_to, ramp, m.cacheKey())
+    with _LOCK:
+        hit = _TILES.get(key)
+        if hit is not None:
+            _TILES.move_to_end(key)
+            return hit
+    out = QImage(math.ceil(w * dpr), math.ceil(h * dpr),
+                 QImage.Format.Format_ARGB32_Premultiplied)
+    out.fill(Qt.GlobalColor.transparent)
+    pt = QPainter(out)
+    pt.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    pt.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pt.scale(dpr, dpr)
+    ratio = m.width() / max(1, m.height())
+    if anchor in ('top', 'bottom'):
+        mh = max(1.0, h * share)
+        mw = mh * ratio
+        y = 0.0 if anchor == 'top' else h - mh
+        x = 0.0
+        while x < w:
+            pt.drawImage(QRectF(x, y, mw, mh), m)
+            x += mw
+        focus = QPointF(w / 2, y)
+    elif anchor == 'fill':
+        pt.drawImage(QRectF(0, 0, w, h), m)
+        focus = QPointF(w / 2, h / 2)
+    else:
+        side = share * (min(w, h) if anchor == 'centre' else max(w, h))
+        if anchor == 'centre':
+            focus = QPointF(w / 2, h / 2)
+        else:
+            focus = QPointF(w if 'right' in anchor else 0, h if 'bottom' in anchor else 0)
+        sw, sh = (side, side / ratio) if ratio >= 1 else (side * ratio, side)
+        pt.drawImage(QRectF(focus.x() - sw / 2, focus.y() - sh / 2, sw, sh), m)
+    pt.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
+    if fade_to:
+        g = QRadialGradient(focus, float(fade_to))
+        g.setColorAt(0.0, QColor(0, 0, 0, 255))
+        g.setColorAt(0.3, QColor(0, 0, 0, 255))
+        g.setColorAt(1.0, QColor(0, 0, 0, 0))
+        pt.fillRect(QRectF(0, 0, w, h), QBrush(g))
+    if ramp:
+        g = QLinearGradient(w * ramp[0], 0.0, w * max(ramp[1], ramp[0] + 1e-3), 0.0)
+        g.setColorAt(0.0, QColor(0, 0, 0, 0))
+        g.setColorAt(1.0, QColor(0, 0, 0, 255))
+        pt.fillRect(QRectF(0, 0, w, h), QBrush(g))
+    pt.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+    k = max(0.0, min(1.0, float(alpha)))
+    if pair:
+        g = QLinearGradient(0.0, 0.0, 0.0, float(h))
+        for at, col in ((0.0, pair[0]), (1.0, pair[1])):
+            col = QColor(col)
+            col.setAlphaF(k * col.alphaF())
+            g.setColorAt(at, col)
+        pt.fillRect(QRectF(0, 0, w, h), QBrush(g))
+    else:
+        ink = QColor(c)
+        ink.setAlphaF(k * c.alphaF())
+        pt.fillRect(QRectF(0, 0, w, h), ink)
+    pt.end()
+    out.setDevicePixelRatio(dpr)
+    with _LOCK:
+        _TILES[key] = out
+        total = sum(t.sizeInBytes() for t in _TILES.values())
+        while len(_TILES) > 1 and (len(_TILES) > TILE_CAP or total > TILE_BYTES):
+            total -= _TILES.popitem(last=False)[1].sizeInBytes()
+    return out
+
+
+# --- the nave (Vespers' Theatre backdrop, w-238) --------------------------------
+# One still image, baked on the worker and drawn through GradientBackground's
+# record layer (at its RECORD_ALPHA, so the strengths below are about 2.5x
+# what shows): a faded rose window with lit cracks top right, candelabras with
+# a candle glow in the bottom corners, a raven high at each side, one band of
+# painted fog low down (the Kenney smoke, when it lands as masks/smoke.png, is
+# for a moving fog later), and the middle left clear for the titles and cards.
+
+NAVE = {'rose': 0.34, 'cracks': 0.34, 'candle': 0.62, 'raven': 0.5, 'glow': 0.30, 'fog': 0.11}
+NAVE_CANDLE_H, NAVE_RAVEN_H = 0.10, 0.075     # shares of the height
+NAVE_HINT = 0.05                              # the hint bar's share of the height, kept clear
+NAVE_RAVEN_Y = 0.12                           # under the top bar, above the nav row
+
+
+def nave_image(w: int, h: int, colours, dpr: float = 1.0, seed: int = 11) -> QImage | None:
+    """The nave, w x h logical px at `dpr`, premultiplied ARGB, clear where
+    nothing is drawn. `colours`: (ink, accent) as names Qt reads. None for an
+    empty size. Worker-safe (QImage only, masks through mask_tile)."""
+    if w <= 0 or h <= 0:
+        return None
+    dpr = max(1.0, float(dpr or 1.0))
+    ink, accent = QColor(colours[0]), QColor(colours[1])
+    out = QImage(math.ceil(w * dpr), math.ceil(h * dpr), QImage.Format.Format_ARGB32_Premultiplied)
+    out.fill(Qt.GlobalColor.transparent)
+    pt = QPainter(out)
+    pt.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pt.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    pt.scale(dpr, dpr)
+
+    def glow(cx, cy, r, colour, a):
+        g = QRadialGradient(QPointF(cx, cy), r)
+        c0, c1 = QColor(colour), QColor(colour)
+        c0.setAlphaF(a)
+        c1.setAlphaF(0.0)
+        g.setColorAt(0.0, c0)
+        g.setColorAt(1.0, c1)
+        pt.fillRect(QRectF(cx - r, cy - r, 2 * r, 2 * r), QBrush(g))
+
+    # The rose window, high on the right, half out of the top edge.
+    side = round(h * 0.66)
+    rx, ry = round(w * 0.74 - side / 2), round(-h * 0.10)
+    rose = mask_tile('rose-window', side, side, ink, alpha=NAVE['rose'], anchor='centre',
+                     fade_to=side * 0.56, dpr=dpr)
+    if rose is not None:
+        pt.drawImage(QPointF(rx, ry), rose)
+    cracks = mask_tile('crack-dense', side, side, accent, alpha=NAVE['cracks'], anchor='centre',
+                       share=1.25, fade_to=side * 0.5, dpr=dpr)
+    if cracks is not None:
+        pt.drawImage(QPointF(rx, ry), cracks)
+    glow(rx + side * 0.5, ry + side * 0.5, side * 0.42, accent, NAVE['glow'] * 0.5)
+    # Candelabras low in the bottom corners, just above the hint bar, a
+    # candle glow behind each; a raven high at each side edge, under the top
+    # bar and above the nav row, facing in. Both stay out of the nav, its
+    # labels and the focused row (Ribbon and Tabs, 1280 x 800 to 1920 x 1080).
+    ch = round(h * NAVE_CANDLE_H)
+    rv = round(h * NAVE_RAVEN_H)
+    for side_, flip in ((0, False), (1, True)):
+        x = w * 0.012 if not side_ else w * 0.988 - ch
+        y = h * (1 - NAVE_HINT) - ch
+        glow(x + ch * 0.5, y + ch * 0.18, ch * 1.1, accent, NAVE['glow'])
+        cand = mask_tile('candelabra', ch, ch, ink, alpha=NAVE['candle'], anchor='fill', dpr=dpr)
+        if cand is not None:
+            pt.drawImage(QPointF(x, y), cand)
+        raven = mask_tile('raven', rv, rv, ink, alpha=NAVE['raven'], anchor='fill', dpr=dpr)
+        if raven is not None:
+            px, py = (w * 0.02 if not flip else w * 0.98 - rv), h * NAVE_RAVEN_Y
+            pt.save()
+            if flip:                                   # facing in, towards the middle
+                pt.translate(px + rv, py)
+                pt.scale(-1, 1)
+                pt.drawImage(QPointF(0, 0), raven)
+            else:
+                pt.drawImage(QPointF(px, py), raven)
+            pt.restore()
+    # One band of fog, low down, baked (it doesn't drift).
+    rnd = random.Random(seed)
+    for _ in range(9):
+        rw, rh = rnd.uniform(w * 0.15, w * 0.32), rnd.uniform(h * 0.05, h * 0.11)
+        cx, cy = rnd.uniform(0, w), rnd.uniform(h * 0.62, h * 0.95)
+        g = QRadialGradient(QPointF(cx, cy), rw)
+        c0, c1 = QColor(ink), QColor(ink)
+        c0.setAlphaF(NAVE['fog'])
+        c1.setAlphaF(0.0)
+        g.setColorAt(0.0, c0)
+        g.setColorAt(1.0, c1)
+        pt.save()
+        pt.translate(cx, cy)
+        pt.scale(1.0, rh / rw)
+        pt.translate(-cx, -cy)
+        pt.fillRect(QRectF(cx - rw, cy - rw, 2 * rw, 2 * rw), QBrush(g))
+        pt.restore()
+    # The middle stays clear: the titles and the cards sit there.
+    pt.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationOut)
+    hole = QRadialGradient(QPointF(w * 0.42, h * 0.5), max(w, h) * 0.30)
+    hole.setColorAt(0.0, QColor(0, 0, 0, 255))
+    hole.setColorAt(0.55, QColor(0, 0, 0, 200))
+    hole.setColorAt(1.0, QColor(0, 0, 0, 0))
+    pt.fillRect(QRectF(0, 0, w, h), QBrush(hole))
+    pt.end()
+    out.setDevicePixelRatio(dpr)
+    return out

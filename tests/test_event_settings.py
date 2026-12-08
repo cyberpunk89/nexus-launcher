@@ -24,7 +24,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         from nexus.gui import seasons, theme
         self.theme, self.seasons = theme, seasons
-        self.cat = seasons.SEASONS + events.catalogue(FIXTURE)
+        self.cat = seasons.SEASONS[:1] + events.catalogue(FIXTURE)   # Festive and the fixture
         for name in ('THEMES', 'PRESETS', 'EVENT_LOOKS'):
             p = mock.patch.dict(getattr(theme, name))
             p.start()
@@ -34,7 +34,7 @@ class Base(unittest.TestCase):
 
     def register(self):
         if 'showtime-test' not in self.theme.EVENT_LOOKS.values():
-            self.theme.register_event_looks(self.cat[len(self.seasons.SEASONS):])
+            self.theme.register_event_looks(self.cat[1:])
 
     def ap(self, look=None):
         look = self.theme.PRESETS[look][1] if look else {}
@@ -149,9 +149,9 @@ class Desktop(Base):
         self.assertEqual(acts, [('showtime-test', 'try')])
         ctl = page.panel.controls
         self.assertEqual(set(ctl), {r for r in events.KNOBS if r in self.cat[-1].knobs})
-        ctl['logo'].set_current('seal', emit=True)
+        ctl['logo'].set_current('default', emit=True)
         ctl['confetti'.replace('confetti', 'play_ticket')].setChecked(False)
-        self.assertEqual(knobs, [('showtime-test', 'logo', 'seal'),
+        self.assertEqual(knobs, [('showtime-test', 'logo', 'default'),
                                  ('showtime-test', 'play_ticket', False)])
         page.back.emit()
         self.assertEqual(pg.current_category(), 'events')
@@ -222,7 +222,7 @@ class Desktop(Base):
         self.assertEqual(a.prefs.save.call_count, 1)
         self.assertEqual(b.prefs.save.call_count, 1)
         pg.open_event('showtime-test')
-        pg.event_page.panel.controls['logo'].set_current('seal', emit=True)
+        pg.event_page.panel.controls['logo'].set_current('default', emit=True)
         a.set_event_knobs.assert_not_called()
         b.set_event_knobs.assert_called_once()
 
@@ -253,9 +253,8 @@ class Desktop(Base):
         pg.open_event('showtime-test')
         before = pg.event_page.changes.text()
         self.assertIn("Logo: Vertical", before)
-        pg.event_page.panel.controls['logo'].set_current('seal', emit=True)
-        self.assertIn("Logo: Seal", pg.event_page.changes.text())
-        self.assertNotIn("Logo: Vertical", pg.event_page.changes.text())
+        pg.event_page.panel.controls['logo'].set_current('default', emit=True)
+        self.assertNotIn("Logo:", pg.event_page.changes.text())
 
     def test_existing_look_swatches_and_search_still_work(self):
         pg = self.page()
@@ -265,6 +264,30 @@ class Desktop(Base):
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")
+class VespersStrength(Base):
+    """Audit 2026-12-08: the strength row follows Vespers' Stone background
+    on the desktop page too (event_panel.STRENGTH_ON), not only on open."""
+
+    def test_strength_row_stays_on_for_stone_after_a_knob_change(self):
+        vesp = next(e for e in events.bundled() if e.key == 'vespers')
+        self.cat = self.cat[:1] + (vesp,)
+        win = mock.Mock()
+        win.prefs.events = events.clean_events(None)
+        win._events_cat = self.cat
+        win.prefs.appearance = self.ap()
+        win.set_event_knobs.side_effect = lambda k, kn: win.prefs.events['by_key'].setdefault(
+            k, {'offered': None, 'tried': False, 'knobs': {}})['knobs'].update(kn)
+        pg = self.page(today=date(2026, 12, 10))
+        pg.attach(win)
+        pg.open_event('vespers')
+        ctl = pg.event_page.panel.controls
+        self.assertTrue(ctl['background_strength'].isEnabled())
+        ctl['background'].set_current('none', emit=True)
+        self.assertFalse(ctl['background_strength'].isEnabled())
+        ctl['background'].set_current('stone', emit=True)
+        self.assertTrue(ctl['background_strength'].isEnabled())
+
+
 class Theatre(Base):
     def sheet(self):
         from PyQt6.QtWidgets import QWidget
@@ -298,8 +321,8 @@ class Theatre(Base):
         self.assertEqual(rows['event.background'].value, 'grain')
         self.assertIs(rows['event.play_ticket'].value, True)
         rows['event.play_ticket'].step(1, wrap=True)
-        rows['event.logo'].step(1)
-        self.assertEqual(got, [('event.play_ticket', False), ('event.logo', 'seal')])
+        rows['event.logo'].step(-1)                    # its own or the neutral one (w-238)
+        self.assertEqual(got, [('event.play_ticket', False), ('event.logo', 'default')])
 
     def test_rebuilt_on_open_and_gone_when_the_look_is(self):
         self.wear('poster-test')

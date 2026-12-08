@@ -90,7 +90,8 @@ class Tokens(unittest.TestCase):
             'page': 480, 'theatre_tab': 640, 'theatre_lag': 160, 'switch': 480, 'segment': 360,
             'hover': 480, 'tile_press': 280, 'tile_release': 400, 'shelf': 640, 'hero': 900,
             'ribbon': 664, 'details': 520, 'tint': 1600, 'progress': 900, 'wheel': 4800,
-            'ticket': 220, 'record': 300})     # event kit (w-224/w-225): the spec's own timings
+            'ticket': 220, 'record': 300,      # event kit (w-224/w-225): the spec's own timings
+        'crack': 150, 'heal': 1200, 'drip': 900})   # Vespers (w-238): crack, heal, drip
 
 
 if nx is not None:

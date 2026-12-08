@@ -2,7 +2,9 @@
 
 import os
 import re
+import shlex
 import shutil
+import subprocess
 import sys
 import zlib
 from datetime import datetime
@@ -521,7 +523,7 @@ def add_steam_shortcut_native(display_name: str, slug: str, exe: Path,
                               game_dir: Path, proton: Path,
                               artwork: dict | None,
                               launch_options: str | None = None,
-                              native: bool = False) -> int | None:
+                              native: bool = False, store_auth: bool = False) -> int | None:
     """Add a non-Steam shortcut that Steam runs the *native* way: the raw game
     .exe through a forced Proton, with the prefix redirected to our installed
     game_dir. This matches how Heroic runs it. On Windows (no compatdata)
@@ -534,12 +536,25 @@ def add_steam_shortcut_native(display_name: str, slug: str, exe: Path,
 
     `native`: the game is a Linux build and `exe` its start script: Steam runs
     it as itself (no forced Proton, no prefix redirect) and a Proton mapping an
-    earlier shortcut for it had is cleared."""
+    earlier shortcut for it had is cleared.
+
+    `store_auth`: the game needs its store's sign-in at every start (Epic):
+    the shortcut runs `nexus-cli --launch SLUG --from-steam`, which fetches it
+    (a Linux program: no forced Proton, no prefix redirect); the launch
+    profile's options are in launch.sh, so `launch_options` is not used."""
     try:
         import vdf  # noqa: F401
     except ImportError:
         log.print("  [i] Steam: python 'vdf' library not available — skipping.")
         return None
+    if store_auth:
+        from nexus.paths import cli_command
+        # nexus-cli --launch starts the game from the exe's own folder itself
+        # (sunshine._start_game cwd), so StartDir is only nexus-cli's.
+        argv = cli_command()           # the whole command: from source on Windows it is python + a script
+        quote = shlex.quote if features.has('compatdata') else (lambda a: subprocess.list2cmdline([a]))
+        exe, native = Path(argv[0]), True
+        launch_options = ' '.join([*map(quote, argv[1:]), '--launch', slug, '--from-steam'])
     compat = features.has('compatdata') and not native    # Linux: through Proton, in our prefix
     if not (exe and (proton or not compat)):
         log.print("  [i] Steam: need a game exe and a Proton for native mode — skipping.")

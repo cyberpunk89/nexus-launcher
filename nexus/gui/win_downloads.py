@@ -54,6 +54,16 @@ def install_source(argv) -> list:
         else args[:1]
 
 
+def _store_name(other: str) -> str:
+    """The store Epic says manages a game, as people know it."""
+    low = ' '.join(other.lower().split())
+    if low in ('origin', 'ea', 'ea app', 'the ea app', 'ea desktop'):
+        return "the EA app"
+    if low in ('uplay', 'ubisoft', 'ubisoft connect'):
+        return "Ubisoft Connect"
+    return other
+
+
 class DownloadsMixin:
     """Part of MainWindow (nexus/gui/window.py), which mixes it in; `self` is
     the window."""
@@ -1048,7 +1058,15 @@ class DownloadsMixin:
         if game.get('source') == 'gog' and game.get('app_name'):
             # Nexus installs it from GOG itself: a card on Downloads follows
             # it (on Windows too; GOG Galaxy is the game's second action).
-            self._gog_install(game)
+            self._install_from_store(game)
+            return
+        if game.get('source') == 'epic' and game.get('app_name'):
+            other = str((game.get('epic') or {}).get('third_party') or '')
+            if other:                       # Epic only lists it: another store installs it
+                self.toast(f"Install {name} in {_store_name(other)}: Epic doesn't install "
+                           f"that game.", 'info', None, 5000)
+            else:                           # Nexus installs it from Epic (w-232; Windows w-234)
+                self._install_from_store(game)
             return
         if game.get('source') == 'gog':
             # A row without its product id: GOG Galaxy at the game, or its
@@ -1075,20 +1093,22 @@ class DownloadsMixin:
         self._game_changed(slug)
         self._watch_installs()
 
-    def _gog_install(self, game):
-        """Install an owned GOG game from GOG itself. When it has a Linux
-        version that is older than the Windows one (and Linux versions are
-        preferred), ask which to install; otherwise queue it and let the CLI
-        pick (`--platform auto`)."""
+    def _install_from_store(self, game):
+        """Install an owned store game (GOG, Epic) from the store itself:
+        --store-install SOURCE:APP. When a GOG game has a Linux version that
+        is older than the Windows one (and Linux versions are preferred),
+        ask which to install; otherwise queue it and let the CLI pick
+        (`--platform auto`)."""
         slug, name = game['slug'], game.get('display_name', game['slug'])
-        spec = f"gog:{game['app_name']}"
+        spec = f"{game['source']}:{game['app_name']}"
         base = [*CLI, '--store-install', spec, '--yes', '--log', '--defer-steam']
 
         def queue(*extra):
             self._start_install([*base, *extra], name, slug)
             self._poll_torrents()
 
-        if not has('native_games') or not self.config.get('prefer_native', True):
+        if game['source'] != 'gog' or not has('native_games') \
+                or not self.config.get('prefer_native', True):
             queue()
             return
 

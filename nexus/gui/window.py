@@ -6,6 +6,7 @@ import json
 import os
 import time
 from datetime import date, datetime
+from functools import partial
 from pathlib import Path
 
 from PyQt6.QtCore import QEvent, QProcess, Qt, QTimer, QUrl
@@ -24,6 +25,7 @@ from . import effects, seasons
 from .art import ART
 from .theme import apply_appearance, EVENT, FS, G, LOOK, normalize_appearance, P, scaled, SP
 from .topbar import _TabHandle, TopBar, Wordmark
+from .ticket import TicketButton
 from .snow import SnowLayer
 from .win_library import LibraryMixin
 from .win_nav import NavigationMixin
@@ -236,6 +238,8 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self.theatre_settings = TheatreSettings(self.theatre, THEATRE_SCALE)
         self.theatre_settings.changed.connect(self._theatre_setting)
         self.theatre_settings.all_settings.connect(self._theatre_all_settings)
+        self.theatre_settings.account.connect(self._theatre_account)
+        self._theatre_stores: dict = {}         # store key -> its last (status, err)
         self.theatre_settings.closed.connect(self._show_session)
         self.theatre.settings_sheet.connect(self.open_theatre_settings)
         # The Ribbon layout (w-108): its Settings items, its moves.
@@ -301,6 +305,10 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self.theatre.search.closed.connect(self.theatre_modal.keyboard_closed)
         self._theatre = False
         self._was_state = Qt.WindowState.WindowNoState
+        self._event_day: date | None = None         # check_events' last day (w-238)
+        self._event_timer = QTimer(self)            # a Nexus left running in the tray
+        self._event_timer.setInterval(30 * 60 * 1000)
+        self._event_timer.timeout.connect(lambda: self.check_events(date.today()))
         self.cursor_hider = CursorHider(self)
         self.hints = HintBar()
         outer_root.addWidget(self.hints)
@@ -498,6 +506,8 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self._note_version(used_before)
         if not self._first_run and not os.environ.get('NEXUS_NO_SETUP'):
             QTimer.singleShot(2500, lambda: alive(self) and self.offer_season(date.today()))
+            self._event_day = date.today()          # start-up did the restore (app.py)
+            self._event_timer.start()
         if not self._first_run:                 # setup must not write library.json (w-15)
             self.prefs.starts += 1
             self.prefs.save()
@@ -935,9 +945,15 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         got = seasons.worn(self.prefs.appearance, self.prefs.events, self._events_cat)
         EVENT['key'] = got[0].key if got else None
         EVENT['knobs'] = got[1] if got else {k: spec[0] for k, spec in events.KNOBS.items()}
+        EVENT['jp'] = dict(got[0].jp) if got and EVENT['knobs'].get('jp_accents') else {}
         from .theme import load_event_fonts
-        load_event_fonts(EVENT['knobs'] if got else None)   # w-225: lazily, once each
+        load_event_fonts(EVENT['knobs'] if got else None,  # w-225: lazily, once each
+                         got[0].font if got else None)
+        self._place_event_card(got[0] if got else None)
+        self._sync_jp()
         self._sync_wordmarks()                     # w-225: the logo knob
+        for tb in self.findChildren(TicketButton):  # the play_ticket knob, live
+            tb._sync()
         # w-223: the cover screen (ArtCache keys and the details hero carry it)
         # and the background texture (baked into the background's base).
         screen = None if LOOK['contrast'] else effects.SCREEN.get(EVENT['knobs'].get('cover_screen'))
@@ -961,6 +977,26 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
                 hero._load(hero._keys['art'][0])
         self._sync_effects()
 
+    def _place_event_card(self, ev):
+        """An event with a Home widget, worn for the first time (Try it, Use
+        this look, or its start while worn): its card goes to the top of
+        Home, once per event key (prefs.events['placed']). A card the user
+        removes later stays removed; it leaves Home when the event ends, as
+        every event card does (w-238)."""
+        if ev is None or EVENT['knobs'].get('home_widget') in (None, 'none'):
+            return
+        block = self.prefs.events
+        placed = list(block.get('placed', ()))
+        if ev.key in placed:
+            return
+        from .dashboard import dash_place_first
+        self.prefs.dashboard = dash_place_first(self.prefs.dashboard, 'event', 'wide')
+        self.prefs.events = {**block, 'placed': sorted(placed + [ev.key])}
+        self.prefs.save()
+        self._home_sig = None
+        if hasattr(self, 'dashboard'):
+            self.dashboard.refresh()
+
     def set_event_knobs(self, key: str, knobs: dict):
         """The user's own knob values for an event (the shared Customise panel):
         valid ones for knobs the event lists are saved, then the fan-out. No
@@ -975,6 +1011,17 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self.prefs.events = {**block, 'by_key': {**block['by_key'], key: entry}}
         self.prefs.save()
         self._sync_event()
+
+    def _sync_jp(self):
+        """The event's Japanese kickers (w-199), live: the Continue and Jump
+        back in headings and the Home widget."""
+        from .event_widget import EventWidget
+        from .library import ShelfRow
+        for row in self.findChildren(ShelfRow):
+            row.sync_kicker()
+        for w in self.findChildren(EventWidget):
+            if w._hub is not None:
+                w.fill(w._hub)
 
     def _sync_wordmarks(self):
         for wm in self.findChildren(Wordmark):
@@ -1181,6 +1228,7 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
             worn = seasons.worn(self.prefs.appearance, self.prefs.events, self._events_cat)
             if worn:
                 self.set_event_knobs(worn[0].key, {key[6:]: value})
+            self.theatre_settings.sync_event_enabled()
             self.sounds.play('move')
             self.theatre.refresh_ribbon()
             return
@@ -1244,6 +1292,56 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self.set_theatre(False)
         self._open_settings('playing', 'theatre_on_pad')
 
+    # ---- Theatre's ACCOUNTS rows (w-237) ----
+    def _feed_theatre_accounts(self):
+        """What config.toml and the last friends answer say now, then each
+        store's status from the CLI. Settings is never built for this."""
+        self._push_theatre_accounts()
+        for spec in STORE_ACCOUNTS:
+            cli_json(list(spec['status']), partial(self._theatre_store_done, spec['key']))
+
+    def _theatre_store_done(self, key: str, data, err):
+        self._theatre_stores[key] = (data, err or '')
+        self._push_theatre_accounts()
+
+    def _push_theatre_accounts(self):
+        c = self.config
+        have_key = bool(c.get('steam_web_api_key') or os.environ.get(STEAM_KEY_ENV)) \
+            or gamedb.friends_live()
+        sts = accounts.all_statuses(
+            [(s['key'], s['label'], *self._theatre_stores.get(s['key'], (None, '')))
+             for s in STORE_ACCOUNTS],
+            (bool(c.get('gamedb_cfg_enabled')), bool(c.get('gamedb_url')),
+             bool(c.get('gamedb_token') or os.environ.get('NEXUS_GAMEDB_TOKEN'))),
+            bool(c.get('api_key')),
+            (FRIENDS.data, bool(c.get('friends_enabled')), have_key))
+        try:
+            self.theatre_settings.set_accounts(sts)
+        except RuntimeError:                    # closing down
+            pass
+
+    def _theatre_account(self, key: str, verb: str, row: str):
+        """A on an account in Theatre's sheet: sync, refresh friends, or the
+        desktop's Settings at the row that sees to it (sign-in, a key)."""
+        if verb == 'sync':
+            spec = next((s for s in STORE_ACCOUNTS if s['key'] == key), None)
+            if spec is not None:
+                self._on_request(list(spec['sync']), spec['reading'], False, 'task')
+            return
+        if verb == 'refresh':
+            cli_json(['--friends', '--refresh', '--json'], self._theatre_friends_done, 120000)
+            return
+        self.theatre_settings.close_sheet(restore=False)
+        self.set_theatre(False)
+        self._open_settings('accounts', row or key)
+
+    def _theatre_friends_done(self, data, err):
+        if self.page_built(self.SETTINGS):
+            self.settings._friends_done(data, err)      # it keeps FRIENDS too
+        else:
+            FRIENDS.set_answer(data)
+        self._push_theatre_accounts()
+
     def _feed_theatre_week(self, ttl: float = 60):
         """Your week on Theatre's Home, from `--history` (as the Play time
         widget; ttl 0 right after a game). Hidden while the setting is off."""
@@ -1302,6 +1400,26 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
                    [("Try it", lambda: self.try_season(s, today)),
                     (seasons.decline_text(s), lambda: None)], 0)
         return True
+
+    def check_events(self, today: date, force: bool = False) -> bool:
+        """What start-up does for theme events, again for a Nexus that keeps
+        running (w-238): on a new day (the 30-minute timer) or on leaving
+        Theatre (force), bring the user's own look back when the event is
+        over, then make the offer that is due. Never in Theatre. True when
+        the look came back or an offer was shown."""
+        if self._theatre or (not force and today == self._event_day):
+            return False
+        self._event_day = today
+        before = self.prefs.appearance
+        text = seasons.settle_prefs(self.prefs, today, self._events_cat)
+        after = self.prefs.appearance
+        if after != before:                     # settle_prefs saved it; now restyle
+            self.prefs.appearance = before
+            self.set_appearance(after)
+        if text:
+            self.toast(text)
+        offered = self.offer_season(today, catalogue=self._events_cat)
+        return bool(text) or offered
 
     def try_season(self, s, today: date):
         self.prefs.events = seasons.after_try(self.prefs.events, self.prefs.appearance, s, today)
@@ -1595,7 +1713,7 @@ from .gameinfo import is_installed  # noqa: E402
 from .input import (ControllerInput, focus_and_reveal, FocusRing, HintBar,  # noqa: E402
     install_input_mode, SpatialNav)
 from .install import InstallPage, RepackWatcher  # noqa: E402
-from .friends import PRESENCE_MS  # noqa: E402
+from .friends import FRIENDS, PRESENCE_MS  # noqa: E402
 from .jobs import cli_cache_forget, cli_json, in_thread, JobManager  # noqa: E402
 from .make_room import MakeRoom  # noqa: E402
 from .modal import Modal  # noqa: E402
@@ -1608,7 +1726,8 @@ from .newspage import NewsPage  # noqa: E402
 from .prefs import LibraryPrefs  # noqa: E402
 from .protonpage import ProtonPage  # noqa: E402
 from .quickmenu import QuickMenu  # noqa: E402
-from .settings import SettingsPage, torrent_problem  # noqa: E402
+from .settings import SettingsPage, STEAM_KEY_ENV, STORE_ACCOUNTS, torrent_problem  # noqa: E402
+from . import accounts  # noqa: E402
 from .storage import StoragePage  # noqa: E402
 from .report_page import ReportPage  # noqa: E402
 from .system import HealthPage, PlayHistoryPage, SystemPage  # noqa: E402

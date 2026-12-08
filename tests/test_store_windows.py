@@ -17,6 +17,9 @@ from nexus import features
 from nexus.cli import common, install_win as IW, runner
 from tests.oskind import windows_only
 from tests.test_gog_content import FakeGet, InstallBase
+from tests import test_epic_content as tec
+from tests import test_store_install as tsi
+from tests import test_store_update as tsu
 
 REAL_RUN_TOOLS = runner.run_windows_tools          # InstallBase fakes it; these use the real one
 
@@ -450,3 +453,88 @@ class WindowsUninstall(WindowsBase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class EpicWindowsInstall(tsi.EpicInstallBase):
+    """--store-install epic:APP on the Windows edition (w-234): straight into
+    <base>\\<slug>, no prefix and no launcher registry key, the prerequisite
+    behind the one UAC prompt."""
+
+    def setUp(self):
+        self.batches, self.declined = [], False
+        super().setUp()
+        self.game = self.base / 'demo-game'
+
+    def edition(self):
+        return (mock.patch.object(features, 'FEATURES', frozenset(features.WINDOWS)),
+                mock.patch.object(runner, 'run_windows_tools', REAL_RUN_TOOLS),
+                mock.patch.object(runner, 'prepare_prefix', self.no_prefix),
+                mock.patch.object(IW, 'run_tools_elevated', self.batch))
+
+    def no_prefix(self, *a, **k):
+        raise AssertionError("the Windows edition makes no prefix")
+
+    def batch(self, tools, on_each=None):
+        self.batches.append([t.name for t in tools])
+        if self.declined:
+            return None
+        rcs = []
+        for i, t in enumerate(tools):
+            self.tools.append((t.key or t.name, t.exe, t.args))
+            rcs.append(self.tool_rc.get(t.key or t.name, 0))
+            if on_each:
+                on_each(i, rcs[-1])
+        return rcs
+
+    def saved(self):
+        return json.loads((self.game / '.nexus' / 'store-manifest.json').read_text())
+
+    def test_installs_into_base_slug_no_prefix_no_hkcr(self):
+        code, out, err = self.install()
+        self.assertEqual(code, 0, out + err)
+        e = self.entry()
+        self.assertEqual((e['platform'], e['install_dir'], e['exe']),
+                         ('windows', str(self.game), str(self.game / 'Game/Bin/game.exe')))
+        self.assertFalse(e.get('wine_prefix'))
+        self.assertFalse((self.game / 'pfx').exists())
+        self.assertFalse((self.game / 'launch.sh').exists())
+        self.assertEqual(self.keys, [])                      # no HKCR\\com.epicgames.launcher
+        self.assertEqual((e['store'], e['store_id'], e['store_build'], e['store_platform']),
+                         ('epic', 'Demo', '1.0', 'windows'))
+        self.assertEqual(e['epic'], {'ns': 'nsdemo', 'item': 'itemdemo', 'args': ['-fast'],
+                                     'offline': False, 'ot': False})
+        self.assertEqual((self.game / 'Game/Bin/game.exe').read_bytes(), tec.DATA[0][:600])
+        # the prerequisite, run from the game's folder with its own arguments, behind one prompt
+        self.assertEqual(self.batches, [['Epic Redist']])
+        self.assertEqual([(k, a) for k, _, a in self.tools],
+                         [('prereq:pre-1', ['/quiet', '/norestart'])])
+        self.assertEqual(self.tools[0][1], self.game / 'Game/Data/tail.bin')
+        self.assertEqual(self.saved()['deps'], ['prereq:pre-1'])
+        for blob in (out, err, self.reg.read_text()):
+            for bad in (tec.TOKEN, 'QTOK', 'r-SECRET'):
+                self.assertNotIn(bad, blob)
+
+    def test_declined_uac_leaves_playable_game_with_note(self):
+        self.declined = True
+        code, out, err = self.install()
+        self.assertEqual(code, 0, out + err)
+        e = self.entry()
+        self.assertEqual(e['exe'], str(self.game / 'Game/Bin/game.exe'))
+        self.assertEqual(e['store_skipped'], ['Epic Redist'])
+        self.assertIn("Redistributables skipped (the admin prompt was declined): Epic Redist", out)
+        self.assertEqual(self.saved()['deps'], [])           # offered again by the next update
+
+    def test_prereq_once_across_update(self):
+        code, out, err = self.install()
+        self.assertEqual(code, 0, out + err)
+        self.tools.clear()
+        self.batches.clear()
+        raw, files, _ = tsu.EpicUpdate.build2(self, cmd='-fast -newer')
+        tsu.EpicBase.go_live(self, raw, files)
+        code, out, err = tsu.EpicUpdate.update(self)
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual((self.tools, self.batches), ([], []))   # no second prompt
+        self.assertEqual(self.saved()['deps'], ['prereq:pre-1'])
+        self.assertEqual(self.entry()['store_build'], '2.0')
+        self.assertEqual(self.entry()['install_dir'], str(self.game))
+

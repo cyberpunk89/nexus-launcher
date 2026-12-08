@@ -26,11 +26,20 @@ from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 
-from nexus.sources import CONTENT_ADAPTERS as ADAPTERS
+from nexus.sources import CONTENT_ADAPTERS as ADAPTERS, launcher_name
 from .common import existing_ancestor
 from .stores import _fail, _say
 
-_SPEC = re.compile(r'([a-z]+):(\d{1,20})')
+_SPEC = re.compile(r'([a-z]+):([A-Za-z0-9_.-]{1,64})')   # gog: digits; epic: an app name
+
+
+def _parse(spec: str):
+    """(store, id) of 'store:id', or None. The id's pattern is the store's:
+    GOG's are digits, Epic's an app name."""
+    m = _SPEC.fullmatch(spec or '')
+    if not m or m.group(1) not in ADAPTERS or (m.group(1) == 'gog' and not m.group(2).isdigit()):
+        return None
+    return m.group(1), m.group(2)
 
 
 class _Refusal(Exception):
@@ -105,16 +114,16 @@ def _resolved(spec: str, base, name: str | None):
     """(store, adapter, Resolved, slug, game_dir) for `spec`; _Refusal when
     it can't be installed. Asks the store for nothing signed."""
     from .common import make_slug
-    m = _SPEC.fullmatch(spec or '')
-    if not m or m.group(1) not in ADAPTERS:
-        raise _Refusal(f"Not a store game: {spec!r}. Write it like gog:<product id>.")
-    adapter = importlib.import_module(ADAPTERS[m.group(1)])
+    m = _parse(spec)
+    if not m:
+        raise _Refusal(f"Not a store game: {spec!r}. Write it like gog:<product id> or epic:<app name>.")
+    adapter = importlib.import_module(ADAPTERS[m[0]])
     try:
-        r = adapter.resolve(m.group(2))
+        r = adapter.resolve(m[1])
     except adapter.ERROR as e:
         raise _Refusal(_clean(str(e)), getattr(e, 'kind', 'network')) from None
     slug = make_slug(name or r.title)
-    return m.group(1), adapter, r, slug, Path(base) / slug
+    return m[0], adapter, r, slug, Path(base) / slug
 
 
 def _decide(spec: str, base, name: str | None, want: str = 'auto') -> SimpleNamespace:
@@ -129,10 +138,10 @@ def _decide(spec: str, base, name: str | None, want: str = 'auto') -> SimpleName
     from .common import make_slug
     from .config import load_config
     from .repack import read_incomplete_marker
-    m = _SPEC.fullmatch(spec or '')
-    if not m or m.group(1) not in ADAPTERS:
-        raise _Refusal(f"Not a store game: {spec!r}. Write it like gog:<product id>.")
-    store, pid = m.groups()
+    m = _parse(spec)
+    if not m:
+        raise _Refusal(f"Not a store game: {spec!r}. Write it like gog:<product id> or epic:<app name>.")
+    store, pid = m
     adapter = importlib.import_module(ADAPTERS[store])
     prefer = load_config().get('prefer_native', True)
     can = features.has('native_games') and hasattr(adapter, 'native_installer')
@@ -181,21 +190,23 @@ def _decide(spec: str, base, name: str | None, want: str = 'auto') -> SimpleName
 MANIFEST = Path('.nexus') / 'store-manifest.json'
 
 
-def _record(r, store: str, not_run=()) -> dict:
+def _record(r, store: str, not_run=(), once=()) -> dict:
     """The saved record of resolved build `r` (manifests as they are).
     `deps` leaves out the ones in `not_run` (declined, failed, not fetched),
-    so the next update offers them again."""
+    so the next update offers them again; `once` adds the keys of the setup
+    steps that run once per game (Epic's prerequisite)."""
     return {'v': 1, 'store': store, 'id': r.pid, 'build': r.build, 'version': r.version,
-            'lang': r.lang, 'deps': [d['id'] for d in r.dependencies if d['id'] not in not_run],
+            'lang': r.lang, 'deps': [d['id'] for d in r.dependencies if d['id'] not in not_run]
+            + [k for k in once if k not in not_run],
             'game': r.game, 'support': r.support,
             'platform': getattr(r, 'platform', 'windows')}
 
 
-def _save_manifest(game_dir, r, store: str = 'gog', not_run=()) -> None:
+def _save_manifest(game_dir, r, store: str = 'gog', not_run=(), once=()) -> None:
     """What was installed, kept next to the game (it moves, rolls back and
     goes with it): verify and update work from this, not from the store."""
     from nexus import depot, net
-    rec = _record(r, store, not_run)
+    rec = _record(r, store, not_run, once)
     data = {**rec, 'game': depot.dump(r.game), 'support': depot.dump(r.support)}
     try:
         net.write_atomic(Path(game_dir) / MANIFEST, json.dumps(data))
@@ -224,12 +235,15 @@ def _installed(spec: str) -> Installed:
     where its files are (from the registry's prefix, so a moved game is
     found). _Refusal when it isn't a store install of ours."""
     from .registry import is_native, load_registry
-    m = _SPEC.fullmatch(spec or '')
-    if not m or m.group(1) not in ADAPTERS:
-        raise _Refusal(f"Not a store game: {spec!r}. Write it like gog:<product id>.")
-    store, pid = m.groups()
+    m = _parse(spec)
+    if not m:
+        raise _Refusal(f"Not a store game: {spec!r}. Write it like gog:<product id> or epic:<app name>.")
+    store, pid = m
     for slug, entry in load_registry()['games'].items():
         if entry.get('store') == store and str(entry.get('store_id')) == pid:
+            if entry.get('adopted'):            # another launcher's copy (cli/adopt.py)
+                raise _Refusal(f"{launcher_name(entry['adopted'])} keeps this copy: update "
+                               f"or verify it there", 'managed')
             if is_native(entry) and entry.get('install_dir'):      # no prefix: its own folder
                 root = Path(entry['install_dir'])
                 return Installed(slug, entry, store, pid, importlib.import_module(ADAPTERS[store]),
@@ -364,8 +378,11 @@ def _saved_or_resolved(inst: Installed) -> dict:
             raise _Refusal("The store no longer lists the build you have; "
                            "update to the newest, then verify", 'gone') from None
         raise _Refusal(_clean(str(e)), kind) from None
-    _save_manifest(inst.game_dir, r, inst.store)
-    return _record(r, inst.store)
+    # The prerequisite may have run for this build already: keep its key.
+    once = [st['once'] for st in inst.adapter.setup_steps(r, game_win='', support_win='', lang=r.lang)
+            if st.get('once')] if hasattr(inst.adapter, 'setup_steps') else []
+    _save_manifest(inst.game_dir, r, inst.store, once=once)
+    return _record(r, inst.store, once=once)
 
 
 def cmd_store_update(args, base) -> None:
@@ -468,14 +485,23 @@ def _update(args, base) -> None:
         skipped = _fetch_and_setup(ctx, r, old=old, deps_done=set(saved['deps']))
         if skipped:
             _say_skipped(skipped)
-        _save_manifest(inst.game_dir, r, store, ctx.not_run)
+        _save_manifest(inst.game_dir, r, store, ctx.not_run,
+                       [*(k for k in saved['deps'] if k.startswith('prereq:')), *ctx.once])
         before = entry.get('store_skipped') or []
         still = [n for n in before if n not in ctx.ran] + [n for n in skipped if n not in before]
-        update_registry_entry(slug, store_build=r.build, store_version=r.version,
-                              store_lang=r.lang, store_updating=None,
-                              store_skipped=still or None)
-        report.stage('finish', "Finishing")
+        fields = {'store_build': r.build, 'store_version': r.version, 'store_lang': r.lang,
+                  'store_updating': None, 'store_skipped': still or None}
+        if hasattr(adapter, 'registry_extra'):          # what the launch needs of this build
+            fields.update(adapter.registry_extra(r))
         exe = entry.get('exe')
+        found = adapter.launch_exe(r, inst.dest) if hasattr(adapter, 'launch_exe') else None
+        moved = found is not None and str(found) != exe and not (exe and Path(exe).is_file())
+        if moved:                   # the store renamed the program; a program picked by hand stays
+            fields['exe'] = exe = str(found)
+        update_registry_entry(slug, **fields)
+        if moved:
+            _rewrite_launcher(slug)
+        report.stage('finish', "Finishing")
         if exe and not Path(exe).is_file():
             log.print(f"  [!] {Path(exe).name} isn't in this version; "
                       f"check the game's launch program in its settings.")
@@ -486,6 +512,23 @@ def _update(args, base) -> None:
         log.section("Done!")
         log.print(f"  {name} is now version {r.version}.")
         log.close()
+
+
+def _rewrite_launcher(slug: str) -> None:
+    """launch.sh again from the registry entry (its program changed)."""
+    from .apply import regen_launch_sh
+    from .config import load_config
+    from .registry import registry_get
+    from .runner import resolve_game_proton
+    from .common import log
+    entry = registry_get(slug)
+    if entry:
+        config = load_config()
+        try:
+            regen_launch_sh(entry, config, resolve_game_proton(entry, config, quiet=True))
+        except Exception as e:          # best effort: the update itself is done
+            log.print(f"  [!] launch.sh wasn't rewritten ({type(e).__name__}); "
+                      f"it still names the old program.")
 
 
 def cmd_store_verify(args, base) -> None:
@@ -532,12 +575,16 @@ def _verify(spec: str, base, as_json: bool) -> None:
                     depot.run(plan, fetch, progress=ticker)
                     repaired += len(found)
         except (depot.DepotError, inst.adapter.ERROR, net.NetError, OSError) as e:
+            kind = getattr(e, 'kind', 'network')
+            gone = kind in ('missing', 'gone')      # the store dropped what it needs
             raise _Refusal(f"{count - repaired} of {count} damaged files weren't fixed: "
-                           f"{_clean(e)}", getattr(e, 'kind', 'network')) from None
+                           f"{_clean(e)}" + ("; update to the newest, then verify"
+                                             if gone and 'update' not in str(e) else ''),
+                           'gone' if gone else kind) from None
     names = ', '.join(e.path for _, _, found in broken for e in found[:5])
     _say(as_json, {'checked': checked, 'broken': count, 'repaired': repaired},
          (f"Checked {checked} files: all fine." if not count else
-          f"Checked {checked} files; fixed {repaired} that were damaged or missing ({names}"
+          f"Checked {checked} files; fixed {repaired} {'that was' if repaired == 1 else 'that were'} damaged or missing ({names}"
           f"{', ...' if count > 5 else ''})."))
 
 
@@ -583,7 +630,7 @@ def _verify_native(inst: Installed, as_json: bool) -> None:
     names = ', '.join(e.path for e in found[:5])
     _say(as_json, {'checked': checked, 'broken': len(found), 'repaired': repaired},
          (f"Checked {checked} files: all fine." if not found else
-          f"Checked {checked} files; fixed {repaired} that were damaged or missing ({names}"
+          f"Checked {checked} files; fixed {repaired} {'that was' if repaired == 1 else 'that were'} damaged or missing ({names}"
           f"{', ...' if len(found) > 5 else ''})."))
 
 
@@ -746,14 +793,15 @@ def _fetch_and_setup(ctx, r, old=None, deps_done=()) -> None:
     left out; a ctx with a marker keeps what ran in it. -> the names of the
     setup programs that didn't run because the admin prompt was declined.
     Fills ctx.not_run (dependency ids that didn't run or fail: left out of
-    the saved deps) and ctx.ran (names of the programs that ran)."""
+    the saved deps), ctx.ran (names of the programs that ran) and ctx.once
+    (keys of the run-once setup steps, saved with the deps)."""
     from nexus import depot, platform, torrent
     from . import repack, runner
     from .common import log
     adapter, store, report, pfx, name = ctx.adapter, ctx.store, ctx.report, ctx.pfx, ctx.name
     dest, support_dir, game_dir, marker = ctx.dest, ctx.support_dir, ctx.game_dir, ctx.marker
     fetch, fetch_errors, cache = ctx.fetch, ctx.fetch_errors, ctx.cache
-    ctx.not_run, ctx.ran = set(), set()
+    ctx.not_run, ctx.ran, ctx.once = set(), set(), []
     game_plan = depot.plan(r.game, dest, old=old[0] if old else None)
     support_plan = depot.plan(r.support, support_dir, old=old[1] if old else None)
 
@@ -812,12 +860,17 @@ def _fetch_and_setup(ctx, r, old=None, deps_done=()) -> None:
     report.stage('install', "Installing")
     for step in adapter.setup_steps(r, game_win=ctx.win(dest), support_win=ctx.win(support_dir),
                                     lang=r.lang):
+        once = step.get('once')
+        if once and once in deps_done:
+            continue                                   # run for an earlier build
         plan = dep_plans.get(step['dep']) if step['dep'] else game_plan
         exe = _find(plan, step['exe']) if plan else None
         if exe is None:
             log.print(f"  [!] {step['name']} wasn't found; skipping it.")
             continue
-        tools.append(runner.Tool(step['name'], exe, step['args'], key=step['name']))
+        if once:
+            ctx.once.append(once)
+        tools.append(runner.Tool(step['name'], exe, step['args'], key=once or step['name']))
     done = set(marker.get('done') or ()) if marker else set()
     tools = [t for t in tools if (t.key or t.name) not in done]
 
@@ -1137,6 +1190,8 @@ def _install_windows(args, base, ctx) -> None:
                 log.print("  [!] The prefix wasn't made; nothing was downloaded.")
                 sys.exit(1)
             log.print(f"  Runner:      {pfx.label}")
+            if hasattr(adapter, 'prefix_keys'):          # registry keys the store's games want
+                runner.add_prefix_keys(pfx, adapter.prefix_keys(r))
         else:
             log.print("\n[1/5] Getting the folder ready...")
             log.print("  Setup programs run as administrator: Windows asks once.")
@@ -1148,7 +1203,7 @@ def _install_windows(args, base, ctx) -> None:
         if skipped:
             _say_skipped(skipped)
 
-        _save_manifest(game_dir, r, store, ctx.not_run)
+        _save_manifest(game_dir, r, store, ctx.not_run, ctx.once)
         log.print("\n[5/5] Looking for the game's program...")
         report.stage('finish', "Adding to your launchers")
         game_exe = adapter.launch_exe(r, dest)
@@ -1170,7 +1225,8 @@ def _install_windows(args, base, ctx) -> None:
         log.print(f"  Found: {game_exe.relative_to(pfx.path if pfx else game_dir)}")
         extra = {'local': True, 'store': store, 'store_id': r.pid, 'store_build': r.build,
                  'store_version': r.version, 'store_lang': r.lang, 'store_platform': 'windows',
-                 **({'store_skipped': skipped} if skipped else {})}
+                 **({'store_skipped': skipped} if skipped else {}),
+                 **(adapter.registry_extra(r) if hasattr(adapter, 'registry_extra') else {})}
         if pfx is not None:
             from .install import _finish_install
             finished = _finish_install(

@@ -214,12 +214,13 @@ class OnHome(Case):
         self.assertEqual(lab.text(), "<b>Bold</b> & <i>x</i>")
         self.assertEqual(lab.textFormat(), Qt.TextFormat.PlainText)
 
-    def test_the_title_uses_the_display_face(self):
+    def test_the_title_is_in_the_ui_face_not_the_event_face(self):
+        # w-238 review: a game's title is never set in the event's display face.
         from nexus.gui.theme import FONTS
         with mock.patch.object(FONTS, 'display', 'Lexend'):
             w = self.make(Hub(summary=SUMMARY))
             lab = next(lab for lab in w.findChildren(QLabel) if lab.text() == "Neon Night Revue")
-            self.assertEqual(lab.font().family(), 'Lexend')
+            self.assertNotEqual(lab.font().family(), 'Lexend')
 
     def test_on_the_day_it_is_buy_now(self):
         w = self.make(Hub(date(2027, 2, 12), summary=SUMMARY))

@@ -27,6 +27,8 @@ def cache_path():
 
 def _key(entry: dict) -> str | None:
     store, pid = entry.get('store'), entry.get('store_id')
+    if entry.get('adopted'):            # another launcher keeps that copy up to date
+        return None
     return f"{store}:{pid}" if store in CONTENT_ADAPTERS and pid else None
 
 
@@ -55,11 +57,11 @@ def check(entries, *, latest=None, now: float | None = None) -> dict:
     now = time.time() if now is None else now
     known = _load()
     fresh = dict(known)
-    asked = set()
+    asked, stopped = set(), set()      # stopped: stores that were offline or signed out
     try:
         for e in entries:
             key = _key(e)
-            if key is None or key in asked:
+            if key is None or key in asked or e['store'] in stopped:
                 continue
             asked.add(key)
             if now - float(fresh.get(key, {}).get('checked_at') or 0) < TTL:
@@ -69,7 +71,8 @@ def check(entries, *, latest=None, now: float | None = None) -> dict:
             except Exception as err:
                 kind = getattr(err, 'kind', None)
                 if kind in _STOP or isinstance(err, (net.NetError, OSError)):
-                    return known                # offline or signed out: nothing changes
+                    stopped.add(e['store'])     # offline or signed out: that store is skipped
+                    continue
                 log.debug("store update check for %s: %s", key, type(err).__name__)
                 got = None                       # this game only: asked again in 12 hours
             old = fresh.get(key, {})

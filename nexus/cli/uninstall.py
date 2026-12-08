@@ -8,9 +8,10 @@ import time
 from pathlib import Path
 
 from nexus import pipeline, platform, saves
+from nexus.sources import launcher_name
 
 from .common import (APPLICATIONS_DIR, ARTWORK_DIR, LAUNCHERS_DIR, dir_size_bytes, drive_of,
-    existing_ancestor, valid_slug)
+    existing_ancestor, path_within, valid_slug)
 
 
 def _rmtree_collect(path: Path) -> list[str]:
@@ -34,6 +35,14 @@ def _owned_game_dir(entry: dict, install_base: Path, slug: str) -> Path | None:
         return None
     base = Path(entry.get('install_base') or install_base)
     d = base / slug
+    if entry.get('adopted') and entry.get('platform') == 'windows':
+        return None         # the Windows edition makes no folder for an adopted game (w-234)
+    if entry.get('adopted'):
+        # Another launcher's copy: if our folder is, holds or contains its
+        # folder or program, nothing here is ours to delete.
+        for theirs in (entry.get('install_dir'), entry.get('exe')):
+            if theirs and (path_within(theirs, d) or path_within(d, theirs)):
+                return None
     # Never anything but a direct child of the base: a symlinked game folder
     # pointing elsewhere is left alone.
     try:
@@ -192,8 +201,15 @@ def saves_state(entry: dict, owned_dir: Path, **index) -> tuple[str, list]:
     return _save_lookup(entry, owned_dir, **index)[:2]
 
 
+def _linked_prefix(entry: dict) -> bool:
+    """The prefix is the other launcher's (a link); an adopted game with a
+    prefix of its own (no usable Proton) is deleted like any other."""
+    return bool(entry.get('wine_prefix')) and Path(entry['wine_prefix']).is_symlink()
+
+
 def cmd_uninstall(install_base: Path, slug: str, yes: bool = False,
-                  save_backup: bool = False, remove_snapshots: bool = False) -> None:
+                  save_backup: bool = False, remove_snapshots: bool = False,
+                  adopted_skip: bool = True) -> None:
     entry = registry_get(slug) or {}
     owned_dir = _owned_game_dir(entry, install_base, slug)
     if owned_dir is not None and not owned_dir.exists():
@@ -277,6 +293,10 @@ def cmd_uninstall(install_base: Path, slug: str, yes: bool = False,
             print(f"  Found what looks like save data ({len(save_hits)}+ file(s)) — "
                   f"it will be backed up to ~/.local/share/nexus/saves/{slug}/ "
                   f"and offered back if you reinstall this game.")
+        elif yes and entry.get('adopted') and _linked_prefix(entry):
+            print(f"  Found what looks like save data ({len(save_hits)}+ file(s)) — "
+                  f"NOT backing it up (pass --save-backup to copy it). The prefix is "
+                  f"{launcher_name(entry['adopted'])}'s and stays as it is.")
         elif yes:
             print(f"  Found what looks like save data ({len(save_hits)}+ file(s)) — "
                   f"NOT backing it up (pass --save-backup to keep it). It will be deleted "
@@ -340,7 +360,8 @@ def cmd_uninstall(install_base: Path, slug: str, yes: bool = False,
         print("  [!] Could not remove the Steam shortcut — aborting before deleting "
               "anything else.", file=sys.stderr)
         sys.exit(1)
-    remove_heroic_entry(slug, exe=entry.get('exe'))
+    if not entry.get('adopted'):         # an adopted copy isn't in Heroic's library by us
+        remove_heroic_entry(slug, exe=entry.get('exe'))
 
     if desktop.exists():
         try:
@@ -397,6 +418,9 @@ def cmd_uninstall(install_base: Path, slug: str, yes: bool = False,
                 pass
             print(f"  Deleted {len(snaps)} snapshot(s).")
     unregister_game(slug)
+    if adopted_skip and entry.get('adopted') and entry.get('store') and entry.get('store_id'):
+        from .adopt import skip     # removed on purpose: the next sync doesn't bring it back
+        skip(entry['store'], entry['store_id'])
     print(f"Removed '{slug}'.")
 
 

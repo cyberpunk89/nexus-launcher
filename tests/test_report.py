@@ -175,6 +175,13 @@ class Scrub(unittest.TestCase):
         lines = '\n'.join(sysinfo.settings_group({}, {'steam': {'web_api_key': key}}))
         self.assertNotIn(key, lines)
 
+    def test_an_exchange_code_on_a_command_line_is_scrubbed(self):
+        code = '0123456789abcdef0123456789abcdef'
+        out = S.scrub(f"wine game.exe -AUTH_LOGIN=unused -AUTH_PASSWORD={code} "
+                      f"-AUTH_TYPE=exchangecode exchange_code={code} exchangecode: {code}", {})
+        self.assertNotIn(code, out)
+        self.assertIn('-AUTH_TYPE=', out)
+
     def test_report_package_is_qt_free(self):
         for p in (NEXUS / 'report').glob('*.py'):
             text = p.read_text(encoding='utf-8')

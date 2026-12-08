@@ -1,4 +1,42 @@
 {
+  "0.5.8": [
+    {
+      "kind": "new",
+      "icon": "download",
+      "title": "Install GOG and Epic games",
+      "text": "Sign in, see what you own, then install, verify and update GOG and Epic games right in Nexus. No Heroic needed."
+    },
+    {
+      "kind": "new",
+      "icon": "link",
+      "title": "Accounts and keys",
+      "text": "One page for every store and service you connect, with each account's status, sign-in and sign-out."
+    },
+    {
+      "kind": "new",
+      "icon": "gift",
+      "title": "Free games to claim",
+      "text": "Deals › Free lists the current giveaways by store, with countdowns, and can alert you when a new one starts."
+    },
+    {
+      "kind": "new",
+      "icon": "storage",
+      "title": "Make room, then Get it",
+      "text": "When a game won't fit, Nexus suggests what to remove and backs the saves up first. Get it on a deal goes straight to Play."
+    },
+    {
+      "kind": "new",
+      "icon": "palette",
+      "title": "Theme events: Vespers",
+      "text": "A gothic look, offered once from 8 to 25 December. Settings › Special events lists every event."
+    },
+    {
+      "kind": "improved",
+      "icon": "sparkles",
+      "title": "Calmer motion",
+      "text": "Pages and pop-ups fade, Play pulses. Choose Full, Reduced or Off in Settings › Appearance › Motion."
+    }
+  ],
   "0.5.7": [
     {
       "kind": "new",

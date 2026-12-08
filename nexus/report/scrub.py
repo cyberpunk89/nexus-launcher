@@ -42,7 +42,8 @@ _DQUOTE = re.compile(r'"[^"\n]{1,300}"')
 _EMAIL = re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+')
 _UUID = re.compile(r'(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b')
 _JWT = re.compile(r'\beyJ[\w-]{4,}\.[\w-]{4,}\.[\w-]{4,}')
-_KEYVAL = re.compile(r'(?i)\b(token|access_token|api[_-]?key|apikey|password|passwd|pass|'
+_KEYVAL = re.compile(r'(?i)\b(auth[_-]password|exchange[_-]?code|token|access_token|api[_-]?key|apikey|'
+                     r'password|passwd|pass|'
                      r'secret|authorization|auth|session|sid|key)(\s*[=:]\s*)'
                      r'(?:bearer\s+)?[^\s"\',;&)<]+')
 _BEARER = re.compile(r'(?i)\bbearer\s+[\w.~+/-]+=*')

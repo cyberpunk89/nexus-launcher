@@ -364,12 +364,14 @@ class Prefix:
     path: Path                  # WINEPREFIX
 
 
-def prepare_prefix(game_dir: Path, *, debug: bool = False) -> Prefix:
+def prepare_prefix(game_dir: Path, *, debug: bool = False,
+                   proton: 'Path | None' = None) -> Prefix:
     """The prefix of the game in `game_dir` (its Proton compat-data folder;
     the prefix is game_dir/pfx), made when it isn't there yet: the runner
     from the config and what is installed, the environment programs run
-    with. A resumed install finds drive_c and leaves the prefix alone."""
-    proton = find_proton()
+    with. A resumed install finds drive_c and leaves the prefix alone.
+    `proton`: the build to use instead of the newest installed."""
+    proton = proton or find_proton()
     chosen = select_runner(load_config().get('runner', 'auto'), proton)
     path = game_dir / 'pfx'
     env = {'WINEPREFIX': str(path), 'WINEDEBUG': 'warn,err,fixme' if debug else '-all'}
@@ -487,6 +489,16 @@ def _prefix_reg(args: list[str], wine_prefix: Path, base_env: dict,
     return run(['wine', 'reg', *args], extra_env=base_env, capture=True)
 
 
+def add_prefix_keys(pfx: 'Prefix', commands: list) -> None:
+    """Each `reg` command of `commands` in the game's prefix (a store's
+    games may look for a key, like Epic's URL scheme). A failure is only a
+    line in the log: the game may not need it."""
+    for args in commands:
+        rc = _prefix_reg(list(args), pfx.path, pfx.env, pfx.runner, pfx.proton)
+        if rc != 0:
+            log.print(f"  [!] A registry key wasn't added ({args[1]}); the game may still run.")
+
+
 @contextlib.contextmanager
 def browser_muted(wine_prefix: Path, base_env: dict, runner: str, proton: Path | None):
     """While inside, URLs opened in the prefix go nowhere (see NO_BROWSER).
@@ -560,6 +572,7 @@ def _comment_safe(s: str) -> str:
 
 
 BENCH_HOOK = 'nexus-bench-hook'
+UMU_STORE = {'epic': 'egs'}        # a store install's store, as umu's STORE names it
 
 
 def write_launch_script(launch_path: Path, compatdata: Path | None,
@@ -568,7 +581,8 @@ def write_launch_script(launch_path: Path, compatdata: Path | None,
                         display_name: str | None = None,
                         runner: str = 'proton',
                         launch: dict | None = None,
-                        gameid: str | None = None) -> Path:
+                        gameid: str | None = None,
+                        store: str | None = None) -> Path:
     """Write a launcher for running the game outside Steam (app-menu entry,
     `--launch`). With runner='umu', umu-run launches the exe (and, at first
     play, bootstraps the Steam Linux Runtime GE-Proton needs). With
@@ -579,7 +593,11 @@ def write_launch_script(launch_path: Path, compatdata: Path | None,
     `launch` is the game's launch profile: its env is exported, its wrappers
     run the game, its args follow the exe. Every path/value is shell-quoted;
     the script cd's to the exe's directory (as Steam's StartDir does) and
-    forwards its own arguments to the game."""
+    forwards its own arguments to the game (the session tracker puts a
+    store's sign-in there; it is never written here).
+
+    `store`: the store the game came from; under umu it becomes STORE (Epic:
+    egs), so umu-protonfixes looks up that store's ids."""
     q = shlex.quote
     steam_dq = re.sub(r'([\\"$`])', r'\\\1', str(STEAM_ROOT))   # safe inside "..."
     home_steam = f'"${{STEAM_COMPAT_CLIENT_INSTALL_PATH:-{steam_dq}}}"'
@@ -591,6 +609,8 @@ def write_launch_script(launch_path: Path, compatdata: Path | None,
                   f'DEFAULT_PROTONPATH={q(str(proton.parent))}',
                   'export PROTONPATH="${PROTONPATH:-$DEFAULT_PROTONPATH}"',
                   f'export STEAM_COMPAT_CLIENT_INSTALL_PATH={home_steam}']
+        if store in UMU_STORE:
+            lines.append(f'export STORE={UMU_STORE[store]}')
         cmd = ['umu-run']
     elif runner == 'proton' and proton and compatdata:
         lines += [f'export STEAM_COMPAT_DATA_PATH={q(str(compatdata))}',

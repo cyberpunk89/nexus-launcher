@@ -1436,12 +1436,12 @@ class CliQuery(unittest.TestCase):
         self.addCleanup(jobs.cli_cache_clear)
         with mock.patch.object(jobs, 'CLI', [sys.executable, '-c', script]):
             for i in range(2):
-                jobs.cli_json(['--gog-sign-in', '--json'], lambda d, e: got.append((d, e)),
+                jobs.cli_json(['--store-sign-in', 'gog', '--json'], lambda d, e: got.append((d, e)),
                               ttl=60, stdin=b'fakeCODE-1234\n')
                 wait(lambda: len(got) == i + 1)
-        self.assertEqual(got, [({'argv': ['--gog-sign-in', '--json'],
+        self.assertEqual(got, [({'argv': ['--store-sign-in', 'gog', '--json'],
                                  'stdin': 'fakeCODE-1234\n'}, '')] * 2)   # ran twice
-        self.assertNotIn(('--gog-sign-in', '--json'), jobs._CLI_MEMO)
+        self.assertNotIn(('--store-sign-in', 'gog', '--json'), jobs._CLI_MEMO)
 
 
 if __name__ == '__main__':

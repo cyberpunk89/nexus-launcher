@@ -1801,7 +1801,7 @@ class Appearance(unittest.TestCase):
                          (nx.ACCENTS['teal'],) * 2)              # dark: as picked
 
     def test_presets_are_valid_looks(self):
-        self.assertTrue(3 <= len(nx.PRESETS) <= 8)
+        self.assertTrue(3 <= len(nx.PRESETS) <= 12)       # the built-in ones and the events'
         for key, (name, look) in nx.PRESETS.items():
             self.assertEqual(set(look), set(nx.PRESET_KEYS), key)
             ap = nx.normalize_appearance({**nx.APPEARANCE_DEFAULT, **look})

@@ -11,7 +11,8 @@ from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLineEdit, QPushB
 from nexus.icons import COLLECTION_ICONS, ICONS
 from ..features import has
 from .common import WORDMARK_SVG
-from .theme import ACCENTS, collection_look, EVENT, FONTS, FS, G, GRAD, LOOK, P, pill, SP
+from .theme import (ACCENTS, collection_look, EVENT, event_piece, FONTS, FS, G, GRAD, LOOK, P,
+                    pill, SP)
 from .widgets import SegmentedControl
 
 
@@ -25,7 +26,10 @@ class Wordmark(QWidget):
     swaps the lettering for NEXUS in the event's display face and adds
     ネクサス in its Japanese face: 'vertical' (logo C) runs it down beside
     the lettering in the partner colour, 'seal' (logo D) cuts it out of a
-    small hanko seal in the accent. Other text keeps its font."""
+    small hanko seal in the accent; 'drip' (Vespers, w-238) draws "Nexus"
+    in the event's display face with three still drips under N, x and s,
+    crimson to dried blood, cut from the bundled drop mask. Other text keeps
+    its font."""
 
     LETTER_H = 0.72                 # the lettering's height, as a share of px
     FLAKE_H = 0.65                  # the Festive snowflake, as a share of px (w-177)
@@ -34,7 +38,10 @@ class Wordmark(QWidget):
     KANA_H = 0.42                   # 'vertical': one kana, as a share of px
     SEAL_H = 1.3                    # 'seal': the seal's side, as a share of px
     SEAL_TURN = -4.0                # degrees: stamped by hand
-    LOGOS = ('vertical', 'seal')
+    LOGOS = ('vertical', 'seal', 'drip')
+    DRIP_FONT = 1.3                 # 'drip': the face's pixel size, share of px (reads at 26 px)
+    # 'drip': (letter index, length as a share of px, width as a share of px)
+    DRIPS = ((0, 0.55, 0.30), (2, 0.36, 0.26), (4, 0.46, 0.28))
 
     def __init__(self, text="Nexus", px=20):
         super().__init__()
@@ -64,16 +71,25 @@ class Wordmark(QWidget):
         if self.text != "Nexus" or EVENT.get('key') is None:
             return 'default'
         v = (EVENT.get('knobs') or {}).get('logo')
+        if v == 'drip' and not event_piece('logo', 'drip'):
+            return 'default'                    # the effects gate: Glow Off, High contrast
         return v if v in self.LOGOS else 'default'
 
     def _event_text(self) -> str:
-        return self.text.upper()
+        return self.text if self.logo == 'drip' else self.text.upper()
 
     def _event_font(self) -> QFont:
         f = QFont(FONTS.display, -1, QFont.Weight.Bold)
+        if self.logo == 'drip':
+            f.setPixelSize(round(self.px * self.DRIP_FONT))
+            return f
         f.setPixelSize(round(self.px * self.EVENT_H))
         f.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 104)
         return f
+
+    def _drip_room(self) -> int:
+        """'drip': the space under the lettering the longest drip hangs into."""
+        return round(self.px * max(d[1] for d in self.DRIPS) * 0.7)
 
     def _jp_font(self, px: int) -> QFont:
         f = QFont(FONTS.jp, -1, QFont.Weight.Bold)
@@ -84,7 +100,8 @@ class Wordmark(QWidget):
         """The lettering's own box (without the snowflake, kana or seal)."""
         if self.logo != 'default':
             fm = QFontMetrics(self._event_font())
-            return fm.horizontalAdvance(self._event_text()) + 4, fm.height() + 4
+            return fm.horizontalAdvance(self._event_text()) + 4, fm.height() + 4 + (
+                self._drip_room() if self.logo == 'drip' else 0)
         if self._svg is not None:
             vb = self._svg.viewBoxF()
             h = round(self.px * self.LETTER_H)
@@ -106,7 +123,7 @@ class Wordmark(QWidget):
             sp = self._seal_px()
             w += self._gap() + sp + 4
             h = max(h, sp + 4)
-        elif LOOK['snow']:
+        elif LOOK['snow'] and self.logo == 'default':
             w += self._flake_px() - 2
         if self.size() != QSize(w, h):
             self.setFixedSize(w, h)
@@ -205,10 +222,15 @@ class Wordmark(QWidget):
         f = self._event_font()
         fm = QFontMetrics(f)
         path = QPainterPath()
-        base = (self.height() - fm.height()) / 2 + fm.ascent()
+        room = self._drip_room() if self.logo == 'drip' else 0
+        base = (self.height() - room - fm.height()) / 2 + fm.ascent()
         path.addText(QPointF(2.0, base), f, self._event_text())
+        if self.logo == 'drip':
+            self._paint_drips(pt, fm, base)
         pt.fillPath(path, QBrush(g))
         x = lw + self._gap()
+        if self.logo == 'drip':
+            return
         if self.logo == 'vertical':
             k = self._kana_px()
             pt.setFont(self._jp_font(k))
@@ -224,6 +246,25 @@ class Wordmark(QWidget):
             pt.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             pt.drawImage(QPointF(-sp / 2, -sp / 2), self._seal_image())
             pt.restore()
+
+
+    def _paint_drips(self, pt: QPainter, fm: QFontMetrics, base: float):
+        """Three still drips from the baseline (behind the letters, so each
+        seems to run out of its stroke), from the drop mask (effects)."""
+        from . import effects
+        text = self._event_text()
+        dpr = max(1.0, self.devicePixelRatioF())
+        ink = (QColor(GRAD['dusk'][0]), effects.blood(GRAD['dusk'][0]))
+        for i, length, width in self.DRIPS:
+            if i >= len(text):
+                continue
+            x0 = 2.0 + fm.horizontalAdvance(text[:i])
+            cx = x0 + fm.horizontalAdvance(text[i]) * (0.32 if i == 0 else 0.5)
+            dw, dl = max(3, round(self.px * width)), max(4, round(self.px * length))
+            top = base - self.px * 0.12                     # tucked into the stroke
+            img = effects.mask_tile('drop', dw, dl, ink, anchor='fill', dpr=dpr)
+            if img is not None:
+                pt.drawImage(QPointF(cx - dw / 2, top), img)
 
 
 _WORDMARK = []

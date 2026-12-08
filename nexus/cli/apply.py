@@ -70,7 +70,7 @@ def regen_launch_sh(entry: dict, config: dict, proton: Path | None, *,
                                entry['slug'], proton, entry.get('display_name'),
                                runner=runner,
                                launch=entry.get('launch') if launch is None else launch,
-                               gameid=gameid)
+                               gameid=gameid, store=entry.get('store'))
 
 
 def sync_steam(entry: dict, config: dict, proton: Path | None,
@@ -89,14 +89,14 @@ def sync_steam(entry: dict, config: dict, proton: Path | None,
     return add_steam_shortcut_native(
         entry['display_name'], entry['slug'], exe, game_dir, proton, artwork,
         launch_options=format_launch_options(prof) if profile_owns_options(prof) else None,
-        native=is_native(entry))
+        native=is_native(entry), store_auth=needs_store_auth(entry))
 
 
 def sync_heroic(entry: dict, config: dict, proton: Path | None,
                 artwork: dict | None = None) -> str | None:
     """Add or update the game's Heroic sideload entry from its registry entry."""
-    if is_native(entry):                     # Heroic has no way to run a Linux build we installed
-        return None
+    if is_native(entry) or needs_store_auth(entry):
+        return None                          # a Linux build, or a game Heroic would start signed out
     exe, _, wine_prefix = _entry_paths(entry)
     prof = entry.get('launch')
     return add_heroic_entry(entry['display_name'], entry['slug'], exe, wine_prefix,
@@ -133,7 +133,8 @@ def cmd_apply(slug: str, config: dict, steam: bool | None = None,
     if sh:
         log.print(f"  launch.sh: {sh}")
     if entry.get('has_desktop') and sh:
-        write_desktop_entry(entry['display_name'], slug, sh, _local_artwork(slug) or None)
+        write_desktop_entry(entry['display_name'], slug, sh, _local_artwork(slug) or None,
+                            store_auth=needs_store_auth(entry))
     elif entry.get('has_desktop') and not features.has('desktop_entry') and entry.get('exe'):
         write_desktop_entry(entry['display_name'], slug, Path(entry['exe']), None)
     if steam is None:
@@ -421,6 +422,7 @@ from .repack import find_exe_in_dir, find_game_exe  # noqa: E402
 from .runner import (list_protons, proton_by_name, resolve_game_proton, resolve_umu_gameid,
     select_runner, write_launch_script)  # noqa: E402
 from .steam import add_steam_shortcut_native  # noqa: E402
+from nexus.sources import needs_store_auth  # noqa: E402
 from .sunshine import game_has_steam_shortcut, launch_log_path, steam_shortcut_url  # noqa: E402
 from .snapshots import auto_snapshot  # noqa: E402
 from .config import resolve_install_base  # noqa: E402

@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLineEdit, QPush
 from nexus import storeinfo
 from nexus.social import steam_appid
 
+from .accounts import UNSET_ERRORS
 from .fmt import fmt_duration, fmt_hours
 from .theme import FONTS, FS, G, P, PERSON_H, PILL_H, R, scaled, SP
 
@@ -31,9 +32,6 @@ PRESENCE_MS = 120_000          # how often, while Home shows and the window is a
 PRESENCE_AGE = 60              # s: older than this, Home asks as soon as it shows
 MAX_CARDS = 8                  # games in "Friends playing now"
 PLAYING_STALE = 600            # s: "playing now" older than this misleads (the CLI's rule)
-# Errors that mean "not set up": the answer still carries the old cache, but
-# nothing is shown from it. A refused key, no network or a throttle keep it.
-UNSET_ERRORS = ('no-key', 'no-account')
 HUES = ('accent', 'success', 'attention', 'warning', 'danger', 'info')
 MAX_CHIPS = 8
 

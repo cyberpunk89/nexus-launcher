@@ -39,7 +39,7 @@ class FakeGet:
         self.fail = fail                  # (path, status): that path raises NetError
         self.calls = []
 
-    def __call__(self, url, timeout=20, headers=None, limit=32 << 20):
+    def __call__(self, url, timeout=20, headers=None, limit=32 << 20, secret=False):
         self.calls.append((url, dict(headers or {})))
         parts = urlsplit(url)
         q = parse_qs(parts.query)
@@ -482,7 +482,7 @@ class Merge(Home):
 
 
 class Cli(Home):
-    """--gog-* in process: the code comes on stdin, never as an argument."""
+    """--store-* gog in process: the code comes on stdin, never as an argument."""
 
     def run_cli(self, *argv, stdin=''):
         import contextlib
@@ -503,50 +503,51 @@ class Cli(Home):
 
     def test_sign_in_reads_stdin_not_argv(self):
         from nexus.cli import entry
-        flag = next(a for a in entry.build_parser()._actions if '--gog-sign-in' in a.option_strings)
-        self.assertEqual(flag.nargs, 0)                       # takes no value
+        flag = next(a for a in entry.build_parser()._actions
+                    if '--store-sign-in' in a.option_strings)
+        self.assertEqual(flag.choices, sorted(entry.STORES))  # a store's name, never the code
         get = FakeGet()
         with mock.patch.object(net, 'get', get):              # a code on argv isn't read
-            code, out, err = self.run_cli('--gog-sign-in', '--json', CODE)
+            code, out, err = self.run_cli('--store-sign-in', 'gog', '--json', CODE)
         self.assertEqual((code, get.calls), (2, []))
         get = FakeGet({'/token': FRESH})
         with mock.patch.object(net, 'get', get):
-            code, out, err = self.run_cli('--gog-sign-in', '--json', stdin=REDIRECT_URL + '\n')
+            code, out, err = self.run_cli('--store-sign-in', 'gog', '--json', stdin=REDIRECT_URL + '\n')
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out), {'signed_in': True, 'user_id': '4800000000000001'})
         self.assertTrue(gog.token_path().exists())
         with mock.patch.object(net, 'get', FakeGet(fail=('/token', 400))):
-            code, out, err = self.run_cli('--gog-sign-in', '--json', stdin=CODE)
+            code, out, err = self.run_cli('--store-sign-in', 'gog', '--json', stdin=CODE)
         self.assertEqual(code, 1)
         self.assertEqual(json.loads(out)['error'], {'kind': 'auth',
                                                     'message': 'GOG sign-in failed (HTTP 400)'})
         for text in (out, err):
             self.assertNotIn(CODE, text)
             self.assertNotIn('fake-access', text)
-        code, out, err = self.run_cli('--gog-sign-in', '--json', stdin='nonsense here')
+        code, out, err = self.run_cli('--store-sign-in', 'gog', '--json', stdin='nonsense here')
         self.assertEqual((code, json.loads(out)['error']['kind']), (2, 'input'))
         with mock.patch.object(net, 'get', FakeGet({'/token': FRESH})), \
                 mock.patch.object(net, 'write_private', side_effect=OSError(28, 'full')):
-            code, out, err = self.run_cli('--gog-sign-in', '--json', stdin=CODE)
+            code, out, err = self.run_cli('--store-sign-in', 'gog', '--json', stdin=CODE)
         self.assertEqual(code, 1)
         self.assertEqual(json.loads(out)['error']['message'], "Couldn't save the GOG sign-in")
         self.assertNotIn('Traceback', err)
 
     def test_status_json_shape(self):
-        code, out, _ = self.run_cli('--gog-status', '--json')
+        code, out, _ = self.run_cli('--store-status', 'gog', '--json')
         self.assertEqual((code, json.loads(out)), (0, {'signed_in': False, 'synced_at': None,
                                                        'count': 0, 'error': None}))
         signed_in(self)
         get = FakeGet({f'{PRODUCTS}?page=1': fixture('products_p1.json'),
                        f'{PRODUCTS}?page=2': fixture('products_p2.json')})
         with mock.patch.object(net, 'get', get):
-            code, out, err = self.run_cli('--gog-sync', '--json')
+            code, out, err = self.run_cli('--store-sync', 'gog', '--json')
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)['count'], 3)
-        code, out, _ = self.run_cli('--gog-status', '--json')
+        code, out, _ = self.run_cli('--store-status', 'gog', '--json')
         st = json.loads(out)
         self.assertEqual((st['signed_in'], st['count']), (True, 3))
-        code, out, _ = self.run_cli('--gog-sign-out', '--json')
+        code, out, _ = self.run_cli('--store-sign-out', 'gog', '--json')
         self.assertEqual((code, json.loads(out)), (0, {'signed_in': False}))
         self.assertFalse(gog.token_path().exists())
 

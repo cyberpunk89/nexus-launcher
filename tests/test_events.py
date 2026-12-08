@@ -324,8 +324,14 @@ class Looks(unittest.TestCase):
             'base': '#eef3f8', 'surface': '#ffffff', 'overlay': '#e1e9f2',
             'overlay_hi': '#c9d5e3', 'text': '#18263a', 'subtle': '#3a4b62',
             'muted': '#5c6e86', 'kind': 'light', **theme.DAWN_STATUS}))
-        self.assertEqual(list(theme.THEMES)[-2:], ['evergreen', 'frost'])
-        self.assertEqual(list(theme.PRESETS)[-2:], ['festive', 'frost'])
+        # events register by file name: Festive first, then Showtime's, then Vespers' (w-238).
+        # A git-excluded "<key>-try" copy (an event dated to try it live) is left out.
+        def shipped(keys):
+            return [k for k in keys if not k.endswith('-try')]
+        self.assertEqual(shipped(theme.THEMES)[-5:],
+                         ['evergreen', 'frost', 'showroom', 'poster', 'vespers'])
+        self.assertEqual(shipped(theme.PRESETS)[-5:],
+                         ['festive', 'frost', 'showroom', 'poster', 'vespers'])
         self.assertEqual(theme.PRESETS['festive'], ("Festive", {
             'theme': 'evergreen', 'accent': '#e5605a', 'partner': '#f2c46d',
             'glow': 'vivid', 'corners': 'round', 'snow': True}))
@@ -507,6 +513,93 @@ class Packaging(unittest.TestCase):
     def test_the_bundled_folder_is_events_bundled(self):
         self.assertEqual(events.BUNDLED, self.ROOT / 'nexus' / 'data' / 'events')
         self.assertTrue(any(e.key == 'festive' for e in events.bundled()))
+
+
+class Fields(unittest.TestCase):
+    """w-238: priority, free and font on an event file."""
+
+    def test_defaults(self):
+        ev = one(event_toml())
+        self.assertEqual((ev.priority, ev.free, ev.font), (0, False, None))
+
+    def test_values_read(self):
+        ev = one(event_toml(extra='priority = 1\nfree = true\nfont = "grenze-gotisch"'))
+        self.assertEqual((ev.priority, ev.free, ev.font), (1, True, 'grenze-gotisch'))
+        self.assertEqual(one(event_toml(extra='priority = 9')).priority, 9)
+
+    def test_bad_values_fall_back_with_a_log_line(self):
+        for bad, attr, want in (('priority = 10', 'priority', 0), ('priority = -1', 'priority', 0),
+                                ('priority = "1"', 'priority', 0), ('priority = true', 'priority', 0),
+                                ('priority = 1.5', 'priority', 0), ('free = "yes"', 'free', False),
+                                ('free = 1', 'free', False), ('font = "Grenze Gotisch"', 'font', None),
+                                ('font = 3', 'font', None), ('font = "../x"', 'font', None)):
+            with self.assertLogs('nexus.events', 'WARNING') as logs:
+                ev = one(event_toml(extra=bad))
+            self.assertEqual(getattr(ev, attr), want, bad)
+            self.assertIn('e.toml', logs.output[0])
+
+    def test_by_priority_is_stable_high_first(self):
+        a = events.Event('a', "A", (1, 1), (1, 2), FIXED.looks)
+        b = events.Event('b', "B", (1, 1), (1, 2), FIXED.looks, priority=1)
+        c = events.Event('c', "C", (1, 1), (1, 2), FIXED.looks)
+        d = events.Event('d', "D", (1, 1), (1, 2), FIXED.looks, priority=1)
+        self.assertEqual([e.key for e in events.by_priority((a, b, c, d))], ['b', 'd', 'a', 'c'])
+        self.assertEqual(events.by_priority(()), ())
+
+
+class NewKnobs(unittest.TestCase):
+    """w-238: the Vespers values grow existing knobs; two new knobs."""
+
+    def test_existing_knobs_grow(self):
+        for k, v in (('background', 'stone'), ('cover_screen', 'crack'), ('theatre_bg', 'nave'),
+                     ('logo', 'drip')):
+            self.assertIn(v, events.KNOBS[k][1], k)
+        self.assertEqual(events.KNOBS['background'][1][:5], ('none', 'snow', 'grain', 'dots', 'tint'))
+
+    def test_new_knobs(self):
+        self.assertEqual(events.KNOBS['widget_art'], ('sleeve', ('sleeve', 'plaque', 'crown')))
+        self.assertEqual(events.KNOBS['play_style'], ('plain', ('plain', 'drip')))
+        self.assertEqual(events.KNOBS['play_ticket'], (False, (False, True)))   # unchanged
+
+    def test_file_values_resolve(self):
+        ev = one(event_toml(extra='[knobs]\nbackground = "stone"\ncover_screen = "crack"\n'
+                                  'theatre_bg = "nave"\nlogo = "drip"\nwidget_art = "plaque"\n'
+                                  'play_style = "drip"'))
+        got = events.resolve_knobs(ev, {'play_style': 'plain', 'widget_art': 'crown'})
+        self.assertEqual((got['background'], got['cover_screen'], got['theatre_bg'], got['logo'],
+                          got['widget_art'], got['play_style']),
+                         ('stone', 'crack', 'nave', 'drip', 'plaque', 'plain'))
+
+
+THEN = {'key': 'festive', 'window': 2026, 'restore': OWN, 'applied': LOOK}
+VESP = {'theme': 'vespers', 'accent': '#dc4851'}
+
+
+class Nested(unittest.TestCase):
+    """w-238: a borrow over a borrow keeps the one under it as `then`."""
+
+    def test_then_kept_one_level(self):
+        b = {'key': 'vespers', 'window': 2026, 'restore': LOOK, 'applied': VESP,
+             'then': {**THEN, 'then': {**THEN, 'key': 'deep'}}}
+        got = events.clean_events({'borrowed': b, 'by_key': {}}, None)['borrowed']
+        self.assertEqual(got['then'], THEN)                  # its own `then` is dropped
+        self.assertEqual(got['key'], 'vespers')
+
+    def test_bad_then_is_dropped(self):
+        base = {'key': 'vespers', 'window': 2026, 'restore': LOOK, 'applied': VESP}
+        for then in ({**THEN, 'key': 'vespers'}, {**THEN, 'applied': None}, 'x',
+                     {**THEN, 'window': 'soon'}, {**THEN, 'key': 'BAD KEY'}):
+            got = events.clean_events({'borrowed': {**base, 'then': then}, 'by_key': {}}, None)
+            self.assertNotIn('then', got['borrowed'], then)
+
+    def test_then_round_trips_the_legacy_view(self):
+        """The old `season` view sees the top borrow only; writing it back keeps `then`."""
+        b = {'key': 'vespers', 'window': 2026, 'restore': LOOK, 'applied': VESP, 'then': THEN}
+        block = events.clean_events({'borrowed': b, 'by_key': {}}, None)
+        view = events.legacy_view(block)
+        self.assertEqual((view['restore'], view['applied']), (None, None))
+        again = events.clean_events(block, view)
+        self.assertEqual(again['borrowed'], block['borrowed'])
 
 
 if __name__ == '__main__':
