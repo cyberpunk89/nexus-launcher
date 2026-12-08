@@ -179,6 +179,22 @@ class Unfinished(unittest.TestCase):
         pills = nx.DetailsPanel._pills(panel, {**g, 'installed': True})
         self.assertIn(("Kept up to date by Heroic", None), pills)
 
+    @linux_only
+    @linux_features
+    def test_adopted_game_in_heroics_prefix_keeps_heroics_proton(self):
+        """The prefix is Heroic's (a link): no Proton choice, base profile or
+        winetricks that would change it under Heroic."""
+        g = {'slug': 'a', 'source': 'nexus', 'launcher': '/a', 'store': 'epic',
+             'store_id': 'Demo', 'managed_by': 'heroic', 'owned_dir': False,
+             'prefix_theirs': True}
+        keys = [a.key for a in nx.game_actions(g)]
+        for gone in ('set-proton', 'follow-base', 'tool:winetricks'):
+            self.assertNotIn(gone, keys)
+        self.assertIn('tool:winecfg', keys)
+        own = [a.key for a in nx.game_actions({**g, 'prefix_theirs': False})]
+        for kept in ('set-proton', 'follow-base', 'tool:winetricks'):
+            self.assertIn(kept, own)
+
     def test_store_actions_on_windows_too(self):
         """The Windows edition installs store games itself (w-210), so it
         verifies and updates them too."""

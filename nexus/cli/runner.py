@@ -234,6 +234,10 @@ def resolve_game_proton(entry: dict | None, config: dict,
         ('config', config.get('proton') or config.get('heroic_proton')),
         ('recorded', entry.get('proton')),
     ]
+    if entry.get('adopted') and entry.get('wine_prefix') \
+            and Path(entry['wine_prefix']).is_symlink():
+        # Another launcher's prefix (cli/adopt.py): the build it runs it with first.
+        candidates.insert(0, candidates.pop())
     for why, name in candidates:
         if not name:
             continue

@@ -470,6 +470,12 @@ class Rows(Home):
             {'id': 'Ok', 'title': 'Okay', 'ns': 'n', 'item': 'i'}]})
         self.assertEqual([g['slug'] for g in src.owned()], ['epic-Ok'])
 
+    def test_no_owned_rows_when_signed_out(self):
+        signed_in()
+        account.sync(epic.ADAPTER, world())
+        account.token_path('epic').unlink()      # a sync that outlived Sign out
+        self.assertEqual(epic.Epic(Path('/nowhere')).owned(), [])
+
     def test_health_reports_the_sign_in_error(self):
         src = epic.Epic(Path('/nowhere'))
         signed_in()
@@ -966,16 +972,42 @@ class AdoptSync(HeroicWorld):
         for secret in (ACCESS, REFRESH, CODE):
             self.assertNotIn(secret, out + err + self.reg.read_text())
 
-    def test_without_heroics_proton_the_game_gets_its_own_prefix(self):
+    def test_without_heroics_proton_the_game_stays_heroics(self):
+        """A fresh prefix of Nexus's own would hide Heroic's row and the saves
+        in Heroic's prefix: the game is not adopted, and the reason is said."""
         folder, pfx = self.kestrel()
         self.protons.clear()                                # Nexus doesn't have GE-Proton9-5
         code, out, err = self.sync()
         self.assertEqual(code, 0, out + err)
-        self.assertEqual(len(json.loads(out)['adopted']), 1)
-        self.assertIsNone(self.prepared[0][1])
-        self.assertFalse((self.base / 'kestrel-run' / 'pfx').is_symlink())     # theirs is not linked
+        self.assertEqual((json.loads(out)['adopted'], self.games(), self.prepared), ([], {}, []))
+        self.assertFalse((self.base / 'kestrel-run').exists())
+        self.assertIn("Kestrel Run: not adopted (Heroic runs it with GE-Proton9-5", err)
+
+    def test_without_a_prefix_at_heroic_the_game_gets_its_own(self):
+        self.kestrel(prefix=False)
+        code, out, err = self.sync()
+        self.assertEqual((code, len(json.loads(out)['adopted'])), (0, 1), out + err)
+        self.assertFalse((self.base / 'kestrel-run' / 'pfx').is_symlink())
         self.assertFalse((self.base / 'kestrel-run' / 'version').exists())
-        self.assertIn("prefix of its own", err)
+
+    def test_adoption_adds_no_steam_shortcut_or_menu_entry(self):
+        """Heroic has its own shortcuts; the artwork is still fetched."""
+        from nexus.cli import common, install
+        self.kestrel()
+        common.use_logger(common.Logger())
+        with mock.patch.object(install, 'add_steam_shortcut_native') as steam, \
+                mock.patch.object(install, 'write_desktop_entry') as desktop, \
+                mock.patch.object(install, 'fetch_artwork', return_value=None) as art, \
+                mock.patch.object(install, 'steam_is_running', return_value=False), \
+                self.net_of(self.get):
+            code, out, err = self.run_cli('--store-sync', 'epic', '--json', '--install-dir',
+                                          str(self.base))
+        self.assertEqual((code, len(json.loads(out)['adopted'])), (0, 1), out + err)
+        steam.assert_not_called()
+        desktop.assert_not_called()
+        art.assert_called_once()
+        e = self.games()['kestrel-run']
+        self.assertEqual((e.get('steam_appid'), e.get('has_desktop')), (None, False))
 
     def test_a_missing_folder_keeps_the_entry_a_dropped_record_forgets_it(self):
         folder, pfx = self.kestrel()
@@ -1055,8 +1087,7 @@ class AdoptSync(HeroicWorld):
         self.assertEqual(len(json.loads(self.sync()[1])['adopted']), 1)
 
     def test_an_own_prefix_adoption_is_forgotten_with_a_save_backup(self):
-        self.kestrel()
-        self.protons.clear()
+        self.kestrel(prefix=False)
         self.sync()
         self.rows.pop('Kestrel')
         self.flush()
@@ -1077,8 +1108,7 @@ class AdoptSync(HeroicWorld):
         return out
 
     def test_uninstall_message_says_deleted_for_an_own_prefix(self):
-        self.kestrel()
-        self.protons.clear()
+        self.kestrel(prefix=False)
         out = self.uninstall_text()
         self.assertIn("deleted with the rest of the prefix", out)
         self.assertNotIn("stays as it is", out)
@@ -1108,6 +1138,46 @@ class AdoptSync(HeroicWorld):
         self.assertTrue((pfx / 'pfx/drive_c').is_dir())     # the old target untouched
         e = self.games()['kestrel-run']['epic']
         self.assertEqual((e['future'], e['args']), (1, ['-other']))
+
+    def test_refresh_follows_heroics_proton_only_to_a_build_nexus_has(self):
+        from nexus.cli import storeinstall
+        self.kestrel()
+        self.sync()
+        self.assertEqual(self.games()['kestrel-run']['proton'], 'GE-Proton9-5')
+        ge7 = Path('/ge/GE-Proton9-7/proton')
+        self.protons['GE-Proton9-7'] = ge7
+        pfx = str(self.root / 'Prefixes' / 'Kestrel')
+
+        def heroic_uses(name):
+            self.write('GamesConfig/Kestrel.json', {'Kestrel': {'winePrefix': pfx, 'wineVersion': {
+                'bin': f'/opt/tools/{name}/proton', 'name': name, 'type': 'proton'}}})
+        heroic_uses('GE-Proton9-7')
+        with mock.patch.object(storeinstall, '_rewrite_launcher') as rw:
+            code, out, err = self.sync()
+        self.assertEqual(json.loads(out)['refreshed'], ['kestrel-run'], err)
+        self.assertEqual(self.games()['kestrel-run']['proton'], 'GE-Proton9-7')
+        rw.assert_called_once_with('kestrel-run')
+        # a build Nexus doesn't have: left as it is, never another build, and said why
+        heroic_uses('GE-Proton10-1')
+        with mock.patch.object(storeinstall, '_rewrite_launcher') as rw:
+            code, out, err = self.sync()
+        self.assertEqual(json.loads(out)['refreshed'], [], err)
+        self.assertEqual(self.games()['kestrel-run']['proton'], 'GE-Proton9-7')
+        rw.assert_not_called()
+        self.assertIn("now runs it with GE-Proton10-1, which Nexus can't use here", err)
+
+    def test_a_linked_prefix_plays_with_the_recorded_build_first(self):
+        from nexus.cli import runner
+        self.kestrel()
+        self.sync()
+        e = self.games()['kestrel-run']
+        other = Path('/ge/GE-Proton8-1/proton')
+        self.protons['GE-Proton8-1'] = other
+        with mock.patch.object(runner, 'list_protons', return_value=self.protons):
+            self.assertEqual(runner.resolve_game_proton(e, {'proton': 'GE-Proton8-1'}), self.ge)
+            # a game whose prefix is Nexus's own keeps the usual order
+            own = {**e, 'wine_prefix': str(self.root)}
+            self.assertEqual(runner.resolve_game_proton(own, {'proton': 'GE-Proton8-1'}), other)
 
     def test_prune_and_uninstall_never_rewrite_heroics_files(self):
         folder, pfx = self.kestrel()
@@ -1230,7 +1300,8 @@ class AdoptSync(HeroicWorld):
             code, out, err = self.run_cli('--library', '--json', '--install-dir', str(self.base))
         self.assertEqual(code, 0, err)
         row = next(g for g in json.loads(out)['games'] if g.get('store_id') == 'Kestrel')
-        self.assertEqual((row['managed_by'], row['owned_dir']), ('heroic', False))
+        self.assertEqual((row['managed_by'], row['owned_dir'], row['prefix_theirs']),
+                         ('heroic', False, True))
         self.assertNotIn('store_spec', row)
         self.assertNotIn('store_update', row)
 

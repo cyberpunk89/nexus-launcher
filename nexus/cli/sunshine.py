@@ -718,6 +718,13 @@ def _store_auth(entry: dict, launcher: str, fh):
     except Exception as e:                  # noqa: BLE001 — the store's own error text is safe
         msg = str(e) if getattr(e, 'kind', None) else "The store's sign-in failed"
         fh.write(f"# {msg}; the game wasn't started\n")
+        # Started from a Steam shortcut or the app menu, nobody reads the log.
+        try:
+            platform.notify_local(f"{entry.get('display_name') or entry.get('slug')} didn't start",
+                                  msg + (" in Nexus › Accounts and keys"
+                                         if getattr(e, 'kind', None) == 'auth' else ''))
+        except OSError:
+            pass
         return None, None
 
 
@@ -762,39 +769,40 @@ def _run_session(slug: str, launcher: str, out: Path, started: datetime,
         if extra is None:           # the store said no (sign in again): nothing started
             fh.write("\n# exited 1 after 0.0 min\n")
             return 1, 0.0
-        if packaged:                # a Store app: Windows starts it, we follow its folder
-            rc = 0 if platform.open_url(launcher) else 1
-        elif auth is None:
-            rc = _start_game(launcher, exe, fh, extra)
-        else:                       # its token file goes whatever ends the run (SIGTERM too)
-            with _terminate_as_exit():
-                try:
-                    rc = _start_game(launcher, exe, fh, extra)
-                finally:
-                    del extra
-                    if hasattr(auth, 'launch_done'):
-                        auth.launch_done(signed)
-        # A launcher stub can start the real game and exit; the session lasts
-        # as long as anything still runs in the game's prefix (or folder).
-        entry = registry_get(slug) or {}
-        grace = (0 if not exe or rc != 0          # a crash hands over nothing
-                 else APPX_GRACE if packaged else HANDOVER_GRACE)
-        t0 = time.monotonic()
-        lingering, quiet_since, last_seen, asked_again = False, t0, t0, False
-        while True:
-            now = time.monotonic()
-            if game_processes(entry):
-                lingering, quiet_since = True, now
-                last_seen = now
-            elif now - quiet_since >= grace:
-                break
-            elif packaged and not lingering and not asked_again and now - t0 >= APPX_RETRY:
-                # Windows ignores a start while the app is still closing from
-                # the last run: ask once more.
-                asked_again = True
-                platform.open_url(launcher)
-                fh.write(f"# not up after {APPX_RETRY} s; asked Windows again\n")
-            time.sleep(5 if lingering or not grace else 1)
+        with contextlib.ExitStack() as run:
+            if auth is not None:
+                # Its token file goes once nothing of the game runs any more (a
+                # bootstrapper hands over to the real game), whatever ends the
+                # run (SIGTERM too).
+                run.enter_context(_terminate_as_exit())
+                if hasattr(auth, 'launch_done'):
+                    run.callback(auth.launch_done, signed)
+            if packaged:            # a Store app: Windows starts it, we follow its folder
+                rc = 0 if platform.open_url(launcher) else 1
+            else:
+                rc = _start_game(launcher, exe, fh, extra)
+            del extra
+            # A launcher stub can start the real game and exit; the session lasts
+            # as long as anything still runs in the game's prefix (or folder).
+            entry = registry_get(slug) or {}
+            grace = (0 if not exe or rc != 0          # a crash hands over nothing
+                     else APPX_GRACE if packaged else HANDOVER_GRACE)
+            t0 = time.monotonic()
+            lingering, quiet_since, last_seen, asked_again = False, t0, t0, False
+            while True:
+                now = time.monotonic()
+                if game_processes(entry):
+                    lingering, quiet_since = True, now
+                    last_seen = now
+                elif now - quiet_since >= grace:
+                    break
+                elif packaged and not lingering and not asked_again and now - t0 >= APPX_RETRY:
+                    # Windows ignores a start while the app is still closing from
+                    # the last run: ask once more.
+                    asked_again = True
+                    platform.open_url(launcher)
+                    fh.write(f"# not up after {APPX_RETRY} s; asked Windows again\n")
+                time.sleep(5 if lingering or not grace else 1)
         if lingering:
             fh.write("\n# the launcher exited first; waited for the game's processes\n")
         elif grace:                 # Windows: it never came up (a crash: cmd_launch says)

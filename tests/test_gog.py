@@ -249,8 +249,12 @@ def reader(galaxy=True, games=True):
     return lambda path: reg.get(path, {})
 
 
-def cache(games):
+def cache(games, token=True):
     net.write_private(gog.owned_path(), {'synced_at': 1.0, 'error': None, 'games': games})
+    if token:
+        net.write_private(gog.token_path(), {'access_token': 'fake-access-LIVE-2222',
+                                             'refresh_token': 'fake-refresh-LIVE-2222',
+                                             'expires_at': time.time() + 3600})
 
 
 OWNED = [{'id': '1000001', 'title': 'Sample Lantern', 'slug': 'sample_lantern',
@@ -391,6 +395,11 @@ class Rows(Home):
         self.assertEqual(rows[1]['install_url'], 'goggalaxy://openGameView/1000002')
         rows = gog.Gog(reader=reader(galaxy=False, games=False)).owned()
         self.assertEqual(rows[1]['install_url'], 'https://www.gog.com/en/game/quiet_harbour')
+
+    def test_no_owned_rows_when_signed_out(self):
+        # a sync that ended after Sign out may have written the list back
+        cache(OWNED, token=False)
+        self.assertEqual(gog.Gog(reader=reader(games=False)).owned(), [])
 
     def test_unavailable_when_signed_out_and_nothing_installed(self):
         self.assertFalse(gog.Gog(reader=lambda path: {}).available())

@@ -30,7 +30,7 @@ import logging
 import time
 from pathlib import Path
 
-from .. import net, paths
+from .. import net, paths, platform
 
 log = logging.getLogger(__name__)
 
@@ -51,14 +51,19 @@ def read(path: Path):
     return data if isinstance(data, dict) else None
 
 
-def save(adapter, path: Path, obj, message: str) -> None:
+def save(adapter, path: Path, obj, message: str, replace: bool = False) -> bool:
     """net.write_private; a full disk or a locked folder is adapter.error
-    (kind 'save'), its text without the file's contents."""
+    (kind 'save'), its text without the file's contents. `replace` only
+    replaces a file that is still there (a renewed token after Sign out
+    is dropped); returns whether it was written."""
+    if replace and not path.exists():
+        return False
     try:
         net.write_private(path, obj)
     except OSError:
         log.warning("%s: can't write %s", adapter.name, path.name)
         raise adapter.error(message, 'save') from None
+    return True
 
 
 def _time(token: dict, key: str) -> float:
@@ -120,17 +125,37 @@ def access(adapter, get=None) -> str:
     adapter.REFRESH_EARLY of expiring. error('auth') when signed out, the
     refresh token has run out, or the store refused."""
     get = get or net.get
-    token = read(token_path(adapter.name))
+    path = token_path(adapter.name)
+    fresh = _fresh(adapter, read(path))
+    if fresh:
+        return fresh
+    # Renew under a lock shared by every Nexus process, reading the token
+    # again: another one may have renewed it (a refresh token is often
+    # single-use) or the user signed out meanwhile.
+    with platform.file_lock(str(path) + '.lock'):
+        token = read(path)
+        fresh = _fresh(adapter, token)
+        if fresh:
+            return fresh
+        if 'refresh_expires_at' in token and _time(token, 'refresh_expires_at') <= time.time():
+            raise adapter.error(auth_again(adapter), 'auth')
+        token = _checked(adapter, _call(adapter, adapter.refresh, token, get),
+                         f"Renewing {adapter.label} sign-in")
+        if not save(adapter, path, token, f"Couldn't save the {adapter.label} sign-in",
+                    replace=True):
+            raise adapter.error(f"Not signed in to {adapter.label}", 'auth')
+        return token['access_token']
+
+
+def _fresh(adapter, token):
+    """The access token when it has more than REFRESH_EARLY left; None when
+    it needs renewing; error('auth') when signed out."""
     if not token or not token.get('refresh_token'):
         raise adapter.error(f"Not signed in to {adapter.label}", 'auth')
-    now = time.time()
-    if token.get('access_token') and _time(token, 'expires_at') - now > adapter.REFRESH_EARLY:
+    left = _time(token, 'expires_at') - time.time()
+    if token.get('access_token') and left > adapter.REFRESH_EARLY:
         return token['access_token']
-    if 'refresh_expires_at' in token and _time(token, 'refresh_expires_at') <= now:
-        raise adapter.error(auth_again(adapter), 'auth')
-    token = _checked(adapter, _call(adapter, adapter.refresh, token, get), f"Renewing {adapter.label} sign-in")
-    save(adapter, token_path(adapter.name), token, f"Couldn't save the {adapter.label} sign-in")
-    return token['access_token']
+    return None
 
 
 def owned_cache(adapter) -> dict:
@@ -159,7 +184,8 @@ def sync(adapter, get=None) -> dict:
         seen = set()
         games = [g for g in games if not (g['id'] in seen or seen.add(g['id']))]
         out = {'synced_at': time.time(), 'games': games, 'error': None}
-    save(adapter, owned_path(adapter.name), out, f"Couldn't save the {adapter.label} game list")
+    if token_path(adapter.name).exists():         # not signed out meanwhile
+        save(adapter, owned_path(adapter.name), out, f"Couldn't save the {adapter.label} game list")
     return out
 
 

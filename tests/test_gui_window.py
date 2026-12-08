@@ -2042,6 +2042,21 @@ class Window(unittest.TestCase):
         w._playing = set()
         w._mark_states()
 
+    def test_bulk_uninstall_says_what_another_launcher_keeps(self):
+        """An adopted game's files are Heroic's: the confirm says they stay."""
+        w = self.win
+        mine = {'slug': 'zz-mine', 'source': 'nexus', 'display_name': 'Mine'}
+        kept = {'slug': 'zz-kept', 'source': 'nexus', 'display_name': 'Kept',
+                'managed_by': 'heroic'}
+        asked = []
+        with mock.patch.object(w, 'confirm', lambda title, text, *a, **k: asked.append(text)):
+            w._batch_action('uninstall', [mine, {**mine, 'slug': 'zz-mine2'}])
+            w._batch_action('uninstall', [mine, kept])
+        self.assertIn("Their folders and prefixes are deleted", asked[0])
+        self.assertNotIn("Heroic", asked[0])
+        self.assertNotIn("Their folders and prefixes are deleted", asked[1])
+        self.assertIn("Heroic keeps", asked[1])
+
     def test_crash_helper_after_a_quick_exit(self):
         w = self.win
         g = w.game('alpha')

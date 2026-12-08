@@ -13,6 +13,7 @@ Nothing signed (a download address, a token) is ever printed, logged or put
 in the unfinished-install marker; errors name the status only."""
 
 import collections
+import contextlib
 import importlib
 import json
 import os
@@ -230,6 +231,36 @@ def _load_manifest(game_dir) -> 'dict | None':
 Installed = collections.namedtuple('Installed', 'slug entry store pid adapter game_dir dest support_dir')
 
 
+def _lock_path(game_dir: Path) -> Path:
+    """The lock file an install, update or verify of the game folder holds:
+    one per folder (case-blind on Windows), in Nexus's cache rather than the
+    games folder, which an uninstall leaves empty."""
+    import hashlib
+    from nexus import paths
+    key = os.path.normcase(os.path.abspath(game_dir)).encode('utf-8', 'surrogateescape')
+    return paths.CACHE_DIR / 'locks' / f"{hashlib.sha1(key).hexdigest()[:20]}.lock"
+
+
+def _hold(held: contextlib.ExitStack, game_dir: Path, name: str, entry=None) -> None:
+    """One install, update or verify of a game at a time (the CLI and the
+    GUI could both start one), held until `held` closes. With `entry`: not
+    while the game runs either (uninstall's check; the GUI's too)."""
+    from nexus import platform
+    lock = _lock_path(game_dir)
+    try:
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        held.enter_context(platform.file_lock(lock, blocking=False))
+    except BlockingIOError:
+        raise _Refusal(f"{name} is already being installed or updated; "
+                       f"wait for that to finish", 'busy') from None
+    except OSError:
+        pass                                # an unwritable folder fails later, with its own words
+    if entry is not None:
+        from .sunshine import game_processes
+        if game_processes(entry):
+            raise _Refusal(f"{name} is running. Quit it and try again", 'running')
+
+
 def _installed(spec: str) -> Installed:
     """The installed store game `spec` (gog:<id>) is: its registry entry and
     where its files are (from the registry's prefix, so a moved game is
@@ -390,12 +421,13 @@ def cmd_store_update(args, base) -> None:
     newest build, fetching only the chunks that changed."""
     as_json = args.json
     try:
-        _update(args, base)
+        with contextlib.ExitStack() as held:
+            _update(args, base, held)
     except _Refusal as e:
         _fail(as_json, e)
 
 
-def _update(args, base) -> None:
+def _update(args, base, held: contextlib.ExitStack) -> None:
     from nexus import depot, net, paths
     from . import repack, runner
     from .config import load_config
@@ -407,6 +439,7 @@ def _update(args, base) -> None:
     spec = args.store_update
     inst = _installed(spec)
     _edition(inst)
+    _hold(held, inst.game_dir, inst.entry.get('display_name') or inst.slug, inst.entry)
     if is_native(inst.entry):
         return _update_native(args, base, inst)
     adapter, store, slug, entry = inst.adapter, inst.store, inst.slug, inst.entry
@@ -542,11 +575,17 @@ def cmd_store_verify(args, base) -> None:
 
 
 def _verify(spec: str, base, as_json: bool) -> None:
+    with contextlib.ExitStack() as held:
+        _verify_held(spec, base, as_json, held)
+
+
+def _verify_held(spec: str, base, as_json: bool, held: contextlib.ExitStack) -> None:
     from nexus import depot, net
     from .registry import is_native
     _edition()
     inst = _installed(spec)
     _edition(inst)
+    _hold(held, inst.game_dir, inst.entry.get('display_name') or inst.slug, inst.entry)
     if inst.entry.get('store_updating'):
         raise _Refusal("Finish the update first", 'busy')
     if is_native(inst.entry):
@@ -966,10 +1005,12 @@ def _new_marker(game_dir: Path, name: str, spec: str, platform: str, custom: str
 def _install(args, base) -> None:
     _edition()                             # the Windows edition: refused before any request
     ctx = _decide(args.store_install, base, args.name, getattr(args, 'platform', 'auto'))
-    if ctx.platform == 'linux':
-        _install_native(args, base, ctx)
-    else:
-        _install_windows(args, base, ctx)
+    with contextlib.ExitStack() as held:
+        _hold(held, ctx.game_dir, args.name or ctx.title)
+        if ctx.platform == 'linux':
+            _install_native(args, base, ctx)
+        else:
+            _install_windows(args, base, ctx)
 
 
 def _installer_path(game_dir: Path, file_id: str, version: str) -> Path:

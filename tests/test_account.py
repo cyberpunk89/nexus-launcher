@@ -173,6 +173,42 @@ class Engine(Home):
             account.access(a, no_net)
         self.assertEqual(str(cm.exception), "Not signed in to Fakestore")
 
+    def test_sign_out_during_a_refresh_stays_signed_out(self):
+        """A refresh in flight must not write the token back after Sign out."""
+        a = Fake()
+        net.write_private(account.token_path('fakestore'),
+                          {'access_token': ACCESS, 'refresh_token': REFRESH, 'expires_at': 0})
+        inner = a.refresh
+
+        def refresh(token, get):
+            account.sign_out(a)                  # the user signs out meanwhile
+            return inner(token, get)
+        a.refresh = refresh
+        with self.assertRaises(FakeError) as cm:
+            account.access(a, no_net)
+        self.assertEqual(cm.exception.kind, 'auth')
+        self.assertFalse(account.token_path('fakestore').exists())
+
+    def test_refresh_waits_for_another_process_and_uses_its_token(self):
+        """Two processes renewing at once: the second waits for the lock and
+        takes the token the first saved instead of refreshing again."""
+        import threading
+        from nexus import platform
+        a = Fake()
+        path = account.token_path('fakestore')
+        net.write_private(path, {'access_token': ACCESS, 'refresh_token': REFRESH,
+                                 'expires_at': 0})
+        got = []
+        with platform.file_lock(str(path) + '.lock'):
+            t = threading.Thread(target=lambda: got.append(account.access(a, no_net)))
+            t.start()
+            t.join(0.3)
+            self.assertTrue(t.is_alive())        # waiting for the lock
+            net.write_private(path, {'access_token': ACCESS + '-other', 'expires_at':
+                                     time.time() + 3600, 'refresh_token': REFRESH + '-other'})
+        t.join(5)
+        self.assertEqual((got, a.calls), ([ACCESS + '-other'], []))
+
     def test_unsavable_token_is_a_clean_error(self):
         a = Fake()
         with mock.patch.object(net, 'write_private', side_effect=PermissionError(13, 'denied')), \

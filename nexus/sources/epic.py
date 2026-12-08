@@ -812,6 +812,8 @@ class Epic:
         """The account's games from the owned cache (no request), as rows
         not installed. Install opens the launcher at the game (Windows, when
         the launcher is installed), else Epic's store page."""
+        if not account.token_path('epic').exists():   # signed out
+            return []
         egl = self._egl()
         out = []
         for g in account.owned_cache(ADAPTER)['games']:

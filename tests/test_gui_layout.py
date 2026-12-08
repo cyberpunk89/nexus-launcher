@@ -703,6 +703,12 @@ class PipelineCardFit(unittest.TestCase):
                 if isinstance(child, QLabel) and child.objectName() != 'PipePct':
                     self.assertGreaterEqual(child.height(), child.sizeHint().height())
 
+    @staticmethod
+    def _title_room(w):
+        """A title isn't squeezed: 100 px, or all of a shorter one ("Hollow
+        Quarry" is 95 px in Windows' Noto Sans)."""
+        return min(100, w.title.sizeHint().width())
+
     def test_fits_900_px_without_clipping(self):
         from nexus.gui.pipeline_view import PipelineCard
         host = QWidget()
@@ -728,12 +734,12 @@ class PipelineCardFit(unittest.TestCase):
             # A slow VM can need more than a few passes to lay the cards out.
             for _ in range(50):
                 QApplication.processEvents()
-                if all(w.title.width() > 100 for w in cards):
+                if all(w.title.width() >= self._title_room(w) for w in cards):
                     break
             for w in cards:
                 with self.subTest(width=width, state=w.c['state']):
                     self._fits(w)
-                    self.assertTrue(w.title.width() > 100)
+                    self.assertGreaterEqual(w.title.width(), self._title_room(w))
         self.assertEqual(cards[0].warn.isHidden(), False)
         self.assertEqual(cards[1].step.text(), "The install didn't finish")
         self.assertEqual(cards[1].btns['verify'].text(), "Verify && retry")   # shows one &

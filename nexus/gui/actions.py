@@ -169,6 +169,7 @@ def _game_actions(game: dict, theatre: bool) -> list[GameAction]:
     elif src == 'nexus' and (game.get('repack_online') or {}).get('url'):
         out.insert(1, A('repack-page', "See the update on FitGirl", 'play'))
     kept = game.get('managed_by')       # another launcher (Heroic) keeps this copy (w-233)
+    theirs = game.get('prefix_theirs')  # and its prefix: Proton and prefix tweaks stay its own
     if src == 'nexus':
         out += [A('settings', "Game settings…", 'play', desk=True),
                 A('remove-steam' if game.get('steam') else 'add-steam', "In Steam",
@@ -176,8 +177,8 @@ def _game_actions(game: dict, theatre: bool) -> list[GameAction]:
                 *([] if kept else [
                     A('remove-heroic' if game.get('heroic') else 'add-heroic', "In Heroic",
                       'stores', checked=bool(game.get('heroic')))]),
-                A('follow-base', "Use my base profile", 'tools'),
-                A('set-proton', "Proton version…", 'tools'),
+                *([] if theirs else [A('follow-base', "Use my base profile", 'tools'),
+                                     A('set-proton', "Proton version…", 'tools')]),
                 A('refetch-art', "Re-fetch artwork", 'tools'),
                 A('backup-saves', "Back up saves now", 'tools'),
                 A('restore-saves', "Restore save backup", 'tools'),
@@ -190,7 +191,8 @@ def _game_actions(game: dict, theatre: bool) -> list[GameAction]:
                 A('benchmark', "Benchmark run (MangoHud log)", 'tools', desk=True),
                 A('tool:winecfg', "winecfg — Wine settings", 'tools', sub="Wine tools"),
                 A('tool:regedit', "regedit — registry editor", 'tools', sub="Wine tools"),
-                A('tool:winetricks', "winetricks", 'tools', sub="Wine tools"),
+                *([] if theirs else [
+                    A('tool:winetricks', "winetricks", 'tools', sub="Wine tools")]),
                 A('tool:kill', "Stop everything in the prefix", 'kill', sub="Wine tools"),
                 A('view-log', "View log", 'tools', desk=True)]
     if src == 'nexus' and game.get('playing'):

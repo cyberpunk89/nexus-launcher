@@ -155,6 +155,15 @@ def _adopt_one(store: str, f, args, base: Path, entries: dict) -> 'dict | None':
         add_in_place_win(args, f.exe, f.title, slug, Path(base),
                          extra={**_extra(store, f), 'uninstaller': None})
         return {'app': f.app, 'slug': slug, 'title': f.title, 'by': f.by}
+    # Their prefix is linked only when Nexus can run the game with the Proton
+    # build they use: a different build would upgrade the prefix under them.
+    # Without that build the game stays theirs: a fresh prefix of Nexus's own
+    # would hide their row and the saves in their prefix with it.
+    proton = _proton(f)
+    if f.prefix and proton is None:
+        print(f"  [i] {f.title}: not adopted ({who} runs it with "
+              f"{f.proton or 'plain Wine'}, which Nexus can't use here).")
+        return None
     if overlaps(game_dir, f.install_dir, f.exe):
         print(f"  [i] {f.title}: not adopted (its folder would be {who}'s own).")
         return None
@@ -162,16 +171,8 @@ def _adopt_one(store: str, f, args, base: Path, entries: dict) -> 'dict | None':
         if not remove_stub(game_dir, f.exe):    # a stub of an earlier try is reused
             print(f"  [i] {f.title}: not adopted (the folder for '{slug}' is taken).")
             return None
-    # Their prefix is linked only when Nexus can run the game with the Proton
-    # build they use: a different build would upgrade the prefix under them.
-    proton = _proton(f)
-    theirs = f.prefix if f.prefix and proton else None
-    if f.prefix and theirs is None:
-        print(f"  [i] {f.title}: {who} runs it with "
-              f"{f.proton or 'plain Wine'}, which Nexus can't use here, so it gets a "
-              f"prefix of its own (saves in {who}'s prefix aren't shared).")
     try:
-        add_in_place(args, f.exe, f.title, slug, Path(base), theirs=theirs, proton=proton,
+        add_in_place(args, f.exe, f.title, slug, Path(base), theirs=f.prefix, proton=proton,
                      extra=_extra(store, f))
     except FileExistsError:
         print(f"  [i] {f.title}: not adopted (the folder for '{slug}' is taken).")
@@ -191,21 +192,36 @@ def _same_path(a, b) -> bool:
 
 
 def _refresh(store: str, f, slug: str, entry: dict) -> bool:
-    """Follow the other launcher: its program, build and arguments, and the
-    prefix link when it moved (only the link, never what it points at)."""
+    """Follow the other launcher: its program, build and arguments, the
+    Proton build it runs a linked prefix with, and the prefix link when it
+    moved (only the link, never what it points at)."""
     from .registry import update_registry_entry
+    from .runner import proton_by_name
     want = {k: v for k, v in _extra(store, f).items() if k not in ('local', 'import_source')}
     want['exe'] = str(f.exe)
     for k, v in f.extra.items():                # keep keys this version doesn't know
         if isinstance(v, dict) and isinstance(entry.get(k), dict):
             want[k] = {**entry[k], **v}
+    link = Path(entry.get('wine_prefix') or '')
+    rewrite = entry.get('exe') != want['exe']
+    if link.is_symlink():
+        # Their prefix runs with their build only: re-pin when they moved to
+        # another one Nexus has; never fall back to a build of Nexus's choice.
+        proton = _proton(f)
+        if proton is None:
+            print(f"  [i] {f.title}: {launcher_name(f.by)} now runs it with "
+                  f"{f.proton or 'plain Wine'}, which Nexus can't use here; its launcher "
+                  f"stays on {entry.get('proton') or 'the build it had'}.")
+            rewrite = False
+        elif proton != proton_by_name(entry.get('proton')):
+            want['proton'] = proton.parent.name
+            rewrite = True
     changed = not all(entry.get(k) == v for k, v in want.items())
     if changed:
         update_registry_entry(slug, **want)
-        if entry.get('exe') != want['exe']:
-            from .storeinstall import _rewrite_launcher
-            _rewrite_launcher(slug)
-    link = Path(entry.get('wine_prefix') or '')
+    if rewrite:
+        from .storeinstall import _rewrite_launcher
+        _rewrite_launcher(slug)
     if f.prefix and link.is_symlink() and not _same_path(os.readlink(link), f.prefix):
         link.unlink()
         link.symlink_to(f.prefix, target_is_directory=True)
@@ -255,7 +271,10 @@ def _pass(store: str, args, base, out: dict) -> None:
     entries = load_registry()['games']
     adopted, own = _owned_here(entries, store)
     have = {f.app: f for f in found}
-    sub = SimpleNamespace(**{**vars(args), 'defer_steam': True, 'no_heroic': True})
+    # The other launcher has its own shortcuts: no Steam shortcut or menu entry
+    # of Nexus's on top (the artwork is still fetched).
+    sub = SimpleNamespace(**{**vars(args), 'defer_steam': True, 'no_heroic': True,
+                             'no_steam': True, 'no_desktop': True})
     with contextlib.redirect_stdout(sys.stderr):    # the sync's stdout is the reply
         for app, (slug, entry) in adopted.items():
             try:

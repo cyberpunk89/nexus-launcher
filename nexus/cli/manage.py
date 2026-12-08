@@ -216,6 +216,7 @@ def managed_entries(install_base: Path, compute_sizes: bool = False,
             'heroic': heroic,
             'cover': _cover_path(g.get('artwork_dir')),
             'prefix_exists': bool(wp and Path(wp).is_dir()),
+            'prefix_theirs': bool(wp and Path(wp).is_symlink()),   # another launcher's (adopted)
             'disk_bytes': disk_bytes,
             'disk_bytes_at': disk_bytes_at,
             'last_played': last_played,

@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import QApplication, QCheckBox, QFileDialog, QVBoxLayout, Q
 
 from nexus import platform
 from nexus.features import has
+from nexus.sources import launcher_name
 
 from .common import alive, CLI, cli_args, HOME, MAX_TITLE
 from .fmt import fmt_bytes
@@ -536,9 +537,14 @@ class ActionsMixin:
             self._choose_move_target(ok[0], also=ok[1:])
         elif key == 'uninstall':
             names = ", ".join(nm(g) for g in ok[:4]) + ("…" if len(ok) > 4 else "")
+            # An adopted game's folder and prefix are the other launcher's (w-233).
+            keepers = sorted({launcher_name(g['managed_by']) for g in ok if g.get('managed_by')})
+            files = ("Their folders and prefixes are deleted" if not keepers else
+                     "Nexus's own folders and prefixes are deleted; " + " and ".join(keepers)
+                     + " keeps the files of the games it manages")
             self.confirm(f"Uninstall {len(ok)} games?",
-                         f"{names}. Their folders and prefixes are deleted; save games found "
-                         "in them are backed up first. Their snapshots are kept.",
+                         f"{names}. {files}; save games found in them are backed up first. "
+                         "Their snapshots are kept.",
                          f"Uninstall {len(ok)} games",
                          lambda: each(lambda g: ['--uninstall', g['slug'], '--yes',
                                                  '--save-backup'],

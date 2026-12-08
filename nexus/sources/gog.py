@@ -408,7 +408,7 @@ class Gog:
         """The account's games from the owned cache (no request), as rows
         not installed. Install opens GOG Galaxy at the game, else its page
         on gog.com."""
-        games = owned_cache()['games']
+        games = owned_cache()['games'] if token_path().exists() else []
         if not games:
             return []
         galaxy = self._has_galaxy()

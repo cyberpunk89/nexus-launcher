@@ -44,7 +44,11 @@ class StoreAuth(te.Home):
         self.get = te.FakeGet({te.EXCHANGE: {'code': te.XCODE},
                                te.OVT: b'OVT-BYTES-SECRET'})
         te.signed_in()
+        from nexus import platform
+        self.notified = []
         for p in (mock.patch.object(registry, 'REGISTRY_PATH', self.reg),
+                  mock.patch.object(platform, 'notify_local',
+                                    lambda title, body: self.notified.append((title, body))),
                   mock.patch.object(net, 'get', self.get),
                   mock.patch.object(net, 'post', lambda url, data, headers=None, timeout=20, **k:
                                     self.get(url, data=data, headers=headers))):
@@ -61,9 +65,20 @@ class StoreAuth(te.Home):
         sh.write_text(text)
         return str(sh)
 
-    def session(self, launcher=None, during=None):
+    def session(self, launcher=None, during=None, lingering=()):
+        """`lingering`: what game_processes answers, call by call (the game
+        the launcher handed over to), then nothing."""
         from nexus.cli import sunshine
         out = self.tmp / 'launch.log'
+        ovt = Path(self.entry['wine_prefix']) / 'drive_c/nexus/epic/nskitemk.ovt'
+        answers = list(lingering)
+        self.ovt_while_lingering = []
+
+        def processes(entry):
+            if not answers:
+                return []
+            self.ovt_while_lingering.append(ovt.exists())
+            return answers.pop(0)
 
         def start(launcher, exe, fh, extra=()):
             self.started.append((launcher, list(extra)))
@@ -73,7 +88,8 @@ class StoreAuth(te.Home):
                 during()
             return 0
         with mock.patch.object(sunshine, '_start_game', start), \
-                mock.patch.object(sunshine, 'game_processes', return_value=[]):
+                mock.patch.object(sunshine, 'game_processes', processes), \
+                mock.patch.object(sunshine.time, 'sleep'):
             rc, _ = sunshine._run_session('kestrel-run', launcher or self.launcher(), out,
                                           datetime.now())
         return rc, out.read_text(encoding='utf-8')
@@ -105,11 +121,26 @@ class StoreAuth(te.Home):
                           / 'drive_c/nexus/epic/nskitemk.ovt').exists())
         self.assert_clean(log)
 
+    def test_ownership_token_file_stays_while_the_handed_over_game_runs(self):
+        """A bootstrapper starts the real game and exits: the game still
+        needs the token file until it is gone."""
+        self.entry = epic_entry(self.tmp, ot=True)
+        self.put(self.entry)
+        rc, log = self.session(lingering=[[1], [1]])
+        self.assertEqual(rc, 0)
+        self.assertEqual(self.ovt_while_lingering, [True, True])
+        self.assertFalse((Path(self.entry['wine_prefix'])
+                          / 'drive_c/nexus/epic/nskitemk.ovt').exists())
+        self.assertIn("waited for the game's processes", log)
+
     def test_sign_in_lapsed_the_game_does_not_start(self):
         self.get.fail[te.EXCHANGE] = (401, {'errorCode': 'x'})
         rc, log = self.session()
         self.assertNotEqual(rc, 0)
         self.assertEqual(self.started, [])
+        # started from a Steam shortcut or the app menu, nobody reads the log
+        self.assertEqual(self.notified, [(
+            "Kestrel Run didn't start", "Sign in to Epic Games again in Nexus › Accounts and keys")])
         self.assertIn("\n# Sign in to Epic Games again; the game wasn't started\n", log)
         self.assertNotIn('\\n', log)
         self.assertNotIn('sign-in: ready', log)

@@ -257,6 +257,46 @@ class Cli(UpdateBase):
                 self.assertEqual(json.loads(out)['error']['kind'], 'unsupported')
                 self.assertEqual(self.get.calls, [])
 
+    def test_update_and_verify_refuse_a_running_game(self):
+        """As uninstall does (the GUI greys them out while playing)."""
+        self.assertEqual(self.install()[0], 0)
+        self.get.calls.clear()
+        for flag in ('--store-update', '--store-verify'):
+            with self.subTest(flag), \
+                    mock.patch('nexus.cli.sunshine.game_processes', return_value=[4242]):
+                code, out, err = self.run_cli(flag, self.SPEC, '--json', '--yes',
+                                              '--install-dir', str(self.base))
+                self.assertEqual(code, 1, out + err)
+                self.assertEqual(json.loads(out)['error']['kind'], 'running')
+                self.assertIn("is running", json.loads(out)['error']['message'])
+                self.assertEqual(self.get.calls, [])
+
+    def test_one_install_update_or_verify_at_a_time(self):
+        """The CLI and the GUI on the same game: the second is refused, and
+        the lock goes with the run."""
+        from nexus import platform
+        from nexus.cli import storeinstall
+        game = self.base / 'sample-bento'
+        storeinstall._lock_path(game).parent.mkdir(parents=True, exist_ok=True)
+        with platform.file_lock(storeinstall._lock_path(game)):
+            code, out, err = self.install('--json')
+            self.assertEqual(code, 1, out + err)
+            self.assertEqual(json.loads(out.splitlines()[-1])['error']['kind'], 'busy')
+            self.assertFalse(game.exists())
+        self.assertEqual(self.install()[0], 0)
+        with platform.file_lock(storeinstall._lock_path(game)):
+            for flag in ('--store-update', '--store-verify'):
+                with self.subTest(flag):
+                    code, out, err = self.run_cli(flag, self.SPEC, '--json', '--yes',
+                                                  '--install-dir', str(self.base))
+                    self.assertEqual(code, 1, out + err)
+                    error = json.loads(out.splitlines()[-1])['error']
+                    self.assertEqual(error['kind'], 'busy')
+                    self.assertIn("already being installed or updated", error['message'])
+        code, out, err = self.run_cli('--store-verify', self.SPEC, '--json',
+                                      '--install-dir', str(self.base))
+        self.assertEqual(code, 0, out + err)
+
     def test_flags_are_internal(self):
         from nexus.cli import entry
         acts = {o: a for a in entry.build_parser()._actions for o in a.option_strings}

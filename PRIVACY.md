@@ -10,7 +10,10 @@ when you say so:
 
 To do its work Nexus also downloads things: update checks and Proton releases from GitHub,
 and artwork, game facts and news from the sites you set up or turn on in Settings. Those
-are ordinary downloads with no id; like any download, the site sees your IP address.
+are ordinary downloads with no id; like any download, the site sees your IP address. The
+exceptions are the store accounts you sign in to (below): those requests carry your
+account's sign-in token, as they do in the store's own launcher. Deals › Free reads the
+current giveaways from GamerPower (`www.gamerpower.com`), an ordinary download with no id.
 
 On Linux, Play history also reads Steam's local game log (`logs/gameprocess_log.txt`), so
 games you played while Nexus was closed still count. Only the game, start and end times are
@@ -24,6 +27,33 @@ session Nexus knows about (Heroic, Epic, another device), that day counts as pla
 "Estimated"; estimates count toward minutes and streaks but never as sessions. It stays on
 this computer and is never uploaded, not even with Game-db play-session upload on. Turn it
 off in Settings → System → Privacy → "Estimate play from play-time totals".
+
+## Store accounts (GOG and Epic Games)
+
+Signing in to GOG or Epic Games in Settings → Accounts and keys (or `nexus-cli
+--store-sign-in gog|epic`) is your choice, and nothing is sent to a store until you do.
+After that Nexus talks to that store the way its own launcher does:
+
+- **GOG:** `auth.gog.com` (sign-in and token renewal), `embed.gog.com` and `api.gog.com`
+  (your owned games), `content-system.gog.com` and GOG's download servers (installs,
+  updates and verify).
+- **Epic Games:** `account-public-service-prod03.ol.epicgames.com` (sign-in and token
+  renewal), Epic's library, catalogue and launcher services (owned games, install
+  manifests, the short-lived code a game gets when it starts) and the download servers
+  its manifests name.
+
+Each request carries your account's sign-in token; that is how the store knows which games
+are yours. Nexus sends nothing else about you, your computer or your other games to them.
+
+**What stays on your computer.** The sign-in token sits in `<store>/token.json` in Nexus's
+config folder (`~/.config/nexus` on Linux, `%APPDATA%\nexus-launcher` on Windows), readable
+only by your user. The list of games you own is cached in `<store>/owned.json` in the cache
+folder. The token is never written to logs, launch scripts, the game registry or bug
+reports, and never put on Nexus's own command line; when an Epic game starts, the
+one-time code it needs goes on that game's own command line only.
+
+**Signing out** (Settings → Accounts and keys, or `nexus-cli --store-sign-out gog|epic`)
+deletes the token and the cached list. Games you installed stay.
 
 ## The install count
 
