@@ -1011,7 +1011,10 @@ class InstallFlow(unittest.TestCase):
         # than any disk here, without taking the space.
         tracked = self.track(original_bytes=5_000_000)
         with open(self.repack / 'fg-02.bin', 'wb') as f:
-            f.truncate(1 << 50)
+            try:
+                f.truncate(1 << 50)
+            except OSError:              # ext4 (CI runners) caps a file at 16 TiB: EFBIG
+                f.truncate(1 << 43)      # 8 TiB, still more than any disk here
         r = self.cli(str(self.repack), '--yes', '--no-artwork', '--skip-mem-check',
                      '--from-torrent', self.HASH, check=False)
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
