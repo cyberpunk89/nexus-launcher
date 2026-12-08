@@ -34,6 +34,9 @@ from . import accounts, motion, seasons
 from .motion import anim_ms
 from .theme import MS
 
+LOOKS_SHOWN = 5         # the built-in Looks; event Looks wait behind "Show more"
+THEMES_SHOWN = 8        # the first dark themes; light, contrast and event ones behind it
+
 SGDB_KEY_URL = 'https://www.steamgriddb.com/profile/preferences/api'
 STEAM_KEY_URL = 'https://steamcommunity.com/dev/apikey'
 STEAM_PRIVACY_URL = 'https://steamcommunity.com/my/edit/settings'
@@ -155,11 +158,16 @@ class Switch(QCheckBox):
         self._user = True
         try:
             super().nextCheckState()
+            self._follow()           # Qt calls checkStateSet non-virtually here: never our override
         finally:
             self._user = False
 
     def checkStateSet(self):
         super().checkStateSet()
+        self._follow()
+
+    def _follow(self):
+        """Move the painted knob to the checked state: slide for a click, snap otherwise."""
         end = 1.0 if self.isChecked() else 0.0
         if self._user and self.isVisible():
             motion.tween(self, 't', end, MS['switch'])
@@ -557,6 +565,7 @@ class AppearanceCard(SettingsSection):
         self.actions.addWidget(reset)
 
         self.groups: dict[str, list[Swatch]] = {}
+        self._mores: dict[str, dict] = {}       # "Show more" per swatch group
         # Looks: a preview of each preset with its name under it.
         flow = FlowLayout(None, 0, SP['3'])
         for key, (name, _look) in PRESETS.items():
@@ -571,6 +580,7 @@ class AppearanceCard(SettingsSection):
             flow.addWidget(cell)
             self.groups.setdefault('preset', []).append(sw)
         self.preset_flow = flow
+        self._more('preset', flow, LOOKS_SHOWN, "Looks")
         self.preset_row = self.add(SettingRow(
             "Looks", "Theme, accent, gradient, glow and corners in one click.", flow,
             wide=True, keywords="preset style quick neon contrast accessibility", key='looks'))
@@ -580,6 +590,7 @@ class AppearanceCard(SettingsSection):
             sw.clicked.connect(lambda _=False, k=key: self._set('theme', k))
             flow.addWidget(sw)
             self.groups.setdefault('theme', []).append(sw)
+        self._more('theme', flow, THEMES_SHOWN, "themes")
         self.theme_row = self.add(SettingRow("Theme", "", flow, wide=True,
                                              keywords="dark light colours palette high contrast",
                                              key='theme'))
@@ -627,9 +638,11 @@ class AppearanceCard(SettingsSection):
 
         self.snow = Switch()
         self.snow.toggled.connect(lambda on: self._set('snow', on))
-        self.add(SettingRow("Snowfall", "Light snow over the Stage and in Theatre. Part of the "
-                            "Festive and Frost looks.", self.snow,
-                            keywords="snow christmas winter festive", key='snow'))
+        # Lives on the page of an event whose Looks snow (Festive), not here:
+        # SettingsPage hands it to the event page.
+        self.snow_row = SettingRow("Snowfall", "Light snow over the Stage and in Theatre. Part "
+                                   "of the Festive and Frost looks.", self.snow,
+                                   keywords="snow christmas winter festive", key='snow')
 
         self.size = SegmentedControl('pill', 32)
         for v in SCALES:
@@ -645,6 +658,39 @@ class AppearanceCard(SettingsSection):
         self.corners.changed.connect(lambda k: self._set('corners', k))
         self.add(SettingRow("Corners", "How round cards, buttons and fields are.", self.corners,
                             keywords="radius", key='corners'))
+
+    def _more(self, group: str, flow, shown: int, noun: str):
+        """Only the first `shown` swatches of `group` until "Show more" (the
+        one in use always shows); the rest, event ones included, stay a
+        click away."""
+        btn = QPushButton()
+        btn.setObjectName("Ghost")
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.clicked.connect(lambda _=False, g=group: self._toggle_more(g))
+        flow.addWidget(btn)
+        self._mores[group] = {'btn': btn, 'shown': shown, 'open': False, 'noun': noun}
+
+    def _toggle_more(self, group: str):
+        m = self._mores[group]
+        m['open'] = not m['open']
+        self._sync_more()
+
+    def _sync_more(self):
+        for group, m in self._mores.items():
+            sws = self.groups.get(group, [])
+            hidden = 0
+            for i, sw in enumerate(sws):
+                cell = sw.parentWidget() if group == 'preset' else sw
+                if cell is self._ev_cell:
+                    continue
+                show = m['open'] or i < m['shown'] or sw.isChecked()
+                hidden += not show
+                cell.setVisible(show)
+            extra = len(sws) - m['shown']
+            m['btn'].setVisible(extra > 0)
+            m['btn'].setText("Show fewer" if m['open'] else f"Show more ({hidden})")
+            m['btn'].setAccessibleName(f"Show fewer {m['noun']}" if m['open']
+                                       else f"Show {hidden} more {m['noun']}")
 
     def _partners(self):
         clear_layout(self.partner_row)
@@ -707,6 +753,10 @@ class AppearanceCard(SettingsSection):
         col.addWidget(link, 0, Qt.AlignmentFlag.AlignHCenter)
         self.preset_flow.addWidget(cell)       # parented by the flow's host first
         cell.show()
+        more = self._mores.get('preset')
+        if more is not None:                   # "Show more" stays last
+            self.preset_flow.removeWidget(more['btn'])
+            self.preset_flow.addWidget(more['btn'])
 
     def load(self, ap: dict, emit=False):
         self.ap = normalize_appearance(ap)
@@ -740,6 +790,7 @@ class AppearanceCard(SettingsSection):
         self.snow.setChecked(self.ap['snow'])
         self.snow.blockSignals(False)
         self.snow.setEnabled(self.ap['glow'] != 'off' and self.ap['theme'] != 'contrast')
+        self._sync_more()
         for grp in self.groups.values():
             for sw in grp:
                 sw.update()
@@ -1174,7 +1225,6 @@ class SettingsPage(QWidget):
     library_stale = pyqtSignal()                 # GOG signed out: its owned rows go
     event_act = pyqtSignal(str, str)             # Special events: (event key, try | use | back)
     event_knob = pyqtSignal(str, str, object)    # Customise: (event key, knob, value)
-    events_option = pyqtSignal(str, bool)        # ('offer' | 'restore', on)
 
     NAV_W, RAIL_W = 228, 60
     COL_W, BASE_COL_W = 780, 1040  # the column; wider for the base profile's two (w-186)
@@ -1223,7 +1273,6 @@ class SettingsPage(QWidget):
         self._ev_state = {'block': events.clean_events(None), 'cat': seasons.SEASONS,
                           'today': None}
         self._win = None                        # the window, once attach()ed
-        self._loading_events = False
         self.event_page = None
         self._build_look()
         self._build_events()
@@ -1275,7 +1324,6 @@ class SettingsPage(QWidget):
         self._wire()
         self.event_act.connect(self._win_act)
         self.event_knob.connect(self._win_knob)
-        self.events_option.connect(self._win_option)
         self.set_events(self._ev_state['block'])
         self._apply_filter()
         self._sync_accounts()
@@ -1404,21 +1452,12 @@ class SettingsPage(QWidget):
         cat = self._add_category('events', "Special events", 'calendar', 'dusk',
                                  "Limited-time looks, like Festive and the ones for game "
                                  "releases. Try one; your own look comes back after.")
-        sec = self._group(cat, 'offers', "Offers", 'bell', config_backed=False)
-        self.ev_offer = Switch()
-        self._row(sec, "Offer me new events", "A message when an event starts. Never in "
-                  "Theatre.", self.ev_offer, keywords="toast festive limited time",
-                  key='offer')
-        self.ev_restore = Switch()
-        self._row(sec, "Restore my own look", "When an event you tried is over, your own "
-                  "look comes back.", self.ev_restore, keywords="revert festive undo",
-                  key='restore')
         for key, title, glyph in (('now', "On now", 'sparkles'), ('coming', "Coming", 'calendar'),
                                   ('past', "Past", 'history')):
-            self._group(cat, key, title, glyph, config_backed=False)
-        for sw, key in ((self.ev_offer, 'offer'), (self.ev_restore, 'restore')):
-            sw.toggled.connect(lambda on, key=key: None if self._loading_events
-                               else self.events_option.emit(key, on))
+            sec = self._group(cat, key, title, glyph, config_backed=False)
+            sec.card.setObjectName("EventCards")          # cards stand on their own
+            sec.body.setContentsMargins(0, 0, 0, 0)
+            sec.body.setSpacing(SP['3'])
         self.appearance.customise.connect(self.open_event)
 
     def _build_event_page(self):
@@ -1427,6 +1466,7 @@ class SettingsPage(QWidget):
         page.back.connect(lambda: self.open_at('events'))
         page.act.connect(self.event_act)
         page.knob.connect(self.event_knob)
+        page.set_snow_row(self.appearance.snow_row)   # Snowfall lives with Festive now
         self.content.addWidget(page)             # parented first, then hidden
         page.hide()
 
@@ -2621,12 +2661,6 @@ class SettingsPage(QWidget):
             st['cat'] = tuple(cat)
         if today is not None:
             st['today'] = today
-        self._loading_events = True
-        for sw, key in ((self.ev_offer, 'offer'), (self.ev_restore, 'restore')):
-            sw.blockSignals(True)
-            sw.setChecked(bool(block.get(key, True)))
-            sw.blockSignals(False)
-        self._loading_events = False
         self._build_cards()
         self.appearance.set_events(block, st['cat'])
         dot = getattr(self, 'event_dot', None)
@@ -2645,8 +2679,7 @@ class SettingsPage(QWidget):
     def _build_cards(self):
         cat = self.categories['events']
         st = self._ev_state
-        for key in [k for k in self.rows if k.startswith('events.')
-                    and k.split('.', 1)[1] not in ('offer', 'restore')]:
+        for key in [k for k in self.rows if k.startswith('events.')]:
             del self.rows[key]
         for key in ('now', 'coming', 'past'):
             sec = self.groups[f'events.{key}']
@@ -2656,19 +2689,22 @@ class SettingsPage(QWidget):
                 row.deleteLater()
             sec.rows.clear()
         sections = seasons.event_sections(st['cat'], st['block'], self._today())
+        from .event_card import EventCard
         from .event_panel import panel_rows
+        got = seasons.worn(self.appearance.ap, st['block'], st['cat'])
+        worn = got[0].key if got is not None else None
         for key, items in sections.items():
             sec = self.groups[f'events.{key}']
             for ev, line, can_open in items:
-                btn = None
-                words = ev.name
-                if can_open:                     # a teaser has no more than name and date
-                    btn = QPushButton("Open \u203a")
-                    btn.setAccessibleName(f"Open {ev.name}")
-                    btn.clicked.connect(lambda _=False, k=ev.key: self.open_event(k))
-                    words += ' ' + ' '.join(r.title for r in panel_rows(
-                        ev, events.resolve_knobs(ev, {})))
-                row = sec.add(SettingRow(ev.name, line, btn, keywords=words, key=ev.key))
+                entry = st['block']['by_key'].get(ev.key) or {}
+                knobs = events.resolve_knobs(ev, entry.get('knobs'))
+                words = ' '.join(filter(None, [ev.game] + ([r.title for r in panel_rows(
+                    ev, knobs)] if can_open else [])))
+                row = sec.add(EventCard(ev, key, line, knobs=knobs, worn=ev.key == worn,
+                                        today=self._today(), keywords=words))
+                row.tried.connect(lambda k: self.event_act.emit(k, 'try'))
+                row.used.connect(lambda k: self.event_act.emit(k, 'use'))
+                row.opened.connect(self.open_event)
                 row.key = f'events.{ev.key}'
                 self.rows[row.key] = row
         cat._keys = cat._own + ''.join(' ' + r._keys for r in cat.rows)
@@ -2733,12 +2769,6 @@ class SettingsPage(QWidget):
             entry = st['block']['by_key'].get(key) or {}
             self.event_page.changes.setText(
                 what_it_changes(ev, events.resolve_knobs(ev, entry.get('knobs'))))
-
-    def _win_option(self, key: str, on: bool):
-        if self._win is None:
-            return
-        self._win.prefs.events = {**self._win.prefs.events, key: on}
-        self._win.prefs.save()
 
     # ---- Overview ----
     def _appearance_changed(self, _ap: dict):

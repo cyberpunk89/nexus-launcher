@@ -656,18 +656,18 @@ class SettingsCategories(unittest.TestCase):
         # w-150: "Read Steam's game log" is a Linux-only row (steam_log feature);
         # w-151: "Estimate play from play-time totals" is on both editions;
         # w-168: "Go back to <version>" is on both, shown on Linux only
-        # w-177: Snowfall (Appearance)
+        # (w-177's Snowfall moved to the Festive event page, 2026-12-08: not a row here)
         # w-217: Motion (Appearance)
         # w-186: Base launch profile (Playing; shown on Linux only)
         # w-191: "A new free game on your services" (Alerts)
         # w-201: GOG account, Sign in, Code from GOG, Sign out (Accounts)
         # w-228: the same four for Epic
-        # w-226: Offer new events, Restore my own look, the Festive card (Special events)
+        # w-226: the Festive card (Special events; the Offer and Restore switches went 2026-12-08)
         # w-199: the Showtime card (Special events)
         # w-238: the Vespers card (Special events)
         # A git-excluded "<key>-try" event file (dated to try an event live) adds its card.
         tries = sum(k.startswith('events.') and k.endswith('-try') for k in page.rows)
-        self.assertEqual(len(page.rows) - tries, 97 + features.has('steam_log')
+        self.assertEqual(len(page.rows) - tries, 94 + features.has('steam_log')
                          + features.has('proton') + features.has('native_games'))
         self.assertEqual(sorted(page.rows.values(), key=id), sorted(rows, key=id))
         for key, row in page.rows.items():
@@ -693,7 +693,6 @@ class SettingsCategories(unittest.TestCase):
             page.controls_changed.connect(lambda d: signals.append(('controls', d)))
             page.appearance.changed.connect(lambda d: signals.append(('look', d)))
             page.background_changed.connect(lambda k, on: signals.append((k, on)))
-            page.events_option.connect(lambda k, on: signals.append((k, on)))
             page.load()
             page.set_agent_status({'enabled': False, 'systemd': True})
             names = {id(v): k for obj in (page, page.appearance) for k, v in vars(obj).items()

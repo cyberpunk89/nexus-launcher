@@ -781,6 +781,8 @@ class FlowLayout(QLayout):
         rect = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
         lines, line, x = [], [], rect.x()
         for item in self._items:
+            if item.isEmpty():                     # a hidden widget takes no room or gap
+                continue
             hint = item.sizeHint()                 # once per item per pass
             w = hint.width()
             if line and x + w > rect.right() + 1:

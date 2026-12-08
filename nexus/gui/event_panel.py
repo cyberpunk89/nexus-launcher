@@ -13,7 +13,7 @@ or Use this look; Using it with Back to my look) and the panel."""
 from dataclasses import dataclass
 
 from PyQt6.QtCore import pyqtSignal, QRectF, Qt
-from PyQt6.QtGui import QColor, QPainter
+from PyQt6.QtGui import QColor, QPainter, QPainterPath
 from PyQt6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
 from nexus import events
@@ -95,24 +95,35 @@ def what_it_changes(ev, knobs: dict) -> str:
 class Chip(QWidget):
     """A Look as colour chips: base, text, accent and partner."""
 
-    def __init__(self, look: dict):
+    def __init__(self, look: dict, small: bool = False):
         super().__init__()
+        self.small = small
         t = look['theme']
         pal = THEMES.get(t, ('', {}))[1]
         self.colours = [pal.get('base', P['bg']), pal.get('text', P['text']),
                         look['accent'],
                         look['accent'] if look['partner'] == 'none' else look['partner']]
-        self.setFixedSize(scaled(112), scaled(40))
+        self.setFixedSize(*((scaled(56), scaled(14)) if small else (scaled(112), scaled(40))))
         self.setToolTip(look['name'])
 
     def paintEvent(self, ev):
         pt = QPainter(self)
         pt.setRenderHint(QPainter.RenderHint.Antialiasing)
         pt.setPen(Qt.PenStyle.NoPen)
+        if self.small:                       # a pill: rounded ends
+            clip = QPainterPath()
+            clip.addRoundedRect(QRectF(self.rect()), self.height() / 2, self.height() / 2)
+            pt.setClipPath(clip)
         w = self.width() / len(self.colours)
         for i, c in enumerate(self.colours):
             pt.setBrush(QColor(c))
             pt.drawRect(QRectF(i * w, 0, w + 1, self.height()))
+        if self.small:                       # an edge, so a chip on its own base still shows
+            pt.setClipping(False)
+            pt.setBrush(Qt.BrushStyle.NoBrush)
+            pt.setPen(QColor(255, 255, 255, 60))
+            r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+            pt.drawRoundedRect(r, r.height() / 2, r.height() / 2)
         pt.end()
 
 
@@ -161,6 +172,18 @@ class EventPanel(SettingsSection):
     def _emit(self, key, value):
         if not self._loading:
             self.changed.emit(key, value)
+
+
+def game_line(ev, today=None) -> str:
+    """" · For <game>, out 11 December" (" · For <game>" once it is out, ""
+    for a yearly event): which game the event was made for."""
+    if not ev.game:
+        return ""
+    from datetime import date
+    today = today or date.today()
+    if ev.release and ev.release > today:
+        return f" · For {ev.game}, out {ev.release.day} {events.MONTHS[ev.release.month - 1]}"
+    return f" · For {ev.game}"
 
 
 def dates_line(ev, today=None) -> str:
@@ -212,15 +235,26 @@ class EventPage(QWidget):
         self.panel = EventPanel()
         self.panel.changed.connect(lambda k, v: self.knob.emit(self.ev.key, k, v))
         outer.addWidget(self.panel)
+        # Snowfall (the Look's own `snow`, an appearance key): its row is the
+        # Appearance card's, handed over by Settings (set_snow_row).
+        self.snow_sec = SettingsSection('snow', "Snow", 'sparkles',
+                                        "Falls while one of this event's Looks is worn.")
+        self.snow_sec.hide()
+        outer.addWidget(self.snow_sec)
         outer.addStretch(1)
         self._action = 'try'
+
+    def set_snow_row(self, row):
+        self.snow_sec.add(row)
 
     def load(self, ev, knobs: dict, state: str, using: bool, can_back: bool, today=None):
         """`state`: now / coming / past; `using`: one of its Looks is worn."""
         self.ev = ev
         self.crumb_tail.setText(f" › {ev.name}")
         self.title.setText(ev.name)
-        self.dates.setText(dates_line(ev, today))
+        self.dates.setText(dates_line(ev, today) + game_line(ev, today))
+        self.snow_sec.setVisible(bool(self.snow_sec.rows)
+                                 and any(lk.get('snow') is True for lk in ev.looks))
         while self.chips.count():
             w = self.chips.takeAt(0).widget()
             if w is not None:

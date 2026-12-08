@@ -109,7 +109,8 @@ class Desktop(Base):
         self.assertEqual([r.key for r in pg.groups['events.now'].rows], ['events.festive'])
         coming, = pg.groups['events.coming'].rows
         self.assertEqual(coming.key, 'events.showtime-test')
-        self.assertIn("Opens 10 Feb 2027", coming.desc.text())
+        self.assertEqual(coming.kicker.text(), "OPENS 10 FEB 2027")
+        self.assertIsNone(coming.btn_open)                   # a teaser opens nothing
         self.assertNotIn('ticket', coming._keys)             # teaser: no knob titles
         self.assertEqual(len(pg.groups['events.coming'].rows), 1)
         self.assertFalse(pg.open_event('showtime-test'))     # nothing opens a teaser
@@ -118,19 +119,13 @@ class Desktop(Base):
                          ['events.showtime-test'])
         self.assertIn('ticket', pg.rows['events.showtime-test']._keys)
 
-    def test_offer_and_restore_rows_and_signal(self):
-        pg = self.page(block={**events.clean_events(None), 'restore': False},
-                       open_at='events')
-        self.assertIn('events.offer', pg.rows)
-        self.assertTrue(pg.ev_offer.isChecked())
-        self.assertFalse(pg.ev_restore.isChecked())
-        got = []
-        pg.events_option.connect(lambda k, on: got.append((k, on)))
-        pg.ev_offer.setChecked(False)
-        pg.ev_restore.setChecked(True)
-        self.assertEqual(got, [('offer', False), ('restore', True)])
-        pg.set_events(events.clean_events(None), self.cat)    # loading emits nothing
-        self.assertEqual(len(got), 2)
+    def test_no_offer_or_restore_switches(self):
+        # Both are always on (2026-12-08): an event is rare, a borrowed look goes back.
+        pg = self.page(block={**events.clean_events(None), 'restore': False}, open_at='events')
+        self.assertNotIn('events.offer', pg.rows)
+        self.assertNotIn('events.restore', pg.rows)
+        self.assertFalse(hasattr(pg, 'ev_offer'))
+        self.assertIs(events.clean_events({'offer': False, 'restore': False})['restore'], True)
 
     def test_event_page_try_and_panel_knobs(self):
         pg = self.page()
@@ -191,8 +186,6 @@ class Desktop(Base):
         win.set_event_knobs.assert_called_once_with('showtime-test', {'background': 'none'})
         win.set_appearance.assert_not_called()
         self.assertFalse(pg.event_page.panel.controls['background_strength'].isEnabled())
-        pg.ev_offer.setChecked(False)
-        self.assertIs(win.prefs.events['offer'], False)
         pg.event_page.act.emit('showtime-test', 'back')    # nothing borrowed: nothing changes
         win.set_appearance.assert_not_called()
         pg.event_page.act.emit('showtime-test', 'use')
@@ -215,12 +208,7 @@ class Desktop(Base):
         pg = self.page('poster-test')
         pg.attach(a)
         pg.attach(a)
-        pg.ev_offer.setChecked(False)
-        self.assertEqual(a.prefs.save.call_count, 1)
         pg.attach(b)
-        pg.ev_offer.setChecked(False)
-        self.assertEqual(a.prefs.save.call_count, 1)
-        self.assertEqual(b.prefs.save.call_count, 1)
         pg.open_event('showtime-test')
         pg.event_page.panel.controls['logo'].set_current('default', emit=True)
         a.set_event_knobs.assert_not_called()
@@ -230,7 +218,6 @@ class Desktop(Base):
         from PyQt6.QtWidgets import QWidget
         self.register()
         pg = self.page()
-        pg.ev_offer.setChecked(False)               # nothing attached: no error
         win = self.fake_win()
 
         class Host(QWidget):
@@ -242,8 +229,6 @@ class Desktop(Base):
         pg2 = nx.SettingsPage(host)
         host.show()                                 # the first show attaches the window
         self.assertIs(pg2._win, host)
-        pg2.ev_restore.setChecked(False)
-        self.assertIs(host.prefs.events['restore'], False)
 
     def test_changes_line_follows_a_knob(self):
         self.register()
@@ -264,6 +249,46 @@ class Desktop(Base):
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")
+class Release2026_12_08(Base):
+    """User's look at 0.5.8: the game an event was made for is named, Snowfall
+    sits on Festive's page, Themes and Looks show a few until Show more."""
+
+    def test_cards_and_page_name_the_game(self):
+        vesp = next(e for e in events.bundled() if e.key == 'vespers')
+        self.cat = self.cat[:1] + (vesp,)
+        pg = self.page(today=date(2026, 12, 8), open_at='events')
+        row = pg.rows['events.vespers']
+        self.assertIn("Path of Exile 2", row.desc.text())
+        self.assertNotIn("·", pg.rows['events.festive'].desc.text())   # yearly: no game
+        pg.open_event('vespers')
+        self.assertIn("For Path of Exile 2, out 11 December", pg.event_page.dates.text())
+        self.assertFalse(pg.event_page.snow_sec.isVisibleTo(pg.event_page))
+
+    def test_snowfall_is_on_festive_page_not_look_and_feel(self):
+        pg = self.page(today=date(2026, 12, 8))
+        self.assertNotIn('look.snow', pg.rows)
+        pg.open_event('festive')
+        page = pg.event_page
+        self.assertTrue(page.snow_sec.isVisibleTo(page))
+        self.assertIs(page.snow_sec.rows[0], pg.appearance.snow_row)
+
+    def test_show_more_hides_extra_themes_until_clicked(self):
+        pg = self.page()
+        ap = pg.appearance
+        from nexus.gui.settings import THEMES_SHOWN
+        themes = ap.groups['theme']
+        shown = [sw for sw in themes if not sw.isHidden()]
+        self.assertEqual(len(shown), THEMES_SHOWN)
+        btn = ap._mores['theme']['btn']
+        self.assertEqual(btn.text(), f"Show more ({len(themes) - THEMES_SHOWN})")
+        btn.click()
+        self.assertTrue(all(not sw.isHidden() for sw in themes))
+        self.assertEqual(btn.text(), "Show fewer")
+        btn.click()
+        ap.load({**self.ap(), 'theme': themes[-1].value})          # the one in use always shows
+        self.assertFalse(themes[-1].isHidden())
+
+
 class VespersStrength(Base):
     """Audit 2026-12-08: the strength row follows Vespers' Stone background
     on the desktop page too (event_panel.STRENGTH_ON), not only on open."""
@@ -345,13 +370,93 @@ class Palette(Base):
         opened = []
         entries = {e.key: e for e in palette.setting_entries(
             pg, lambda c, r=None: opened.append((c, r)))}
-        for key in ('set:events', 'set:events.offer', 'set:events.restore',
-                    'set:events.showtime-test', 'set:events.festive'):
+        for key in ('set:events', 'set:events.showtime-test', 'set:events.festive'):
             self.assertIn(key, entries)
         e = entries['set:events.showtime-test']
         self.assertIn('ticket play button', e.keywords.lower())
         e.run() if hasattr(e, 'run') else e.action()
         self.assertEqual(opened, [('events', 'showtime-test')])
+
+
+@unittest.skipIf(nx is None, "PyQt6 not available")
+class Cards(Base):
+    """The event cards (canvas Option A, 2026-12-08): a banner in the event's
+    colours with art or its motif, the name in its face, a sample window, and
+    a footer with what it changes and its actions."""
+
+    def setUp(self):
+        super().setUp()
+        self.fetched = []
+        p = mock.patch.object(nx.ART, 'fetch', lambda url, cb, on_fail=None:
+                              self.fetched.append(url))
+        p.start()
+        self.addCleanup(p.stop)
+        self.vesp = next(e for e in events.bundled() if e.key == 'vespers')
+        self.cat = self.cat[:1] + (self.vesp,) + self.cat[1:]
+
+    def test_now_card_has_banner_sample_and_actions(self):
+        pg = self.page(today=date(2026, 12, 8), open_at='events')
+        card = pg.rows['events.vespers']
+        self.assertEqual(card.kicker.text(), "UNTIL 25 DECEMBER")
+        self.assertEqual(card.desc.text(), "For Path of Exile 2, out 11 December · free to play")
+        self.assertTrue(card.sample.isVisible())
+        self.assertIn("Stone background", card.changes.text())
+        self.assertEqual(card.banner.pal['base'], self.vesp.themes[0]['base'])
+        acts, opened = [], []
+        pg.event_act.connect(lambda k, a: acts.append((k, a)))
+        card.btn_try.click()
+        self.assertEqual(acts, [('vespers', 'try')])
+        card.btn_open.click()
+        self.assertEqual(pg.event_page.ev.key, 'vespers')
+
+    def test_art_is_asked_for_only_on_screen_and_once(self):
+        pg = self.page(today=date(2026, 12, 8), open_at='look')
+        self.assertEqual(self.fetched, [])                  # page not shown: no download
+        pg.open_at('events')
+        self.assertEqual(sorted(u.split('/apps/')[1] for u in self.fetched),
+                         ['2694490/library_hero.jpg', '424242/library_hero.jpg'])  # Festive: no game
+        pg.open_at('look')
+        pg.open_at('events')
+        self.assertEqual(len(self.fetched), 2)
+
+    def test_worn_event_says_wearing_and_past_offers_use(self):
+        s = self.seasons
+        block = s.after_try(events.clean_events(None), self.ap(), self.cat[-1], NOW)
+        pg = self.page('poster-test', block, open_at='events')
+        card = pg.rows['events.showtime-test']
+        self.assertEqual(card.wearing.text(), "Wearing")
+        self.assertIsNone(card.btn_try)
+        pg.appearance.load(self.ap())
+        pg.set_events(events.clean_events(None), self.cat, date(2027, 3, 1))
+        past = pg.rows['events.showtime-test']
+        acts = []
+        pg.event_act.connect(lambda k, a: acts.append((k, a)))
+        past.btn_use.click()
+        self.assertEqual(acts, [('showtime-test', 'use')])
+
+    def test_no_offers_group_and_the_sample_hides_when_narrow(self):
+        from nexus.gui import settings
+        pg = self.page(today=date(2026, 12, 8), open_at='events')
+        order = [g.key for g in pg.categories['events'].findChildren(settings.SettingsSection)]
+        self.assertNotIn('offers', order)
+        pg.resize(700, 900)
+        settings.QApplication.processEvents()
+        card = pg.rows['events.vespers']
+        card.resize(400, card.height())
+        self.assertFalse(card.sample.isVisible())
+
+    def test_event_face_leaves_the_display_face_alone(self):
+        from nexus.gui import theme
+        before = theme.FONTS.display
+        self.assertTrue(theme.event_face(self.vesp))
+        self.assertEqual(theme.FONTS.display, before)
+
+    def test_highlights_and_days(self):
+        from nexus.gui.event_card import days_to, highlights
+        self.assertEqual(highlights(self.cat[0], dict(self.cat[0].knobs)),
+                         "Snow on Home and Theatre · the Advent widget on Home")
+        showtime = next(e for e in events.bundled() if e.key == 'showtime')
+        self.assertEqual(days_to(showtime, date(2026, 12, 8)), 30)
 
 
 if __name__ == '__main__':

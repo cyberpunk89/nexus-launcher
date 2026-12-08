@@ -360,6 +360,27 @@ class SwitchSlide(unittest.TestCase):
             self.assertEqual(sw.t, 0.0)
             self.assertNotEqual(anim.state(), QPropertyAnimation.State.Running)
 
+    def test_mouse_and_space_move_the_knob(self):
+        # A real mouse click reaches QCheckBox::nextCheckState, which calls
+        # checkStateSet non-virtually: the knob stayed put until a reload (2026-12-08).
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+        for lv in ('full', 'off'):
+            with mock.patch.object(motion, 'MOTION', True), mock.patch.dict(LOOK, {'motion': lv}):
+                sw = self.make()
+                sw.blockSignals(True)
+                sw.setChecked(True)
+                sw.blockSignals(False)
+                QTest.mouseClick(sw, Qt.MouseButton.LeftButton)
+                QTest.qWait(MS['switch'] + 150)
+                self.assertFalse(sw.isChecked())
+                self.assertEqual(sw.t, 0.0, lv)
+                sw.setFocus()
+                QTest.keyClick(sw, Qt.Key.Key_Space)
+                QTest.qWait(MS['switch'] + 150)
+                self.assertTrue(sw.isChecked())
+                self.assertEqual(sw.t, 1.0, lv)
+
     def test_off_click_snaps(self):
         with mock.patch.object(motion, 'MOTION', False):
             sw = self.make()

@@ -99,6 +99,16 @@ def _event_font(path: Path) -> str | None:
     return _EVENT_FONTS[key]
 
 
+def event_face(ev) -> str:
+    """The event's display face for its own card (Settings › Special
+    events), without wearing it: its `font`, else Oswald, else the UI face.
+    FONTS.display is left alone."""
+    font = getattr(ev, 'font', None)
+    own = _event_font(FONT_DIR / f"{font}.ttf") \
+        if isinstance(font, str) and events.KEY_RE.fullmatch(font) else None
+    return own or _event_font(OSWALD_TTF) or FONTS.ui
+
+
 def needs_jp(knobs: dict | None) -> bool:
     """Whether an event's knobs draw Japanese: JP accents, or a logo with ネクサス."""
     return bool(knobs) and (knobs.get('jp_accents') is True or knobs.get('logo') in JP_LOGOS)

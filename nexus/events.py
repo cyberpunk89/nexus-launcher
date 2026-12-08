@@ -442,7 +442,9 @@ def clean_events(raw, legacy_season=None, look=_keep_look) -> dict:
     `events` yet, and a later offer in it (an older Nexus ran) still counts.
     `look` cleans a saved look (the GUI passes one that knows the themes)."""
     raw = raw if isinstance(raw, dict) else {}
-    out = {'offer': raw.get('offer') is not False, 'restore': raw.get('restore') is not False,
+    # Offer and restore are always on (2026-12-08): an event is rare, so it is
+    # offered, and a borrowed look always goes back. Old saved False values are ignored.
+    out = {'offer': True, 'restore': True,
            'borrowed': None, 'by_key': {}}
     by_key = raw.get('by_key') if isinstance(raw.get('by_key'), dict) else {}
     for k, v in by_key.items():

@@ -211,7 +211,7 @@ class Block(unittest.TestCase):
             self.assertEqual(events.clean_events(raw, None), EMPTY, raw)
         got = events.clean_events({'offer': False, 'by_key': {'ok': {
             'offered': True, 'tried': 1, 'knobs': {'background': 'snow'}}}}, None)
-        self.assertIs(got['offer'], False)
+        self.assertIs(got['offer'], True)           # always on since 2026-12-08
         self.assertEqual(got['by_key'], {'ok': {'offered': None, 'tried': False,
                                                 'knobs': {'background': 'snow'}}})
 
@@ -291,10 +291,10 @@ class Block(unittest.TestCase):
             prefs.__init__()
             self.assertEqual(prefs.events['borrowed']['key'], 'festive')
             self.assertEqual(prefs.season['restore'], own)
-            prefs.events = {**prefs.events, 'offer': False}
+            prefs.events = {**prefs.events, 'offer': True}
             prefs.save()
             saved = json.loads(path.read_text())
-            self.assertIs(saved['events']['offer'], False)
+            self.assertIs(saved['events']['offer'], True)
             self.assertEqual(saved['season'], {'offered': 2026, 'restore': own,
                                                'applied': festive})   # 0.5.7 can still read it
             prefs2 = LibraryPrefs.__new__(LibraryPrefs)
