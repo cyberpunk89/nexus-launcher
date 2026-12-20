@@ -628,6 +628,14 @@ class SaveData(unittest.TestCase):
         self.assertEqual(sorted(fi.find_prefix_savedata(self.root / 'game')),
                          sorted([save, doc]))
 
+    def test_unity_saves_in_locallow_are_found(self):
+        # Unity's persistentDataPath: Castlevania Belmont's Curse, 2026-12-20.
+        self.put('AppData/LocalLow/Microsoft/CryptnetUrlCache/Content/abc')
+        self.put('AppData/LocalLow/Unity/Game/Analytics/config')
+        self.assertEqual(fi.find_prefix_savedata(self.root / 'game'), [])
+        save = self.put('AppData/LocalLow/KONAMI/Game/BuildSave_0.sav')
+        self.assertEqual(fi.find_prefix_savedata(self.root / 'game'), [save])
+
     def test_backups_dont_merge_and_restore_reports_failures(self):
         self.put('Documents/My Games/Game/slot1.sav', b'one')
         with patch_cli('SAVES_DIR', self.root / 'saves'):

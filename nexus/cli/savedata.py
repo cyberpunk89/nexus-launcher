@@ -16,6 +16,7 @@ _SAVE_DIRS = (
     'drive_c/users/steamuser/Documents',
     'drive_c/users/steamuser/AppData/Roaming',
     'drive_c/users/steamuser/AppData/Local',
+    'drive_c/users/steamuser/AppData/LocalLow',     # Unity's persistentDataPath
     'drive_c/users/steamuser/Saved Games',
 )
 
