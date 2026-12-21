@@ -17,10 +17,10 @@ LaunchPanel)."""
 import re
 import shlex
 
-from PyQt6.QtCore import pyqtSignal, Qt
+from PyQt6.QtCore import pyqtSignal, QSize, Qt
 from PyQt6.QtGui import QFont
-from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-    QPushButton, QToolButton, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout,
+                             QLineEdit, QPushButton, QToolButton, QVBoxLayout, QWidget)
 
 from nexus import launchtiles
 from nexus.launchedit import (frame_limit, frame_limit_env, items as le_items,
@@ -28,7 +28,7 @@ from nexus.launchedit import (frame_limit, frame_limit_env, items as le_items,
 from nexus.launchtiles import POWER_MODES, TILES
 
 from .popover import Popover
-from .theme import G, SP
+from .theme import G, SP, scaled
 
 GS_DEFAULT = '1920x1080@60'           # gamescope's size when its tile is turned on
 FPS_DEFAULT = 60
@@ -738,10 +738,12 @@ class CategoryGroup(QWidget):
         self.fold_arrow.setObjectName("LaunchHint")
         fl.addWidget(self.fold_arrow)
         fl.addWidget(_kicker(title))
-        fl.addStretch(1)
         self.fold_text = QLabel()
         self.fold_text.setObjectName("LaunchHint")
-        fl.addWidget(self.fold_text)
+        # wraps, right-aligned, so a long hint never widens a narrow page (w-275)
+        self.fold_text.setWordWrap(True)
+        self.fold_text.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        fl.addWidget(self.fold_text, 1)
         for w in self.fold.findChildren(QLabel):
             w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self.fold.clicked.connect(self._open)
@@ -907,6 +909,70 @@ class WhyPopover(Popover):
         self.this_pc.emit()
 
 
+class SplitRow(QWidget):
+    """Two halves on one line, or the right one under the left when the
+    line doesn't fit (w-275: a narrow niri tile leaves the game page at
+    420 px, and the page can't scroll sideways). Fill `left` and `right`.
+    The row's minimum is its wider half's (minimumSizeHint, with the
+    layout's own constraint off), so it never widens the page; the
+    choice compares the row's own width with the width both halves want,
+    which doesn't depend on the choice, so it can't flip back and forth
+    (Pitfalls - Qt and PyQt, w-101). Used for Proton / Start from and the
+    footer's buttons."""
+
+    PROTON_W = 230                          # the Proton list's width when there is room
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.lay = QBoxLayout(QBoxLayout.Direction.LeftToRight, self)
+        self.lay.setContentsMargins(0, 0, 0, 0)
+        self.lay.setSpacing(SP['2'])
+        # the minimum is minimumSizeHint's (the wider half), not the
+        # side-by-side sum a box layout would hold the row at
+        self.lay.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
+        halves = []
+        for _ in range(2):
+            w = QWidget(self)
+            h = QHBoxLayout(w)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(SP['2'])
+            halves.append((w, h))
+        (self._l, self.left), (self._r, self.right) = halves
+        self._combo = None
+        self.lay.addWidget(self._l, 1)
+        self.lay.addWidget(self._r)
+
+    def fit_combo(self, combo) -> None:
+        """The Proton list shrinks with the row (its names elide) instead of
+        holding the row at its longest name."""
+        combo.setSizeAdjustPolicy(combo.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        combo.setMinimumContentsLength(8)
+        self._combo = combo
+
+    def minimumSizeHint(self) -> QSize:
+        h = self.lay.minimumSize().height()
+        return QSize(max(self._l.minimumSizeHint().width(), self._r.minimumSizeHint().width()), h)
+
+    def _wanted(self) -> int:
+        """The width of both halves side by side (a fitted list at PROTON_W)."""
+        if self._combo is None:
+            left = self._l.sizeHint().width()
+        else:
+            left = self._l.minimumSizeHint().width() + max(
+                0, scaled(self.PROTON_W) - self._combo.minimumSizeHint().width())
+        return left + self.lay.spacing() + self._r.sizeHint().width()
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        want = (QBoxLayout.Direction.TopToBottom if self.width() < self._wanted()
+                else QBoxLayout.Direction.LeftToRight)
+        if self.lay.direction() != want:
+            self.lay.setDirection(want)
+
+    def stacked(self) -> bool:
+        return self.lay.direction() == QBoxLayout.Direction.TopToBottom
+
+
 class LaunchPanel(QWidget):
     """Manage › Launch for a game Nexus launches (w-183). `set_info` takes
     --show-launch's JSON; tile edits and Reset to base wait for the game
@@ -919,6 +985,9 @@ class LaunchPanel(QWidget):
     following, "Use the suggestions", "Paste a launch line" and the line
     shown; `ops` are --base-perf / --base-edit, which that page sends as
     soon as the edits settle (then `settle`), and a pasted line is --set-base."""
+
+    LABEL_W = 72                # 'Proton' and 'Start from', one column when stacked
+
     changed = pyqtSignal()
     deep = pyqtSignal(str)               # a tile's "›" (its sub-page is w-184)
     add_wanted = pyqtSignal()            # "+ Add variable or wrapper" (w-185)
@@ -972,21 +1041,19 @@ class LaunchPanel(QWidget):
         self.stale.setVisible(False)
         lay.addWidget(self.stale)
 
-        self.proton_row = QWidget()
-        pr = QHBoxLayout(self.proton_row)
-        pr.setContentsMargins(0, 0, 0, 0)
-        pr.setSpacing(SP['2'])
+        self.proton_row = SplitRow()
+        pr = self.proton_row.left
         lab = QLabel("Proton")
         lab.setObjectName("LaunchState")
-        lab.setFixedWidth(72)
+        lab.setFixedWidth(scaled(self.LABEL_W))
         pr.addWidget(lab)
         self.cb_proton = NoWheelCombo()
-        self.cb_proton.setMinimumWidth(230)
         self.cb_proton.setToolTip("The Proton launch.sh, the Steam shortcut and Heroic all use")
-        pr.addWidget(self.cb_proton)
-        pr.addStretch(1)
+        pr.addWidget(self.cb_proton, 1)
+        pr = self.proton_row.right
         lab = QLabel("Start from")
         lab.setObjectName("LaunchState")
+        lab.setMinimumWidth(scaled(self.LABEL_W))   # stacked, the pill lines up with the list
         pr.addWidget(lab)
         self.seg_via = SegmentedControl('pill', 30)
         self.seg_via.add('nexus', "Nexus", tip="Play starts the game from Nexus: Discord "
@@ -995,6 +1062,8 @@ class LaunchPanel(QWidget):
                          "Input, the overlay, recording and your Steam status")
         self.seg_via.set_current('nexus', animate=False)
         pr.addWidget(self.seg_via)
+        pr.addStretch(1)
+        self.proton_row.fit_combo(self.cb_proton)
         lay.addWidget(self.proton_row)
 
         self.sugg = QFrame()
@@ -1005,6 +1074,7 @@ class LaunchPanel(QWidget):
         srow = QHBoxLayout()
         self.sugg_title = QLabel()
         self.sugg_title.setObjectName("SuggestTitle")
+        self.sugg_title.setWordWrap(True)
         srow.addWidget(self.sugg_title, 1)
         self.btn_why = QPushButton("Why these?")
         self.btn_why.setObjectName("LaunchLinkStrong")
@@ -1043,8 +1113,8 @@ class LaunchPanel(QWidget):
             self.groups.append(g)
             lay.addWidget(g)
 
-        foot = QHBoxLayout()
-        foot.setSpacing(SP['2'])
+        self.foot = SplitRow()
+        foot = self.foot.left
         self.btn_add = QPushButton("+ Add variable or wrapper")
         self.btn_add.setObjectName("LaunchOutline")
         self.btn_add.clicked.connect(self.open_add)
@@ -1060,6 +1130,7 @@ class LaunchPanel(QWidget):
         self.btn_paste.clicked.connect(self._paste)
         foot.addWidget(self.btn_paste)
         foot.addStretch(1)
+        foot = self.foot.right
         self.btn_line = QPushButton("▸ Show the launch line")
         self.btn_line.setObjectName("LaunchLinkMuted")
         self.btn_line.clicked.connect(self._toggle_line)
@@ -1073,7 +1144,8 @@ class LaunchPanel(QWidget):
                                   "protongen")
         self.btn_debug.clicked.connect(self.protongen_wanted)
         foot.addWidget(self.btn_debug)
-        lay.addLayout(foot)
+        foot.addStretch(1)
+        lay.addWidget(self.foot)
 
         self.line_box = QWidget()
         ll = QHBoxLayout(self.line_box)
