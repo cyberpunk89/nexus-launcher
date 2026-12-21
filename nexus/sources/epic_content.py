@@ -693,6 +693,29 @@ def owned_title(pid) -> str:
     return str(g.get('title') or g['id'])
 
 
+def owned_dlc(pid, resolved=None) -> list:
+    """The DLC you own for `pid`, [{'id', 'name'}], from the owned cache the
+    last sync wrote (no request). Best effort: anything missing or odd gives
+    [] and nothing is raised or logged with an address."""
+    from . import account, epic
+    try:
+        item = str(getattr(resolved, 'item', '') or '')
+        if not item:
+            for g in account.owned_cache(epic.ADAPTER)['games']:
+                if isinstance(g, dict) and str(g.get('id')) == str(pid):
+                    item = str(g.get('item') or '')
+                    break
+        if not item:
+            return []
+        out = []
+        for d in account.owned_cache(epic.ADAPTER).get('dlc') or ():
+            if isinstance(d, dict) and d.get('main') == item and d.get('name') and d.get('id'):
+                out.append({'id': str(d['id']), 'name': str(d['name'])})
+        return out
+    except Exception:                                   # noqa: BLE001 - a hint, never a failure
+        return []
+
+
 def resolve(pid, *, lang: str = 'en-US', os: str = 'windows', build_id=None, get=None) -> Resolved:
     """Everything the install of `pid` needs to know: the build record from
     Epic (token in a header, to Epic's API only), its manifest from the first

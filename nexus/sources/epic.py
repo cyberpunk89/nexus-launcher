@@ -308,8 +308,11 @@ def _catalog_record(rec) -> dict:
     if not isinstance(rec, dict) or not rec.get('title'):
         return {'missing': True}
     cats = [str(c.get('path')) for c in rec.get('categories') or () if isinstance(c, dict)]
-    return {'title': str(rec['title']), 'dlc': bool(rec.get('mainGameItem')),
-            'mods': 'mods' in cats, 'folder': _attr(rec, 'FolderName'),
+    base = rec.get('mainGameItem')
+    out = {'title': str(rec['title']), 'dlc': bool(base)}
+    if base:                                  # the game a DLC belongs to ('' when Epic gives no id)
+        out['main'] = str(base.get('id') or '') if isinstance(base, dict) else ''
+    return {**out, 'mods': 'mods' in cats, 'folder': _attr(rec, 'FolderName'),
             'offline': _attr(rec, 'CanRunOffline').lower() == 'true',
             'ot': _attr(rec, 'OwnershipToken').lower() == 'true',
             'third_party': _attr(rec, 'ThirdPartyManagedApp'),
@@ -322,7 +325,8 @@ def _catalog_item(access: str, get, ns: str, item: str,
     once and kept (an unknown item too)."""
     path = catalog_dir() / f'{item}.json'
     cached = account.read(path)
-    if cached is not None and (cached.get('missing') or 'title' in cached):
+    if cached is not None and (cached.get('missing') or 'title' in cached) \
+            and not (cached.get('dlc') and 'main' not in cached):   # an older record: ask again
         return cached
     url = f"{CATALOG}/{ns}/bulk/items?" + urlencode(
         {'id': item, 'includeDLCDetails': 'true', 'includeMainGameDetails': 'true',
@@ -332,6 +336,11 @@ def _catalog_item(access: str, get, ns: str, item: str,
     rec = _catalog_record(data.get(item) if isinstance(data, dict) else None)
     net.save_json(path, rec)
     return rec
+
+
+class _Games(list):
+    """The owned games, with `extra` keys the sync keeps in the owned cache."""
+    extra: dict = {}
 
 
 def _fetch_owned(access: str, get) -> list[dict]:
@@ -367,8 +376,10 @@ def _fetch_owned(access: str, get) -> list[dict]:
         raise first[0]
     if None in records:
         raise EpicError(CANCELLED, 'network')
-    games = []
+    games, dlc = _Games(), []
     for a, rec in zip(assets, records):
+        if rec.get('dlc') and not rec.get('missing') and not rec.get('mods') and rec.get('main'):
+            dlc.append({'id': a['item'], 'name': rec['title'], 'main': rec['main']})
         if rec.get('missing') or rec.get('dlc') or rec.get('mods'):
             continue
         games.append({'id': a['app'], 'title': rec['title'], 'app': a['app'], 'ns': a['ns'],
@@ -376,6 +387,7 @@ def _fetch_owned(access: str, get) -> list[dict]:
                       'offline': rec['offline'], 'ot': rec['ot'],
                       'third_party': rec['third_party'], 'cover': rec['cover'],
                       'wide': rec['wide']})
+    games.extra = {'dlc': dlc}                      # the DLC you own, kept in the owned cache
     return games
 
 

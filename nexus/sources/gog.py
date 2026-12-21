@@ -184,6 +184,24 @@ def _fetch_owned(access: str, get) -> list[dict]:
     return games
 
 
+IDS = 'https://embed.gog.com/user/data/games'
+
+
+def _fetch_ids(access: str, get) -> list[str]:
+    """Every product id the account owns, DLC included (the games list leaves
+    DLC out). GogError on failure; the caller treats it as optional."""
+    try:
+        raw = get(IDS, timeout=30, headers={'Authorization': f'Bearer {access}'})
+        owned = json.loads(raw).get('owned')
+    except net.NetError:
+        raise GogError("Couldn't read GOG's owned ids", 'network') from None
+    except (ValueError, TypeError, AttributeError):
+        raise GogError("GOG's owned ids weren't readable", 'network') from None
+    if not isinstance(owned, list):
+        raise GogError("GOG's owned ids weren't readable", 'network')
+    return [str(i) for i in owned if isinstance(i, (int, str)) and not isinstance(i, bool)]
+
+
 class _Adapter:
     """GOG on the account engine (sources/account.py). The engine calls
     these directly: sync renews the token through account.access, not
@@ -220,6 +238,10 @@ class _Adapter:
     @staticmethod
     def fetch_owned(access: str, get) -> list[dict]:
         return _fetch_owned(access, get)
+
+    @staticmethod
+    def fetch_ids(access: str, get) -> list[str]:
+        return _fetch_ids(access, get)
 
     @staticmethod
     def who(token: dict) -> str:

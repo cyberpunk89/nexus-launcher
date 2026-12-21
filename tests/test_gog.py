@@ -200,7 +200,8 @@ class Sync(Home):
         self.assertIsNone(out['error'])
         for url, headers in get.calls:
             q = parse_qs(urlsplit(url).query)
-            self.assertEqual(q['mediaType'], ['1'])
+            if urlsplit(url).path != '/user/data/games':      # the owned id list (w-245)
+                self.assertEqual(q['mediaType'], ['1'])
             self.assertTrue(url.startswith('https://embed.gog.com/'))
             self.assertEqual(headers['Authorization'], 'Bearer fake-access-LIVE-2222')
         self.assertTrue(is_private(gog.owned_path()))

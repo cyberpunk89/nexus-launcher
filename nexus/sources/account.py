@@ -20,6 +20,8 @@ The adapter (one per store, e.g. sources.gog.ADAPTER):
                   expires_at; optional refresh_expires_at; store's own keys)
   refresh(token, get) -> token dict
   fetch_owned(access, get) -> [{'id': ..., ...}]
+  fetch_ids(access, get) -> [id, ...]   (optional: every owned id, DLC too;
+                  kept as `owned_ids`; a failure never fails the sync)
   who(token) -> account id (another id drops the old owned list)
 
 Secrets: codes and tokens live in memory and the token file only. The
@@ -161,8 +163,23 @@ def _fresh(adapter, token):
 def owned_cache(adapter) -> dict:
     c = read(owned_path(adapter.name)) or {}
     games = c.get('games')
+    ids, dlc = c.get('owned_ids'), c.get('dlc')
     return {'synced_at': c.get('synced_at'), 'games': games if isinstance(games, list) else [],
-            'error': c.get('error') if isinstance(c.get('error'), dict) else None}
+            'error': c.get('error') if isinstance(c.get('error'), dict) else None,
+            **({'owned_ids': ids} if isinstance(ids, list) else {}),
+            **({'dlc': dlc} if isinstance(dlc, list) else {})}
+
+
+def _ids(adapter, token, get):
+    """The adapter's every-owned-id list as strings, or None (no such call,
+    or it failed: the games sync goes on without it)."""
+    if not hasattr(adapter, 'fetch_ids'):
+        return None
+    try:
+        return [str(i) for i in adapter.fetch_ids(token, get)]
+    except Exception:                             # noqa: BLE001 - extra, never a failure
+        log.warning("%s: the owned id list wasn't read", adapter.name)
+        return None
 
 
 def sync(adapter, get=None) -> dict:
@@ -174,16 +191,23 @@ def sync(adapter, get=None) -> dict:
     if not token_path(adapter.name).exists():
         raise adapter.error(f"Not signed in to {adapter.label}", 'auth')
     try:
-        games = _call(adapter, adapter.fetch_owned, access(adapter, get), get)
+        token = access(adapter, get)
+        games = _call(adapter, adapter.fetch_owned, token, get)
     except adapter.error as e:
         log.warning("%s: sync failed (%s)", adapter.name, e.kind)
         out = {**old, 'error': {'kind': e.kind,
                                 'message': auth_again(adapter) if e.kind == 'auth' else str(e),
                                 'at': time.time()}}
     else:
+        extra = dict(getattr(games, 'extra', None) or {})   # e.g. Epic's owned DLC
         seen = set()
         games = [g for g in games if not (g['id'] in seen or seen.add(g['id']))]
-        out = {'synced_at': time.time(), 'games': games, 'error': None}
+        out = {'synced_at': time.time(), 'games': games, 'error': None, **extra}
+        ids = _ids(adapter, token, get)
+        if ids is not None:
+            out['owned_ids'] = ids
+        elif 'owned_ids' in old:                  # keep the last good list
+            out['owned_ids'] = old['owned_ids']
     if token_path(adapter.name).exists():         # not signed out meanwhile
         save(adapter, owned_path(adapter.name), out, f"Couldn't save the {adapter.label} game list")
     return out

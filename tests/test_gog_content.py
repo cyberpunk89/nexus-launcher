@@ -1048,6 +1048,7 @@ class Cli(CliBase):
         dest = got.pop('dest')
         self.assertEqual(got.pop('choice'), 'windows')
         self.assertEqual(got.pop('platforms'), [{'platform': 'windows', 'version': '2.54'}])
+        self.assertEqual(got.pop('dlc_left_out'), [])
         self.assertEqual(got, {
             'store': 'gog', 'id': '1000002', 'title': 'Sample Bento', 'build': '4444',
             'version': '2.54', 'lang': 'en-US', 'files': 5, 'download': 1790, 'size': 3022,

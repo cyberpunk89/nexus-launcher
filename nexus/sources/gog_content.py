@@ -635,6 +635,35 @@ class Resolved:
     temp_exe: str = ''
     download: int = 0
     size: int = 0
+    dlc: tuple = ()                     # the build's other products: ({'id', 'name'}, ...)
+
+
+def _dlc_products(products, pid: str) -> tuple:
+    """The products of a build manifest that aren't the base game."""
+    out = []
+    for p in products:
+        if not isinstance(p, dict) or isinstance(p.get('productId'), bool):
+            continue
+        i = str(p.get('productId') or '')
+        if i.isdigit() and i != pid and p.get('name'):
+            out.append({'id': i, 'name': str(p['name'])})
+    return tuple(out)
+
+
+def owned_dlc(pid, resolved=None) -> list:
+    """The DLC of `pid` you own, [{'id', 'name'}]: the build's other products
+    (`resolved.dlc`) that are in the owned id list the last sync kept. Best
+    effort: no build, no list or anything odd gives [] (nothing raised)."""
+    try:
+        dlc = getattr(resolved, 'dlc', None)
+        ids = gog.owned_cache().get('owned_ids')
+        if not isinstance(dlc, (tuple, list)) or not isinstance(ids, list):
+            return []
+        mine = set(map(str, ids))
+        return [{'id': str(d['id']), 'name': str(d['name'])} for d in dlc
+                if isinstance(d, dict) and str(d.get('id')) in mine and d.get('name')]
+    except Exception:                                   # noqa: BLE001 - a hint, never a failure
+        return []
 
 
 def _owned_title(pid: str) -> str:
@@ -687,7 +716,8 @@ def resolve(pid, *, lang: str = 'en-US', os: str = 'windows', build_id=None, get
         dependencies=dependencies(names, script=script, get=get), script=script,
         temp_exe=str(mine.get('temp_executable') or ''),
         download=sum(c.csize for c in content.game.chunks.values()),
-        size=sum(e.size for e in content.game.entries if e.kind == 'file'))
+        size=sum(e.size for e in content.game.entries if e.kind == 'file'),
+        dlc=_dlc_products(products, pid))
 
 
 def redist_manifest(dep: dict, *, get=None) -> depot.Manifest:

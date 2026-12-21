@@ -15,6 +15,7 @@ from nexus.features import has
 from . import drops
 from .common import alive, CLI, cli_args, DATA_DIR
 from .downloads import finishing, grab_fit_line, store_moving, theatre_rows, torrent_cards
+from .gameinfo import dlc_names
 from .theme import G
 
 UAC_TITLE = "Windows will ask for permission"
@@ -1260,6 +1261,8 @@ class DownloadsMixin:
                     else f"{name} is updated" if inst.get('update') else f"{name} is installed")
             if inst.get('skipped'):                     # the admin prompt was declined
                 text += " (redistributables skipped)"
+            if dlc_names(inst.get('dlc_left_out')):          # the store's DLC isn't installed (w-245)
+                text += f" (owned DLC not installed: {dlc_names(inst['dlc_left_out'])})"
             if len(cands) > 1 and picked.get('chosen'):
                 text += f" — it starts {Path(picked['chosen']).name}"
             if slug:

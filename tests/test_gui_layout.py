@@ -1322,6 +1322,24 @@ class GameContextBlock(unittest.TestCase):
         self.assertEqual(self.panel.btn_play.mapTo(self.panel.page, QPoint(0, 0)).y(), y_play)
         self.assertEqual(y_play, self.panel.HERO_H + self.details.SP['1'])  # right under the hero
 
+    def test_installed_store_game_says_how_many_owned_dlc_are_left_out(self):
+        """w-245: a plain line on the page, the names as its tooltip; nothing
+        when the install left none out."""
+        note = lambda: (self.panel.dlc_note.isVisible(), self.panel.dlc_note.text())  # noqa: E731
+        self._show('plain', store='gog', store_id='1')
+        self.assertFalse(note()[0])
+        self._show('two', store='gog', store_id='1', store_dlc_left_out=[
+            {'id': '2', 'name': 'Hats'}, {'id': '3', 'name': 'Maps'}])
+        self.assertEqual(note(), (True, "2 DLC you own aren't installed yet"))
+        self.assertEqual(self.panel.dlc_note.toolTip(), "Hats\nMaps")
+        self._show('one', store='gog', store_id='1', store_dlc_left_out=[
+            {'id': '2', 'name': 'Hats'}])
+        self.assertEqual(note(), (True, "1 DLC you own isn't installed yet"))
+        self._show('odd', store='gog', store_id='1', store_dlc_left_out='nope')
+        self.assertFalse(note()[0])
+        self._show('none', store='gog', store_id='1', store_dlc_left_out=[])
+        self.assertFalse(note()[0])
+
     def test_release_status_chip(self):
         self._show('ea')
         self.assertIn("Early access", self._chips())

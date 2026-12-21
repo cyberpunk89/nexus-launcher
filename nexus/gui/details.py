@@ -1157,6 +1157,10 @@ class DetailsPanel(QFrame):
         self.context = GameContext()
         self.context.filter_library.connect(self.filter_library)
         v.addWidget(self.context)
+        # Owned DLC an install left out (w-245): a plain line, hidden when none.
+        self.dlc_note = label("", "Muted", wrap=True)
+        self.dlc_note.setVisible(False)
+        v.addWidget(self.dlc_note)
         # Friends who own it (w-81): hidden until there is something to say.
         self.friends_box = FriendsBlock()
         v.addWidget(self.friends_box)
@@ -1927,6 +1931,10 @@ class DetailsPanel(QFrame):
             studio_counts=counts))
         similar = self._fill_similar()
         self.friends_box.set_game(self.game)
+        line, tip = dlc_left_out_line((self.game or {}).get('store_dlc_left_out'))
+        self.dlc_note.setText(line)
+        self.dlc_note.setToolTip(tip)
+        self.dlc_note.setVisible(bool(line))
         self.bare_note.setVisible(not (ctx or tiles or similar))
 
     def _open_studio(self, key: str):
@@ -2390,7 +2398,7 @@ from .art import (ART, art_source, fit_image, HERO_KINDS, LOGO_KINDS, placeholde
     rounded_pixmap)  # noqa: E402
 from .dashboard import _game_store_id, ClickRow  # noqa: E402
 from .friends import FRIENDS, FriendsBlock, names_text  # noqa: E402
-from .gameinfo import (anticheat_warning, is_installed, play_enabled, play_label,
+from .gameinfo import (anticheat_warning, dlc_left_out_line, is_installed, play_enabled, play_label,
     SOURCE_LABEL)  # noqa: E402
 from .input import focus_and_reveal  # noqa: E402
 from .jobs import cli_json, in_thread  # noqa: E402

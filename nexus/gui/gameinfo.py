@@ -19,6 +19,28 @@ PCGW_WORDS = {'true': 'yes', 'false': 'no', 'hackable': 'with a fix', 'always on
               'limited': 'limited', 'n/a': 'n/a'}
 
 
+def dlc_names(dlc, cap: int = 3) -> str:
+    """'A, B' or 'A, B, C and 2 more': the owned DLC an install left out."""
+    names = [str(d.get('name')) for d in dlc_list(dlc)]
+    return ', '.join(names[:cap]) + (f" and {len(names) - cap} more" if len(names) > cap else '')
+
+
+def dlc_list(dlc) -> list:
+    """The {'id', 'name'} rows of a game's `store_dlc_left_out` (anything
+    else is no DLC)."""
+    return [d for d in dlc if isinstance(d, dict) and d.get('name')] if isinstance(dlc, list) else []
+
+
+def dlc_left_out_line(dlc) -> tuple[str, str]:
+    """(the line for the game page, its tooltip of names); ('', '') for none."""
+    rows = dlc_list(dlc)
+    if not rows:
+        return '', ''
+    n = len(rows)
+    return (f"{n} DLC you own aren't installed yet" if n != 1
+            else "1 DLC you own isn't installed yet"), '\n'.join(str(d['name']) for d in rows)
+
+
 def anticheat_warning(tips: dict) -> str | None:
     """One line when Are We Anti-Cheat Yet says online play won't work."""
     ac = (tips or {}).get('anticheat') or {}

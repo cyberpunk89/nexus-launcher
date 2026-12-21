@@ -203,12 +203,36 @@ def _record(r, store: str, not_run=(), once=()) -> dict:
             'platform': getattr(r, 'platform', 'windows')}
 
 
-def _save_manifest(game_dir, r, store: str = 'gog', not_run=(), once=()) -> None:
+def _dlc_left_out(adapter, pid: str, r=None) -> list:
+    """The DLC you own for `pid` that an install leaves out ([{'id', 'name'}]):
+    the store's own answer from what it keeps offline. Best effort: [] when
+    the store has none to say or anything goes wrong."""
+    try:
+        got = adapter.owned_dlc(pid, r) if hasattr(adapter, 'owned_dlc') else []
+        return [{'id': str(d['id']), 'name': str(d['name'])} for d in got]
+    except Exception:                                   # noqa: BLE001 - a hint, never a failure
+        return []
+
+
+def _say_dlc(dlc: list) -> None:
+    from .common import log
+    if dlc:
+        log.print(f"  Owned DLC not installed: {_names(dlc)}. Nexus doesn't install DLC yet.")
+
+
+def _names(dlc: list, cap: int = 5) -> str:
+    names = [d['name'] for d in dlc]
+    return ', '.join(names[:cap]) + (f" and {len(names) - cap} more" if len(names) > cap else '')
+
+
+def _save_manifest(game_dir, r, store: str = 'gog', not_run=(), once=(), dlc=()) -> None:
     """What was installed, kept next to the game (it moves, rolls back and
-    goes with it): verify and update work from this, not from the store."""
+    goes with it): verify and update work from this, not from the store.
+    `dlc`: the owned DLC the install left out (kept for the game page)."""
     from nexus import depot, net
     rec = _record(r, store, not_run, once)
-    data = {**rec, 'game': depot.dump(r.game), 'support': depot.dump(r.support)}
+    data = {**rec, 'game': depot.dump(r.game), 'support': depot.dump(r.support),
+            **({'dlc_left_out': list(dlc)} if dlc else {})}
     try:
         net.write_atomic(Path(game_dir) / MANIFEST, json.dumps(data))
     except OSError:
@@ -306,7 +330,8 @@ def _plan(spec: str, base, name: str | None = None, want: str = 'auto') -> dict:
         platforms.append({'platform': 'linux', 'version': ctx.inst['version']})
     if ctx.win:
         platforms.append({'platform': 'windows', 'version': ctx.win.version})
-    extra = {'platforms': platforms, 'choice': ctx.choice}
+    extra = {'platforms': platforms, 'choice': ctx.choice,
+             'dlc_left_out': _dlc_left_out(ctx.adapter, ctx.pid, ctx.win)}
     if ctx.choice == 'linux':                       # what GOG says; the unpacked size is a guess
         total = ctx.file['size']
         need = 2 * total
@@ -352,6 +377,8 @@ def _text(p: dict) -> str:
     if p['free'] is not None:
         lines.append(f"Free space {_size(p['free'])}" + (f", short by {_size(p['short_by'])}"
                                                          if p['short_by'] else ""))
+    if p.get('dlc_left_out'):
+        lines.append("Owned DLC not installed: " + _names(p['dlc_left_out']))
     if p['dependencies']:
         lines.append("Dependencies: " + ", ".join(d['id'] for d in p['dependencies']))
     if p['support_files']:
@@ -518,12 +545,15 @@ def _update(args, base, held: contextlib.ExitStack) -> None:
         skipped = _fetch_and_setup(ctx, r, old=old, deps_done=set(saved['deps']))
         if skipped:
             _say_skipped(skipped)
+        dlc = _dlc_left_out(adapter, r.pid, r)
+        _say_dlc(dlc)
         _save_manifest(inst.game_dir, r, store, ctx.not_run,
-                       [*(k for k in saved['deps'] if k.startswith('prereq:')), *ctx.once])
+                       [*(k for k in saved['deps'] if k.startswith('prereq:')), *ctx.once], dlc)
         before = entry.get('store_skipped') or []
         still = [n for n in before if n not in ctx.ran] + [n for n in skipped if n not in before]
         fields = {'store_build': r.build, 'store_version': r.version, 'store_lang': r.lang,
-                  'store_updating': None, 'store_skipped': still or None}
+                  'store_updating': None, 'store_skipped': still or None,
+                  'store_dlc_left_out': dlc or None}
         if hasattr(adapter, 'registry_extra'):          # what the launch needs of this build
             fields.update(adapter.registry_extra(r))
         exe = entry.get('exe')
@@ -541,7 +571,7 @@ def _update(args, base, held: contextlib.ExitStack) -> None:
         report.installed(slug)
         emit_event('installed', {'slug': slug, 'name': name, 'source': spec, 'update': True, 'version': r.version,
                                  'repack_trashed': False, 'steam_pending': False,
-                                 'skipped': skipped})
+                                 'skipped': skipped, 'dlc_left_out': dlc})
         log.section("Done!")
         log.print(f"  {name} is now version {r.version}.")
         log.close()
@@ -1127,7 +1157,9 @@ def _install_native(args, base, ctx) -> None:
                                    install_dir, name)
         except fetch_errors as e:
             _fatal(report, e, "The install stopped")
-        _save_manifest(game_dir, _native_record(ctx.pid, version, files), store)
+        dlc = _dlc_left_out(adapter, ctx.pid, ctx.win)
+        _say_dlc(dlc)
+        _save_manifest(game_dir, _native_record(ctx.pid, version, files), store, dlc=dlc)
 
         log.print("\n[3/3] Looking for the game's program...")
         report.stage('finish', "Adding to your launchers")
@@ -1146,10 +1178,11 @@ def _install_native(args, base, ctx) -> None:
             extra={'local': True, 'store': store, 'store_id': ctx.pid,
                    'store_build': version, 'store_version': version,
                    'store_lang': 'en-US', 'store_platform': 'linux', 'platform': 'linux',
-                   'install_dir': str(install_dir)})
+                   'install_dir': str(install_dir),
+                   **({'store_dlc_left_out': dlc} if dlc else {})})
         report.installed(slug)
         emit_event('installed', {'slug': slug, 'name': name, 'source': spec,
-                                 'repack_trashed': False,
+                                 'repack_trashed': False, 'dlc_left_out': dlc,
                                  'steam_pending': finished['steam_pending']})
         log.section("Done!")
         log.print(f"  {name} is in your library. Launch script: {finished['launch']}")
@@ -1244,7 +1277,9 @@ def _install_windows(args, base, ctx) -> None:
         if skipped:
             _say_skipped(skipped)
 
-        _save_manifest(game_dir, r, store, ctx.not_run, ctx.once)
+        dlc = _dlc_left_out(adapter, r.pid, r)
+        _say_dlc(dlc)
+        _save_manifest(game_dir, r, store, ctx.not_run, ctx.once, dlc)
         log.print("\n[5/5] Looking for the game's program...")
         report.stage('finish', "Adding to your launchers")
         game_exe = adapter.launch_exe(r, dest)
@@ -1267,6 +1302,7 @@ def _install_windows(args, base, ctx) -> None:
         extra = {'local': True, 'store': store, 'store_id': r.pid, 'store_build': r.build,
                  'store_version': r.version, 'store_lang': r.lang, 'store_platform': 'windows',
                  **({'store_skipped': skipped} if skipped else {}),
+                 **({'store_dlc_left_out': dlc} if dlc else {}),
                  **(adapter.registry_extra(r) if hasattr(adapter, 'registry_extra') else {})}
         if pfx is not None:
             from .install import _finish_install
@@ -1282,6 +1318,7 @@ def _install_windows(args, base, ctx) -> None:
         report.installed(slug)
         emit_event('installed', {'slug': slug, 'name': name, 'source': spec,
                                  'repack_trashed': False, 'skipped': skipped,
+                                 'dlc_left_out': dlc,
                                  'steam_pending': finished['steam_pending']})
         log.section("Done!")
         if finished.get('launch'):

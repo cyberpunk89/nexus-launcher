@@ -6099,6 +6099,23 @@ class Window(unittest.TestCase):
         self.assertEqual(shown, [("X is installed (redistributables skipped)", ["Play"]),
                                  ("X is installed", ["Play"])])
 
+    def test_store_done_toast_names_the_owned_dlc_left_out(self):
+        w = self.win
+        shown = []
+        dlc = [{'id': str(i), 'name': f'Pack {i}'} for i in range(5)]
+        for left in (dlc[:2], dlc, []):
+            job = self.store_job('gog:1000002', 'sample-bento', state='done')
+            job.events = {'installed': {'slug': 'sample-bento', 'name': 'X',
+                                        'source': 'gog:1000002', 'repack_trashed': False,
+                                        'skipped': [], 'dlc_left_out': left}}
+            with mock.patch.object(w, 'toast', lambda text, kind, actions, *a: shown.append(text)), \
+                    mock.patch.object(w, '_poll_torrents', lambda: None):
+                w._install_followups(job)
+        self.assertEqual(shown, ["X is installed (owned DLC not installed: Pack 0, Pack 1)",
+                                 "X is installed (owned DLC not installed: Pack 0, Pack 1, "
+                                 "Pack 2 and 2 more)",
+                                 "X is installed"])
+
     GOG_LANTERN = {'slug': 'gog-1000001', 'display_name': 'Sample Lantern', 'source': 'gog',
                    'app_name': '1000001', 'installed': False,
                    'install_url': 'https://www.gog.com/en/game/sample_lantern'}
