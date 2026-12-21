@@ -82,10 +82,10 @@ def cmd_repack_index(refresh: bool, as_json: bool, desktop: bool = False) -> Non
 def cmd_repack_catalogue(as_json: bool) -> None:
     """The whole FitGirl index as rows for the Deals search (cache only:
     --repack-index builds and syncs it). Always JSON (ascii)."""
-    from nexus import gamedb, repackindex as RI
+    from nexus import steamowned, repackindex as RI
     data = RI.load()
     try:
-        owned = gamedb.owned_library()                    # cache only
+        owned = steamowned.owned_library()                # cache only
     except Exception:                                     # noqa: BLE001 — optional
         owned = []
     out = RI.catalogue(data, _cached_wishlist() or [], load_registry()['games'].values(), owned)
@@ -232,11 +232,11 @@ def cmd_repack_reject(argv: list[str]) -> None:
 
 def _owned_store_ids() -> dict[int, str]:
     """{store appid: library slug} for everything you have: installed Steam
-    games, Steam games Game-db knows you own, and repacks (by umu GAMEID)."""
-    from nexus import steamlib, gamedb, compat
+    games, Steam games you own (Game-db or your Steam key), and repacks (by umu GAMEID)."""
+    from nexus import steamlib, steamowned, compat
     out = {}
     try:
-        for item in gamedb.owned_library():               # cache only
+        for item in steamowned.owned_library():           # cache only
             out[int(item['appid'])] = f"steam-{item['appid']}"
     except Exception:                                     # noqa: BLE001 — optional
         pass

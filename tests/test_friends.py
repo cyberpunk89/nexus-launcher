@@ -107,7 +107,10 @@ def world():
 
 
 class _FakeSteamCase(unittest.TestCase):
-    """A fake Steam API on 127.0.0.1 and an empty friends cache."""
+    """A fake Steam API on 127.0.0.1 and an empty friends cache. Your own
+    owned-games refresh (w-246) is off unless a case sets `own_refresh`, so
+    call counts are the friends' alone."""
+    own_refresh = False
 
     @classmethod
     def setUpClass(cls):
@@ -127,7 +130,9 @@ class _FakeSteamCase(unittest.TestCase):
         self.cfg = {'key': KEY, 'enabled': True, 'steamid': ME}
         for p in (mock.patch.dict(os.environ, {F.BASE_ENV: self.base}),
                   mock.patch.object(F, 'settings', lambda: dict(self.cfg)),
-                  mock.patch.object(F, 'OWNED_GAP', 0.0)):
+                  mock.patch.object(F, 'OWNED_GAP', 0.0),
+                  *(() if self.own_refresh else
+                    (mock.patch('nexus.steamowned.refresh', lambda **k: None),))):
             p.start()
             self.addCleanup(p.stop)
         F.cache_path().unlink(missing_ok=True)
@@ -365,6 +370,30 @@ class Friends(_FakeSteamCase):
 FIXTURE = REPO / 'tests' / 'fixtures' / 'gamedb_friends.json'
 
 
+class OwnedPart(_FakeSteamCase):
+    """w-246: the answer carries the key's own owned-games list
+    (nexus/steamowned.py); Refresh now asks for it again."""
+    own_refresh = True
+
+    def setUp(self):
+        super().setUp()
+        from nexus import steamowned
+        self.so = steamowned
+        steamowned.path().unlink(missing_ok=True)
+        self.addCleanup(steamowned.path().unlink, missing_ok=True)
+
+    def test_private_game_details_then_public(self):
+        data = F.friends(force=True)
+        self.assertEqual(data['owned']['status'], 'empty')
+        self.srv.world['owned'][ME] = {70: 30, 80: 0}
+        self.assertEqual(F.friends()['owned']['status'], 'empty')      # cached a day
+        data = F.friends(force=True)
+        self.assertEqual((data['owned']['status'], data['owned']['count']), ('games', 2))
+        q = [q for n, q in self.srv.calls if n == 'GetOwnedGames' and q['steamid'] == ME][-1]
+        self.assertEqual(q.get('include_appinfo'), '1')
+        self.assertEqual(sorted(g['appid'] for g in self.so.own_games()), [70, 80])
+
+
 class FriendsRecent(_FakeSteamCase):
     """w-160: `recent` (playtime_2weeks) kept from the GetOwnedGames answer."""
 
@@ -470,7 +499,7 @@ class GamedbMerge(_FakeSteamCase):
         with mock.patch.object(self.gamedb, 'friends', side_effect=AssertionError('asked')):
             data = F.friends()
         self.assertEqual(set(data), {'enabled', 'me', 'account', 'friends', 'by_app',
-                                     'counts', 'updated', 'evidence', 'error'})
+                                     'counts', 'updated', 'evidence', 'error', 'owned'})
         self.assertEqual(set(data['counts']), {'total', 'public', 'private', 'playing'})
         for r in data['friends']:
             self.assertNotIn('source', r)
@@ -601,7 +630,7 @@ class FriendsCli(_FakeSteamCase):
             self.assertNotIn(KEY, r.stdout + r.stderr)
             data = json.loads(r.stdout)
             self.assertEqual(set(data), {'enabled', 'me', 'account', 'friends', 'by_app',
-                                         'counts', 'updated', 'evidence', 'error'})
+                                         'counts', 'updated', 'evidence', 'error', 'owned'})
             self.assertEqual(set(data['counts']), {'total', 'public', 'private', 'playing'})
             self.assertEqual(data['counts']['total'], 4)
             self.assertIsNone(data['error'])

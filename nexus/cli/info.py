@@ -107,7 +107,7 @@ def _facts_library() -> list[dict]:
     Epic, GOG and Amazon games Game-db has a row for (the library Nexus
     sends it), with store and store_id, and the Steam appid IGDB links
     them to when it does."""
-    from nexus import compat, gamedb, gamedb_upload, steamlib
+    from nexus import compat, gamedb, gamedb_upload, steamlib, steamowned
     out, seen = [], set()
 
     def add(slug, appid, name, **store):
@@ -119,7 +119,7 @@ def _facts_library() -> list[dict]:
     for g in steamlib.scan(STEAM_ROOT):
         add(g['slug'], compat.store_appid(g), g.get('display_name'))
     try:
-        owned = gamedb.owned_library()                    # cache only
+        owned = steamowned.owned_library()                # cache only
     except Exception:                                     # noqa: BLE001 — optional
         owned = []
     for item in owned:

@@ -154,16 +154,30 @@ STEAM_FIX = {'bad-key': 'steam_web_api_key', 'private-list': 'friends_privacy',
              'no-account': 'steam_account'}
 
 
+# w-246: GetOwnedGames answers a profile with private game details with nothing.
+OWNED_PRIVATE = ("Steam keeps your game list private, so games you haven't installed "
+                 "don't show: make Game details public on Steam (Edit Profile \u203a Privacy "
+                 "Settings).")
+
+
+def _owned(data: dict | None) -> dict:
+    o = (data or {}).get('owned')
+    return o if isinstance(o, dict) else {}
+
+
 def steam_status(data: dict | None, enabled: bool, have_key: bool, err: str = '',
                  now: float | None = None) -> AccountStatus:
-    """Steam: the account for shortcuts and the friends answer (`--friends --json`)."""
+    """Steam: the account for shortcuts and the friends answer (`--friends --json`),
+    whose `owned` part says what the key's owned-games list found (w-246)."""
+    private = _owned(data).get('status') == 'empty'
     if not have_key:
         return AccountStatus('off', _chip('off'), "Shortcuts go to your Steam. Add a Web API "
                              "key to see your friends.", action="Add a key",
                              fix_row='steam_web_api_key')
     if not enabled:
         return AccountStatus('off', _chip('off'), "Shortcuts go to your Steam. Friends are "
-                             "off.", action="Show friends", fix_row='friends')
+                             "off." + (" " + OWNED_PRIVATE if private else ""),
+                             action="Show friends", fix_row='friends')
     if not data:
         if err:                                 # the CLI failed: say so, like a store
             return AccountStatus('off', _chip('unknown'), f"Couldn't ask Steam: {err}",
@@ -184,6 +198,12 @@ def steam_status(data: dict | None, enabled: bool, have_key: bool, err: str = ''
         facts.append((ago.replace("updated ", ""), "Updated"))
     if who:
         facts.insert(0, (who, "Signed in as"))
+    owned = _owned(data)
+    if owned.get('status') == 'games':
+        facts.append((str(owned.get('count') or 0), "Games you own"))
+    elif private:
+        facts.append(("Private", "Games you own"))
+        text = f"{text} {OWNED_PRIVATE}"
     return AccountStatus('linked', _chip('linked'), f"{who} · {text}" if who else text,
                          facts, action="Refresh now", verb='refresh', fix_row='friends_status')
 

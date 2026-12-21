@@ -582,7 +582,12 @@ def friends(force: bool = False, budget: float | None = None,
         last = state['meta'].get('last_error')
         if last:
             error = {'kind': last['kind'], 'message': mask(last['message'], cfg['key'])}
-    return answer(state, cfg, who, error, gamedb=gamedb)
+    from nexus import steamowned                 # your own owned games (w-246)
+    if force and cfg['key'] and me and not presence:
+        steamowned.refresh(force=True)
+    out = answer(state, cfg, who, error, gamedb=gamedb)
+    out['owned'] = steamowned.status()
+    return out
 
 
 def cmd_friends(refresh_now: bool, as_json: bool, presence: bool = False) -> None:

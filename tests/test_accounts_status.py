@@ -103,6 +103,25 @@ class ServiceStatus(unittest.TestCase):
         st = A.steam_status(None, enabled=False, have_key=True, now=NOW)
         self.assertEqual((st.state, st.fix_row), ('off', 'friends'))
 
+    def test_steam_owned_games_from_the_key(self):
+        """w-246: the key's GetOwnedGames answer ('owned' in the friends
+        answer): a count when it lists games, a plain line when the
+        profile's game details are private, with friends on or off."""
+        ans = {'counts': {'total': 1}, 'account': {'persona': "P"}, 'error': None,
+               'owned': {'status': 'games', 'count': 312}}
+        st = A.steam_status(ans, enabled=True, have_key=True, now=NOW)
+        self.assertIn(("312", "Games you own"), st.facts)
+        self.assertNotIn(A.OWNED_PRIVATE, st.line)
+        ans['owned'] = {'status': 'empty', 'count': 0}
+        st = A.steam_status(ans, enabled=True, have_key=True, now=NOW)
+        self.assertEqual(st.state, 'linked')
+        self.assertIn(A.OWNED_PRIVATE, st.line)
+        self.assertIn(("Private", "Games you own"), st.facts)
+        st = A.steam_status(ans, enabled=False, have_key=True, now=NOW)
+        self.assertEqual((st.state, st.fix_row), ('off', 'friends'))
+        self.assertIn(A.OWNED_PRIVATE, st.line)
+        self.assertIn("Game details", A.OWNED_PRIVATE)
+
     def test_steam_refused_key_or_private_list_needs_you(self):
         for kind, row in (('bad-key', 'steam_web_api_key'), ('private-list', 'friends_privacy'),
                           ('no-account', 'steam_account')):

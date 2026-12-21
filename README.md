@@ -26,7 +26,10 @@ Co-op and more) fill themselves from what Nexus knows about each game, and you c
 your own. A game you own twice shows
 once. Games you own but haven't installed are there too, with an Install button. Sign in to
 GOG and Epic in **Settings → Accounts and keys** (no Heroic or Galaxy needed) and the games
-you own on them show up.
+you own on them show up. For Steam games you haven't installed, add your own Steam Web API
+key there (the same one Steam friends use): Nexus reads your owned games once a day. Steam
+only answers when your profile's *Game details* are public; the Steam card says so when
+they aren't. A [Game-db](#game-db) server works too, and both together show each game once.
 
 ![The Library page: games grouped by source on shelves](docs/screenshots/library.jpg)
 
@@ -256,7 +259,8 @@ what it found on your machine (Steam, Heroic, your torrent client), where games 
 with each drive's free space and anything that would block an install, and then the look.
 It also asks whether to count this install anonymously; nothing is sent unless you say yes,
 and [PRIVACY.md](PRIVACY.md) lists every field. A last, optional step connects SteamGridDB
-(cover art), the Steam Web API (friends) and Game-db (deals), each with how to get the key.
+(cover art), the Steam Web API (friends, and Steam games you own but haven't installed) and
+Game-db (deals), each with how to get the key.
 Everything can be changed later in Settings.
 
 Settings live in `~/.config/nexus/config.toml` on Linux and `%APPDATA%\nexus-launcher` on

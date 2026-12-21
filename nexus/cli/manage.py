@@ -317,7 +317,8 @@ def _gog_ids(rows) -> set[str]:
 
 def owned_games(steam: list[dict], heroic_cfg, installed=()) -> list[dict]:
     """Games the user owns but hasn't installed: Steam's from Game-db's
-    cached library (Steam keeps no readable ownership list), Epic/GOG/Amazon
+    cached library and the user's own Web API key (steamowned; Steam keeps
+    no readable ownership list on disk), Epic/GOG/Amazon
     from Heroic's store caches, GOG's and Epic's from their own sign-in
     (sources.gog, sources.epic). `installed`: the installed rows of the
     other sources (Nexus's own and its unfinished installs included), so a
@@ -327,10 +328,10 @@ def owned_games(steam: list[dict], heroic_cfg, installed=()) -> list[dict]:
     half-installed; Heroic's not-installed row goes when the store's own
     list has it (Nexus installs it from the store) or it is installed.
     Never touches the network."""
-    from nexus import steamlib, gamedb, sources
+    from nexus import steamlib, steamowned, sources
     have = {g['appid'] for g in steam}
     stats = steamlib.play_stats(STEAM_ROOT)
-    out = [steamlib.steam_owned_entry(STEAM_ROOT, item, stats) for item in gamedb.owned_library()
+    out = [steamlib.steam_owned_entry(STEAM_ROOT, item, stats) for item in steamowned.owned_library()
            if item['appid'] not in have and not steamlib.is_tool(item['appid'],
                                                                  item.get('title') or '')]
     heroic = steamlib.heroic_store_games(heroic_cfg, owned=True)
@@ -543,7 +544,7 @@ def _game_by_id(ident: str, light: bool = False) -> dict | None:
     reg = load_registry()['games']
     if ident in reg:
         return {**reg[ident], 'source': 'nexus'}
-    from nexus import steamlib, gamedb
+    from nexus import steamlib, steamowned
     appid = ident.removeprefix('steam-')
     if appid.isdigit() and light:
         return {'slug': f'steam-{appid}', 'source': 'steam', 'appid': int(appid)}
@@ -551,7 +552,7 @@ def _game_by_id(ident: str, light: bool = False) -> dict | None:
         for g in steamlib.scan(STEAM_ROOT, _read_compat_mapping(), installing=True):
             if g['appid'] == int(appid):
                 return g
-        for item in gamedb.owned_library():        # owned, not installed
+        for item in steamowned.owned_library():    # owned, not installed
             if item['appid'] == int(appid):
                 return steamlib.steam_owned_entry(STEAM_ROOT, item,
                                                   steamlib.play_stats(STEAM_ROOT))

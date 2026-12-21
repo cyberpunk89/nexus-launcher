@@ -308,8 +308,9 @@ class Agent:
         """Is there a newer build of an installed store game (nexus/
         storeupdates.py: the build list, at most every 12 hours a game). Says
         nothing, offline or signed out; the Library shows the result."""
-        from nexus import storeupdates
+        from nexus import storeupdates, steamowned
         storeupdates.check(load_registry()['games'].values())
+        steamowned.refresh()                    # itself at most once a day (w-246)
         return EVERY['store']
 
     def task_art(self) -> float:
@@ -553,8 +554,9 @@ def cmd_check_alerts(as_json: bool, dry_run: bool) -> None:
         found += A.free_alerts(freebies.load(cache_only=dry_run)['items'], freebies.services())
     found += A.update_alerts(repackfeed.updates(load_registry()['games'].values()))
     if not dry_run:
-        from nexus import storeupdates
+        from nexus import storeupdates, steamowned
         storeupdates.check(load_registry()['games'].values())   # quiet; the Library reads it
+        steamowned.refresh()                    # owned Steam games, at most once a day (w-246)
     found += A.proton_alerts(*ge_update())
     if dry_run:
         new = found
