@@ -35,7 +35,7 @@ def load_config() -> dict:
            'install_unpack': 'run',
            'runner': 'auto', 'repacks': True, 'report_relay': True, 'stats_count': None,
            'queue_reorder': True, 'slow_while_playing': False, 'import_steam_log': True,
-           'ledger': True, 'prefer_native': True,
+           'ledger': True, 'prefer_native': True, 'auto_save_backup': True,
            'error': None}
     try:
         data = _read_config_toml()
@@ -97,6 +97,8 @@ def load_config() -> dict:
     hi = data.get('history') if isinstance(data.get('history'), dict) else {}
     cfg['import_steam_log'] = hi.get('import_steam_log', True) is not False
     cfg['ledger'] = hi.get('ledger', True) is not False
+    sv = data.get('saves') if isinstance(data.get('saves'), dict) else {}
+    cfg['auto_save_backup'] = sv.get('auto_backup', True) is not False     # w-247
     gg = data.get('gog') if isinstance(data.get('gog'), dict) else {}
     cfg['prefer_native'] = as_bool(gg.get('prefer_native', True))     # w-209
     al = data.get('alerts', {}) if isinstance(data.get('alerts'), dict) else {}

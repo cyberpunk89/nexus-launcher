@@ -23,7 +23,7 @@ def load_config() -> dict:
            'friends_enabled': False, 'friends_steamid': None, 'stats_count': None,
            'import_steam_log': True, 'ledger': True, 'prefer_native': True,
            'epic_client_id': None, 'epic_client_secret': None, 'epic_user_agent': None,
-           'epic_label': None}
+           'epic_label': None, 'auto_save_backup': True}
 
     try:
         import tomllib
@@ -89,6 +89,9 @@ def load_config() -> dict:
         hi = data.get('history') if isinstance(data.get('history'), dict) else {}
         cfg['import_steam_log'] = as_bool(hi.get('import_steam_log', True))
         cfg['ledger'] = as_bool(hi.get('ledger', True))     # nexus/ledger.py (w-151)
+        sv = data.get('saves') if isinstance(data.get('saves'), dict) else {}
+        # a save backup after each session whose saves changed (w-247)
+        cfg['auto_save_backup'] = as_bool(sv.get('auto_backup', True))
         # [gog] prefer_native: a GOG game with a Linux build installs that one (w-209).
         gg = data.get('gog') if isinstance(data.get('gog'), dict) else {}
         cfg['prefer_native'] = as_bool(gg.get('prefer_native', True))

@@ -144,13 +144,92 @@ def backup_prefix_saves(slug: str, game_dir: Path,
     return dest_root, count, failed
 
 
+# Automatic backups (w-247): taken after a session whose saves changed,
+# named <timestamp>-auto; the newest AUTO_KEEP per game are kept, older
+# automatic ones go on their own. A backup made by hand is never pruned.
+AUTO = '-auto'
+AUTO_KEEP = 3
+AUTO_STATE = '.last-backup.json'      # beside the backup folders: never restored
+
+
+def save_files(game_dir: Path, entry: list | None = None) -> list[Path]:
+    """The save files a backup of this game would copy now: from the Wine
+    prefix (backup_prefix_saves' scan), or where the Ludusavi `entry` says
+    (backup_manifest_saves' resolve)."""
+    if entry is not None:
+        from nexus import saves
+        return [f for f, _root in saves.resolve(entry, game_dir, None, noise=_is_save_noise)]
+    pfx = game_dir / 'pfx'
+    base = pfx if pfx.is_dir() else game_dir
+    return list(_iter_savedata(base)) if base.is_dir() else []
+
+
+def saves_fingerprint(files) -> list:
+    """What decides "the saves changed": each file's path, size and
+    modification time (whole seconds, as copy2 keeps them)."""
+    out = []
+    for f in files:
+        try:
+            st = f.stat()
+        except OSError:
+            continue
+        out.append([str(f), st.st_size, int(st.st_mtime)])
+    return sorted(out)
+
+
+def last_fingerprint(slug: str) -> list | None:
+    try:
+        data = json.loads((SAVES_DIR / slug / AUTO_STATE).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    fp = data.get('fingerprint') if isinstance(data, dict) else None
+    return fp if isinstance(fp, list) else None
+
+
+def remember_fingerprint(slug: str, fingerprint: list) -> None:
+    """Kept after every complete backup, by hand or automatic."""
+    try:
+        atomic_write(SAVES_DIR / slug / AUTO_STATE, json.dumps({'fingerprint': fingerprint}))
+    except OSError:
+        pass                              # the next session just backs up again
+
+
+def backup_order(d: Path) -> tuple:
+    """Sort key, oldest first: the timestamp, then _unique_dir's -2, -3 for
+    backups taken in the same second (by name alone "TS-2" sorts before "TS")."""
+    name = d.name
+    for tail in (PRE_RESTORE, AUTO):
+        if name.endswith(tail):
+            name = name[:-len(tail)]
+    parts = name.split('-')
+    if len(parts) >= 3 and parts[-1].isdigit():
+        return '-'.join(parts[:-1]), int(parts[-1])
+    return name, 1
+
+
+def prune_auto_backups(slug: str, keep: int = AUTO_KEEP) -> list[Path]:
+    """Delete the automatic backups past the newest `keep`; -> what went."""
+    slug_dir = SAVES_DIR / slug
+    if not slug_dir.is_dir():
+        return []
+    autos = sorted((d for d in slug_dir.iterdir() if d.is_dir() and d.name.endswith(AUTO)),
+                   key=backup_order, reverse=True)
+    gone = []
+    for d in autos[keep:]:
+        shutil.rmtree(d, ignore_errors=True)
+        if not d.exists():
+            gone.append(d)
+    return gone
+
+
 def latest_save_backup(slug: str) -> Path | None:
     """Most recent save backup dir for `slug`, if any."""
     slug_dir = SAVES_DIR / slug
     if not slug_dir.is_dir():
         return None
     backups = sorted((d for d in slug_dir.iterdir()
-                      if d.is_dir() and not d.name.endswith(PRE_RESTORE)), reverse=True)
+                      if d.is_dir() and not d.name.endswith(PRE_RESTORE)),
+                     key=backup_order, reverse=True)
     return backups[0] if backups else None
 
 

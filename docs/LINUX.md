@@ -1203,6 +1203,7 @@ list. Flags whose help says *Internal* are the app's own plumbing and may change
 | `--make-room PATH=BYTES… [--keep SLUG,…]` | Which games to uninstall so BYTES more fit on each PATH's drive (the app's "Make room…" before an install): least recently played first (never played first), the fewest that cover it; a played game whose saves weren't found is listed but never picked, and `--keep` games (running, busy) stay. Read-only: nothing is removed. `--json` for the app |
 | `--restore-saves SLUG` | Copy the newest save backup back into the game's prefix |
 | `--backup-saves SLUG` | Back up the game's saves now (a new save backup, what `--restore-saves` puts back) |
+| `--backup-saves SLUG --auto` | The backup taken after a play session: only when the saves changed since the last backup, named `<time>-auto`; the newest 3 automatic ones are kept. Off with `[saves] auto_backup = false` (Settings › Playing › Saves) |
 | `--check-integrity SLUG` | Hash the installed files against a saved baseline (made on the first run) to catch corruption |
 | `--check-integrity SLUG --rebaseline` | Accept the current files as the new baseline |
 

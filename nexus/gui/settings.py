@@ -1575,6 +1575,14 @@ class SettingsPage(QWidget):
         self._row(cat.adv_body, "Runner", "How Windows games start. Automatic uses umu-run "
                   "with Proton when it's installed, then Proton, then Wine.", self.runner,
                   keywords="umu wine backend", key='runner')
+        # A save backup after each session whose saves changed (w-247).
+        sec = self._group(cat, 'saves', "Saves", 'save')
+        self.auto_saves = Switch()
+        self._row(sec, "Back up saves after playing", "When you close a game whose saves "
+                  "changed. The newest 3 automatic backups are kept; the ones you make "
+                  "yourself are never removed.", self.auto_saves,
+                  keywords="save backup automatic restore progress",
+                  key='auto_save_backup').set_available(has('save_backup'))
         # The base launch profile has a page of its own (w-186); the CLI keeps
         # it (launch_base.json), so nothing here goes near config.toml.
         sec = self._group(cat, 'launch', "Launch settings", 'tune', config_backed=False)
@@ -2410,7 +2418,7 @@ class SettingsPage(QWidget):
                     self.trash_repack, self.gdb_enabled, self.gdb_games, self.gdb_sessions,
                     self.gdb_other, self.gdb_library, self.fr_enabled, self.al_atl,
                     self.al_fitgirl, self.al_updates, self.al_proton, self.al_free,
-                    self.tor_slow]
+                    self.tor_slow, self.auto_saves]
         if has('proton'):
             switches.append(self.unpack)
         if has('native_games'):
@@ -3034,6 +3042,7 @@ class SettingsPage(QWidget):
         self.scan_more.setText("; ".join(c.get('scan_dirs') or []))
         self.unattended.setChecked(c.get('unattended', True))
         self.trash_repack.setChecked(c.get('trash_repack', False))
+        self.auto_saves.setChecked(c.get('auto_save_backup', True))
         if has('proton'):
             self.unpack.setChecked(c.get('install_unpack', 'run') == 'extract')
         if has('native_games'):
@@ -3243,6 +3252,7 @@ class SettingsPage(QWidget):
         put('install', 'unattended', self.unattended.isChecked(), c.get('unattended', True))
         put('install', 'trash_repack', self.trash_repack.isChecked(),
             c.get('trash_repack', False))
+        put('saves', 'auto_backup', self.auto_saves.isChecked(), c.get('auto_save_backup', True))
         if has('proton'):
             put('install', 'unpack', 'extract' if self.unpack.isChecked() else 'run',
                 c.get('install_unpack', 'run'))

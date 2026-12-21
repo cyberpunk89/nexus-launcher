@@ -665,9 +665,10 @@ class SettingsCategories(unittest.TestCase):
         # w-226: the Festive card (Special events; the Offer and Restore switches went 2026-12-08)
         # w-199: the Showtime card (Special events)
         # w-238: the Vespers card (Special events)
+        # w-247: Playing › Saves, Back up saves after playing
         # A git-excluded "<key>-try" event file (dated to try an event live) adds its card.
         tries = sum(k.startswith('events.') and k.endswith('-try') for k in page.rows)
-        self.assertEqual(len(page.rows) - tries, 94 + features.has('steam_log')
+        self.assertEqual(len(page.rows) - tries, 95 + features.has('steam_log')
                          + features.has('proton') + features.has('native_games'))
         self.assertEqual(sorted(page.rows.values(), key=id), sorted(rows, key=id))
         for key, row in page.rows.items():

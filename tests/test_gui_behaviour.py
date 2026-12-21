@@ -1164,7 +1164,8 @@ class Settings(unittest.TestCase):
                      {('stats_count' if k == ('stats', 'count') else
                        'report_relay' if k == ('report', 'relay') else
                        'import_steam_log' if k == ('history', 'import_steam_log') else
-                       'ledger' if k == ('history', 'ledger') else '_'): v
+                       'ledger' if k == ('history', 'ledger') else
+                       'auto_save_backup' if k == ('saves', 'auto_backup') else '_'): v
                       for k, v in u.items()}))),
                  patch_gui('load_config', lambda: dict(base)),
                  patch_gui('cli_json', lambda args, cb, *a, **k: answers.append(args))]
@@ -1232,6 +1233,16 @@ class Settings(unittest.TestCase):
             self.assertFalse(hasattr(win_page, 'steam_log'))
             win_page.news.toggle()
             self.assertFalse(any(('history', 'import_steam_log') in u for u in win_saved))
+
+    def test_auto_save_backup_switch_saves(self):
+        """w-247: Playing › Saves, on unless switched off."""
+        page, saved, _ = self.page({})
+        self.assertTrue(page.auto_saves.isChecked())
+        self.assertTrue(page.rows['playing.auto_save_backup'].available)
+        page.auto_saves.toggle()
+        self.assertEqual(saved[-1], {('saves', 'auto_backup'): False})
+        page.load()
+        self.assertFalse(page.auto_saves.isChecked())
 
     def test_ledger_switch_saves(self):
         """w-151: on both editions; nothing else wires it, so it must save by itself."""

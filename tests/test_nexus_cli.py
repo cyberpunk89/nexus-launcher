@@ -1189,6 +1189,51 @@ class Sandbox(unittest.TestCase):
         self.assertIn('Restored 1 save file(s)', r.stdout)
         self.assertEqual(save.read_bytes(), b'level 7')
 
+    @linux_only                     # saves inside a Wine prefix
+    def test_auto_backup_after_a_session_only_when_saves_changed(self):
+        """w-247: --backup-saves SLUG --auto (the tracker runs it after a
+        session) backs up only changed saves, as <ts>-auto, keeps the newest
+        AUTO_KEEP automatic ones and never touches a manual backup."""
+        from nexus.cli import savedata
+        saves = tests.sandbox.data_dir(self.home) / 'saves' / 'test-game'
+        save = self.game_dir / 'pfx/drive_c/users/steamuser/Documents/My Games/Test/slot1.sav'
+        save.parent.mkdir(parents=True)
+        save.write_bytes(b'level 1')
+        self.cli('--backup-saves', 'test-game')                     # a manual one
+        manual = [d.name for d in saves.iterdir() if d.is_dir()]
+        r = self.cli('--backup-saves', 'test-game', '--auto')
+        self.assertIn('unchanged', r.stdout)                         # same as the manual one
+        autos = lambda: [d.name for d in sorted((d for d in saves.iterdir()
+                                                  if d.name.endswith('-auto')),
+                                                 key=savedata.backup_order)]
+        self.assertEqual(autos(), [])
+        for n in range(2, 7):
+            save.write_bytes(b'level %d' % n)
+            os.utime(save, (1_700_000_000 + n, 1_700_000_000 + n))
+            self.cli('--backup-saves', 'test-game', '--auto')
+            self.cli('--backup-saves', 'test-game', '--auto')         # nothing new
+        self.assertEqual(len(autos()), savedata.AUTO_KEEP)
+        newest = saves / autos()[-1]
+        self.assertEqual(next(newest.rglob('slot1.sav')).read_bytes(), b'level 6')
+        self.assertTrue(all((saves / m).is_dir() for m in manual))
+        r = self.cli('--restore-saves', 'test-game')                  # the newest, an auto one
+        self.assertIn(autos()[-1], r.stdout)
+
+    @linux_only
+    def test_auto_backup_switched_off_or_no_saves_is_quiet(self):
+        cfg = tests.sandbox.config_dir(self.home) / 'config.toml'
+        cfg.write_text(cfg.read_text() + '[saves]\nauto_backup = false\n')
+        save = self.game_dir / 'pfx/drive_c/users/steamuser/Documents/My Games/Test/slot1.sav'
+        save.parent.mkdir(parents=True)
+        save.write_bytes(b'x')
+        r = self.cli('--backup-saves', 'test-game', '--auto')
+        self.assertIn('off', r.stdout)
+        self.assertFalse((tests.sandbox.data_dir(self.home) / 'saves').exists())
+        cfg.write_text(cfg.read_text().replace('auto_backup = false', 'auto_backup = true'))
+        save.unlink()
+        r = self.cli('--backup-saves', 'test-game', '--auto')         # exit 0: not a failure
+        self.assertIn('No save files', r.stdout)
+
     def test_restore_saves_without_a_backup_says_so(self):
         r = self.cli('--restore-saves', 'test-game', check=False)
         self.assertEqual(r.returncode, 1)

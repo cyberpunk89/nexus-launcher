@@ -197,6 +197,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument('--backup-saves', metavar='SLUG', dest='backup_saves',
                         help="Copy a managed game's save files into a new save backup "
                              "now (what --restore-saves puts back) and exit")
+    parser.add_argument('--auto', action='store_true', dest='auto_backup',
+                        help="With --backup-saves: the backup after a play session (the "
+                             "launch tracker runs it): only when the saves changed and "
+                             "[saves] auto_backup is on; keeps the newest few automatic ones")
     parser.add_argument('--check-integrity', metavar='SLUG', dest='check_integrity',
                         help="Hash a managed game's installed files against a saved "
                              "baseline (creating one on first run) to catch corruption, "
@@ -829,27 +833,42 @@ def _cmd_backup_saves(args, install_base):
     --save-backup takes one: from the Wine prefix, or on a native Windows
     install where the Ludusavi manifest says."""
     slug = args.backup_saves
+    auto = getattr(args, 'auto_backup', False)
+    if auto and not load_config().get('auto_save_backup', True):
+        print("Automatic save backups are off ([saves] auto_backup).")
+        sys.exit(0)
     entry = registry_get(slug)
+    save_entry = None
     if entry and entry.get('platform') == 'windows':
         save_entry, why = manifest_save_entry(entry)
         if save_entry is None:
             print(f"{why}. Nothing was backed up.", file=sys.stderr)
-            sys.exit(1)
+            sys.exit(0 if auto else 1)
         game_dir = Path(entry.get('install_dir') or Path(entry['exe']).parent)
-        result = backup_manifest_saves(slug, game_dir, save_entry)
     elif entry and entry.get('wine_prefix'):
-        result = backup_prefix_saves(slug, Path(entry['wine_prefix']))
+        game_dir = Path(entry['wine_prefix'])
     else:
         print(f"'{slug}' is not a managed game with a prefix", file=sys.stderr)
         sys.exit(1)
+    fingerprint = saves_fingerprint(save_files(game_dir, save_entry))
+    if auto and fingerprint and fingerprint == last_fingerprint(slug):
+        print(f"Saves unchanged since the last backup of '{slug}'. Nothing was backed up.")
+        sys.exit(0)
+    suffix = AUTO if auto else ''
+    result = (backup_manifest_saves(slug, game_dir, save_entry, suffix=suffix)
+              if save_entry is not None else backup_prefix_saves(slug, game_dir, suffix=suffix))
     if not result:
         print(f"No save files found for '{slug}'. Nothing was backed up.")
-        sys.exit(1)
+        sys.exit(0 if auto else 1)
     backup_dir, count, failed = result
     print(f"Backed up {count} save file(s) to {backup_dir}")
     if failed:
         _report_failed_copies(failed, "save file(s)")
         sys.exit(1)
+    remember_fingerprint(slug, fingerprint)
+    if auto:
+        for d in prune_auto_backups(slug):
+            print(f"Removed an older automatic backup: {d.name}")
     sys.exit(0)
 
 
@@ -1302,9 +1321,10 @@ from .stores import (cmd_store_sign_in, cmd_store_sign_in_url,
     cmd_store_sign_out, cmd_store_status, cmd_store_sync, STORES)  # noqa: E402
 from .storeinstall import cmd_store_install, cmd_store_update, cmd_store_verify  # noqa: E402
 from .integrity import cmd_check_integrity  # noqa: E402
-from .savedata import (_report_failed_copies, backup_manifest_saves, backup_prefix_saves,
-    is_manifest_backup, latest_save_backup, manifest_save_entry, PRE_RESTORE,
-    restore_manifest_saves, restore_prefix_saves)  # noqa: E402
+from .savedata import (_report_failed_copies, AUTO, backup_manifest_saves, backup_prefix_saves,
+    is_manifest_backup, last_fingerprint, latest_save_backup, manifest_save_entry, PRE_RESTORE,
+    prune_auto_backups, remember_fingerprint, restore_manifest_saves, restore_prefix_saves,
+    save_files, saves_fingerprint)  # noqa: E402
 from .sunshine import (cmd_launch, cmd_launch_via, cmd_sunshine, cmd_track_session,
     remove_steam_shortcut)  # noqa: E402
 from .uninstall import cmd_make_room, cmd_uninstall  # noqa: E402

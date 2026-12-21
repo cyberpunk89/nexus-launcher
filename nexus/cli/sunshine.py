@@ -546,8 +546,25 @@ def cmd_track_session(slug: str, launcher: str) -> None:
         if discord:
             discord.close()
         presence.release(awake)
-    _record_session(slug, name, started, elapsed)
+    played = _record_session(slug, name, started, elapsed)
+    backup_saves_after(slug, entry, played)
     sys.exit(rc)
+
+
+def backup_saves_after(slug: str, entry: dict, played: bool) -> None:
+    """w-247: after a real session (history.is_session) of a game Nexus
+    can back up (a Wine prefix, or a native Windows install), start
+    `--backup-saves SLUG --auto` as its own detached job: it copies only
+    when the saves changed and keeps the newest few, and the tracker exits
+    now. [saves] auto_backup = false turns it off. Never raises."""
+    if not played or not (entry.get('wine_prefix') or entry.get('platform') == 'windows'):
+        return
+    try:
+        if not load_config().get('auto_save_backup', True):
+            return
+        platform.spawn_detached([*NX.cli_command(), '--backup-saves', slug, '--auto'])
+    except Exception:                       # noqa: BLE001 — a backup never spoils the session end
+        pass
 
 
 def _record_session(slug: str, name: str, started: datetime, elapsed: float) -> bool:
