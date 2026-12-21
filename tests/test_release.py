@@ -216,6 +216,52 @@ class DiscordTest(unittest.TestCase):
         self.assertIn('no Discord webhook', '\n'.join(out))
 
 
+class SiteHookTest(unittest.TestCase):
+    """Step 11: rebuild the website (its build reads the latest release) by
+    calling a Vercel deploy hook, best-effort, never quoting the URL (w-244)."""
+    HOOK = 'https://api.vercel.com/v1/integrations/deploy/prj_AbC123/hOok-K_ey'
+
+    def test_flag_beats_env_beats_file_and_unset_is_none(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / 'hook'
+            f.write_text(self.HOOK.replace('AbC123', 'File9') + '\n')
+            env = {release.SITE_HOOK_ENV: self.HOOK.replace('AbC123', 'Env5')}
+            self.assertEqual(release.site_hook_url(self.HOOK, env, f), self.HOOK)
+            self.assertIn('Env5', release.site_hook_url(None, env, f))
+            self.assertIn('File9', release.site_hook_url(None, {}, f))
+            self.assertIsNone(release.site_hook_url(None, {}, Path(d) / 'missing'))
+
+    def test_other_urls_refused_without_quoting_them(self):
+        for bad in ('http://api.vercel.com/v1/integrations/deploy/prj_1/tok',
+                    'https://evil.example/v1/integrations/deploy/prj_1/tok',
+                    'https://api.vercel.com/v1/integrations/deploy/prj_1/tok/extra'):
+            with self.assertRaises(release.ReleaseError) as cm:
+                release.site_hook_url(bad, {}, None)
+            self.assertNotIn('tok', str(cm.exception).replace('<token>', ''))
+
+    def test_post_hides_the_url_on_error(self):
+        seen = []
+
+        class Ok:
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def fake(req, timeout):
+            seen.append(req)
+            return Ok()
+        with mock.patch.object(release.urllib.request, 'urlopen', fake):
+            release.post_site_hook(self.HOOK)
+        self.assertEqual(seen[0].get_method(), 'POST')
+
+        def refuse(req, timeout):
+            raise release.urllib.error.HTTPError(self.HOOK, 404, 'Not Found', {}, None)
+        with mock.patch.object(release.urllib.request, 'urlopen', refuse):
+            with self.assertRaises(OSError) as cm:
+                release.post_site_hook(self.HOOK)
+        self.assertEqual(str(cm.exception), 'HTTP 404 Not Found')
+        self.assertNotIn('hOok', str(cm.exception))
+
+
 class WhatsNewTest(unittest.TestCase):
     def test_cards_for_the_version_or_none(self):
         text = json.dumps({'1.0.0': CARDS})
@@ -465,7 +511,7 @@ class DryRunTest(unittest.TestCase):
         self.assertEqual(git(clone, 'log', '-1', '--format=%s'), 'Nexus 0.3.0')
         for want in ('identical', 'clean (6 files)', 'OK', '--publish would go ahead',
                      'push origin HEAD:refs/heads/main', 'gh release create v0.3.0',
-                     'nexus-launcher-Setup-0.3.0.exe'):
+                     'nexus-launcher-Setup-0.3.0.exe', 'rebuild the website'):
             self.assertIn(want, text)
         notes = (self.work / 'release-notes.md').read_text()
         self.assertIn('Run anyway', notes)

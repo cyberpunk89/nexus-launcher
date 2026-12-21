@@ -35,6 +35,10 @@ A dry run stops there and prints what --publish would do. --publish goes on:
      (--ntfy / $NEXUS_RELEASE_NTFY; --discord / $NEXUS_RELEASE_DISCORD /
      ~/.config/nexus-release/discord_webhook): best-effort, a failed post
      doesn't undo anything. --discord-test posts a test message and stops.
+ 11. rebuild the website: its build reads the latest release, so calling the
+     Vercel deploy hook (--site-hook / $NEXUS_RELEASE_SITE_HOOK /
+     ~/.config/nexus-release/site_deploy_hook) is enough; best-effort, and
+     --no-site skips it.
 
 The notes open with the version's "What's new" cards from
 nexus/data/whats_new.json; a version without cards can't be published.
@@ -75,6 +79,9 @@ DISCORD_DEFAULT = '~/.config/nexus-release/discord_webhook'
 DISCORD_RE = re.compile(r'^https://(?:(?:ptb|canary)\.)?discord(?:app)?\.com/api/webhooks/\d+/[\w-]+$')
 DISCORD_COLOR = 0xc4a7e7                # the default 'iris' accent
 GATE_DEFAULT = '~/.config/nexus-release/gate.txt'
+SITE_HOOK_ENV = 'NEXUS_RELEASE_SITE_HOOK'   # a Vercel deploy hook URL: a secret, never printed
+SITE_HOOK_DEFAULT = '~/.config/nexus-release/site_deploy_hook'
+SITE_HOOK_RE = re.compile(r'^https://api\.vercel\.com/v1/integrations/deploy/prj_\w+/[\w-]+$')
 
 TESTS_WORKFLOW = 'tests'            # the `name:` of .github/workflows/tests.yml
 BUILD_WORKFLOW = 'build-windows'    # ... and of build-windows.yml
@@ -170,6 +177,37 @@ def discord_url(arg=None, environ=os.environ, default=DISCORD_DEFAULT):
         raise ReleaseError(f"the Discord webhook isn't https://discord.com/api/webhooks/<id>/<token> "
                            f"(from --discord, ${DISCORD_ENV} or {default})")
     return url or None
+
+
+def site_hook_url(arg=None, environ=os.environ, default=SITE_HOOK_DEFAULT):
+    """--site-hook, else $NEXUS_RELEASE_SITE_HOOK, else the default file's
+    first line; None when none is set. Errors never quote the URL: anyone
+    holding it can start a deploy."""
+    url = (arg or environ.get(SITE_HOOK_ENV) or '').strip()
+    if not url and default:
+        try:
+            url = Path(default).expanduser().read_text(encoding='utf-8').strip().split('\n')[0]
+        except FileNotFoundError:
+            return None
+        except OSError as e:
+            raise ReleaseError(f"can't read the site deploy hook file {default}: {e.strerror}")
+    if url and not SITE_HOOK_RE.match(url):
+        raise ReleaseError(f"the site deploy hook isn't https://api.vercel.com/v1/integrations/deploy/"
+                           f"prj_<id>/<token> (from --site-hook, ${SITE_HOOK_ENV} or {default})")
+    return url or None
+
+
+def post_site_hook(url: str):
+    """POST to the Vercel deploy hook; raises OSError with the reason, never the URL."""
+    req = urllib.request.Request(url, data=b'', method='POST',
+                                 headers={'User-Agent': f"nexus-release (https://github.com/{TARGET_REPO}, 1)"})
+    try:
+        with urllib.request.urlopen(req, timeout=15):
+            pass
+    except urllib.error.HTTPError as e:
+        raise OSError(f"HTTP {e.code} {e.reason}") from None
+    except urllib.error.URLError as e:
+        raise OSError(str(e.reason)) from None
 
 
 def whats_new_cards(text: str, version: str) -> list:
@@ -453,6 +491,7 @@ class Release:
         self.message = a.message or f"Nexus {self.version}"
         self.ntfy = None if a.no_announce else ntfy_url(a.ntfy)
         self.discord = None if a.no_announce else discord_url(a.discord)
+        self.site_hook = None if a.no_site else site_hook_url(a.site_hook)
         has = self.git('cat-file', '-e', f"{self.rev}:{WHATS_NEW}", check=False).returncode == 0
         self.cards = whats_new_cards(show(WHATS_NEW), self.version) if has else []
         self.work = Path(a.workdir or tempfile.mkdtemp(prefix='nexus-release-')).resolve()
@@ -675,7 +714,8 @@ class Release:
                 f"then: fresh clone == {self.rev[:12]}, {self.tag} -> {self.new_head[:12]}, "
                 f"release lists every asset",
                 f"announce on ntfy ({'set' if self.ntfy else f'not set: --ntfy or ${NTFY_ENV}'})",
-                f"announce on Discord ({'set' if self.discord else f'not set: --discord, ${DISCORD_ENV} or {DISCORD_DEFAULT}'})"]
+                f"announce on Discord ({'set' if self.discord else f'not set: --discord, ${DISCORD_ENV} or {DISCORD_DEFAULT}'})",
+                f"rebuild the website ({'set' if self.site_hook else f'not set: --site-hook, ${SITE_HOOK_ENV} or {SITE_HOOK_DEFAULT}'})"]
         return cmds
 
     # 8 and 9
@@ -695,6 +735,7 @@ class Release:
                  *self.assets)
         self.verify()
         self.announce()
+        self.rebuild_site()
 
     def verify(self):
         url = self.a.target_url or f"https://github.com/{self.a.target}.git"
@@ -736,6 +777,19 @@ class Release:
             self.say(f"    ✗ Discord post failed ({e}); the release itself is done")
             return
         self.say("    ✓ sent")
+
+    def rebuild_site(self):
+        if not self.site_hook:
+            self.say(f"[11] no site deploy hook (--site-hook, ${SITE_HOOK_ENV} or {SITE_HOOK_DEFAULT}): "
+                     f"the website still offers the previous release until it is rebuilt")
+            return
+        self.step(11, "rebuild the website")
+        try:
+            post_site_hook(self.site_hook)
+        except OSError as e:
+            self.say(f"    ✗ site deploy hook failed ({e}); the release itself is done")
+            return
+        self.say("    ✓ deploy started")
 
     def announce_ntfy(self, link):
         if not self.ntfy:
@@ -810,6 +864,10 @@ def parse_args(argv=None):
                    help=f"announce a published release on this Discord channel webhook "
                         f"(else ${DISCORD_ENV}, else {DISCORD_DEFAULT})")
     p.add_argument('--no-announce', action='store_true', help="tell neither ntfy nor Discord")
+    p.add_argument('--site-hook', metavar='URL',
+                   help=f"rebuild the website after publishing with this Vercel deploy hook "
+                        f"(else ${SITE_HOOK_ENV}, else {SITE_HOOK_DEFAULT})")
+    p.add_argument('--no-site', action='store_true', help="don't rebuild the website")
     p.add_argument('--discord-test', action='store_true',
                    help="post a test message to the Discord webhook and stop")
     p.add_argument('--source', default=str(Path(__file__).resolve().parent.parent),
