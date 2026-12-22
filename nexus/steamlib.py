@@ -471,11 +471,28 @@ def installed_app(steam_root: Path, appid: int) -> dict | None:
         for _acf, st, aid, name in _manifests(lib):
             if aid != int(appid):
                 continue
-            idir = _ci(st, 'installdir') or ''
-            return {'appid': aid, 'name': name or idir or str(aid), 'library': str(lib),
-                    'install_dir': str(lib / 'steamapps' / 'common' / idir) if idir else None,
-                    'compatdata': str(lib / 'steamapps' / 'compatdata' / str(aid))}
+            return _app_dict(lib, st, aid, name)
     return None
+
+
+def _app_dict(lib: Path, st, aid: int, name: str) -> dict:
+    idir = _ci(st, 'installdir') or ''
+    return {'appid': aid, 'name': name or idir or str(aid), 'library': str(lib),
+            'install_dir': str(lib / 'steamapps' / 'common' / idir) if idir else None,
+            'compatdata': str(lib / 'steamapps' / 'compatdata' / str(aid))}
+
+
+def installed_apps(steam_root: Path) -> list[dict]:
+    """Every installed Steam game in one pass over the manifests, by name,
+    each as installed_app() gives it (a game in two libraries once)."""
+    seen: set[int] = set()
+    out = []
+    for lib in library_folders(steam_root):
+        for _acf, st, aid, name in _manifests(lib):
+            if aid not in seen:
+                seen.add(aid)
+                out.append(_app_dict(lib, st, aid, name))
+    return sorted(out, key=lambda a: a['name'].lower())
 
 
 def library_count(lib: Path) -> int:

@@ -1405,6 +1405,18 @@ class DownloadsMixin:
             else:
                 self._add_to_steam_later(i['slug'], i.get('name') or i['slug'])
 
+    def _resume_steam_base(self):
+        """Steam launch options for the base profile that waited for Steam to
+        close last time (w-242): written as soon as it is closed."""
+        if not has('launch_profiles'):
+            return
+
+        def got(info, _err):
+            apps = (info or {}).get('apps') or {}
+            if any(str(e.get('state', '')).startswith('pending') for e in apps.values()):
+                self.run(['--steam-base-flush'], STEAM_FLUSH_TITLE, steam=True)
+        cli_json(['--steam-base-status', '--json'], got, 60000, ttl=0)
+
     def _add_to_steam_later(self, slug, name):
         """The Steam shortcut an install skipped because Steam was running:
         written as soon as Steam is closed (the banner waits for it)."""
@@ -1421,6 +1433,7 @@ class DownloadsMixin:
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a method, so the cycle resolves at call time.
+from .baseprofile import STEAM_FLUSH_TITLE  # noqa: E402
 from .config import ConfigError, load_config, save_config  # noqa: E402
 from .gameinfo import is_installed  # noqa: E402
 from .install import base_new_games  # noqa: E402

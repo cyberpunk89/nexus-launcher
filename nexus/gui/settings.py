@@ -1617,6 +1617,11 @@ class SettingsPage(QWidget):
         QTimer.singleShot(0, self._scroll_to_row)
         self.btn_base.setFocus(Qt.FocusReason.OtherFocusReason)
 
+    def back_sub(self) -> bool:
+        """B / Escape: the Steam chooser on the base page closes first."""
+        return self.base_page is not None and self._current == 'base' \
+            and self.base_page.back_sub()
+
     def owns_base_job(self, argv: list) -> bool:
         return self.base_page is not None and self.base_page.owns_base_job(argv)
 

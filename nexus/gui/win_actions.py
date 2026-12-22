@@ -828,6 +828,12 @@ class ActionsMixin:
         name = job.name
         if cli_args(job.argv)[:1] == ['--update-fetch']:   # the Updater says how it went
             return
+        if cli_args(job.argv)[:1] in (['--steam-base'], ['--steam-base-flush']):
+            self.details.steam_base.refresh()           # the game page's row reads it again
+            if cli_args(job.argv)[:1] == ['--steam-base-flush'] \
+                    and self.SETTINGS not in self._lazy and self.settings.base_page is not None \
+                    and not self.settings.owns_base_job(cli_args(job.argv)):
+                self.settings.base_page.load()          # the gated write: the counts again
         if self.SETTINGS not in self._lazy and self.settings.owns_base_job(cli_args(job.argv)):
             # Settings › Base launch profile sent it and reads the base again;
             # a save says so there ("Saved · reaches N games"), no toast here.

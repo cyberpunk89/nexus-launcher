@@ -521,6 +521,33 @@ class Cli(unittest.TestCase):
         self.assertEqual(list(everything['apps']), [POE2])
         self.assertEqual(everything['hook'], str(self.hook()))
 
+    def test_status_all_lists_installed_games_with_eligibility(self):
+        """w-242: the chooser's one call: every installed game, whether it can
+        follow, and whether it has Steam options of its own."""
+        self.cli('--steam-base', POE2, 'on')
+        code, out = self.cli('--steam-base-status', 'all', '--json')
+        self.assertEqual(code, 0, out)
+        games = {g['appid']: g for g in json.loads(out)['games']}
+        self.assertEqual(set(games), {'10', POE2, '99'})
+        self.assertEqual((games[POE2]['follow'], games[POE2]['state']), (True, 'on'))
+        self.assertTrue(games['10']['own'])                    # '-dx12' is the user's own
+        self.assertTrue(games[POE2]['own'])
+        self.assertFalse(games['99']['own'])
+        self.assertIn('ok', games['10']['eligible'])
+        self.assertEqual(games['10']['name'], 'Counter-Strike')
+
+    def test_status_all_parses_manifests_and_compat_once(self):
+        """The chooser's call stays linear: no per-game manifest or config.vdf parse."""
+        maps, apps = [], []
+        from nexus import steamlib
+        with patch_cli('_read_compat_mapping', lambda: maps.append(1) or {}), \
+                mock.patch.object(steamlib, 'installed_app',
+                                  lambda *a, **k: apps.append(a) or None):
+            code, out = self.cli('--steam-base-status', 'all', '--json')
+        self.assertEqual(code, 0, out)
+        self.assertEqual((len(maps), apps), (1, []))
+        self.assertEqual(len(json.loads(out)['games']), 3)
+
     def test_status_writes_nothing(self):
         self.cli('--steam-base-status', POE2, '--json')
         self.assertEqual(list(self.data.iterdir()), [])

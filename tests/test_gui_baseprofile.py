@@ -62,6 +62,23 @@ class Pure(unittest.TestCase):
             (['--base-edit', '--try-env', 'PROTON_NO_NTSYNC=1'], lpanel.BASE_TITLE, False)])
         self.assertEqual(lpanel.base_ops(info, {}), [])
 
+    def test_steam_row_model(self):
+        ok = {'ok': True, 'reason': None, 'text': '', 'suggestion': None}
+        on = bp.steam_row_model({'follow': True, 'state': 'on', 'eligible': ok,
+                                 'line': 'A=1 %command%', 'skipped': ['wrapper:gamemoderun']})
+        self.assertEqual((on['switch'], on['on'], on['line'], on['left_out']),
+                         (True, True, 'A=1 %command%', ['gamemoderun']))
+        pend = bp.steam_row_model({'follow': True, 'state': 'pending-on', 'eligible': ok})
+        self.assertIn("Waiting for Steam to close", pend['status'])
+        off = bp.steam_row_model({'follow': True, 'state': 'pending-off', 'eligible': ok})
+        self.assertFalse(off['on'])
+        no = bp.steam_row_model({'follow': False, 'state': 'off', 'line': 'x', 'eligible': {
+            'ok': False, 'reason': 'anticheat', 'text': 'uses EasyAntiCheat: Nexus leaves it alone',
+            'suggestion': 'Try GE-Proton10-1'}})
+        self.assertFalse(no['switch'])
+        self.assertEqual(no['reason'], "Uses EasyAntiCheat: Nexus leaves it alone")
+        self.assertEqual((no['suggestion'], no['line']), ('Try GE-Proton10-1', ''))
+
     def test_saved_text_counts_steam(self):
         """w-240: Steam games that follow the base count in the reach."""
         self.assertIn("reaches 43 games", bp.saved_text({'follow': 41, 'steam': 2, 'reach': 43}))
@@ -389,6 +406,101 @@ class Page(unittest.TestCase):
                 and not isinstance(w, QLineEdit)}
         got = _reach(self.p, self.p.default_focus())
         self.assertEqual({w for w in want if w not in got}, set())
+
+
+GAMES = [
+    {'appid': '10', 'name': 'Counter-Strike', 'follow': False, 'state': 'off', 'own': True,
+     'eligible': {'ok': True, 'reason': None, 'text': '', 'suggestion': None}},
+    {'appid': '20', 'name': 'Plain Game', 'follow': False, 'state': 'off', 'own': False,
+     'eligible': {'ok': True, 'reason': None, 'text': '', 'suggestion': None}},
+    {'appid': '30', 'name': 'Follower', 'follow': True, 'state': 'on', 'own': True,
+     'eligible': {'ok': True, 'reason': None, 'text': '', 'suggestion': None}},
+    {'appid': '40', 'name': 'Native One', 'follow': False, 'state': 'off', 'own': False,
+     'eligible': {'ok': False, 'reason': 'native', 'text': 'is native', 'suggestion': None}},
+]
+
+
+@unittest.skipIf(nx is None, "PyQt6 not available")
+class SteamCard(unittest.TestCase):
+    """w-242: Settings counts the Steam games that follow and chooses them."""
+    setUp = Page.setUp
+    _gone = Page._gone
+
+    def test_counts_steam_followers(self):
+        self.p.set_data(data_for(counts={'follow': 4, 'steam': 2, 'reach': 6,
+                                         'own_changes': 0, 'not_following': 1}))
+        self.assertEqual(self.p.steam_line.text(), "Steam games: 2 follow")
+        self.p.set_data(data_for())
+        self.assertEqual(self.p.steam_line.text(), "Steam games: none follow yet")
+
+    def test_choose_opens_page_in_place(self):
+        asked = []
+        with mock.patch.object(bp, 'cli_json', lambda args, cb, *a, **k: asked.append(args)):
+            self.p.btn_choose.click()
+        self.assertEqual(asked, [['--steam-base-status', 'all', '--json']])
+        self.assertTrue(self.p.main.isHidden())
+        self.assertFalse(self.p.chooser.isHidden())
+        self.p.chooser.set_games(GAMES)
+        # Ticked: followers and games with no options of their own; Native is not offered.
+        ticks = self.p.chooser.ticks
+        self.assertEqual(set(ticks.boxes), {'10', '20', '30'})
+        self.assertEqual(set(ticks.ticked()), {'20', '30'})
+        self.assertIn("Your Steam options win", ticks.boxes['10'].text())
+        self.assertTrue(self.p.back_sub())                    # B closes the page first
+        self.assertFalse(self.p.main.isHidden())
+        self.assertTrue(self.p.chooser.isHidden())
+        self.assertFalse(self.p.back_sub())
+
+    def test_save_sends_one_on_and_one_off(self):
+        self.p.chooser.set_games(GAMES)
+        ticks = self.p.chooser.ticks
+        self.assertTrue(self.p.chooser.btn_save.isEnabled())    # Plain Game is ticked to join
+        self.assertEqual(self.p.chooser.btn_save.text(), "Save · 1 change")
+        ticks.boxes['10'].setChecked(True)
+        ticks.boxes['20'].setChecked(False)
+        ticks.boxes['30'].setChecked(False)
+        with mock.patch.object(bp, 'steam_running', lambda: True):
+            self.p.chooser.btn_save.click()
+        self.assertEqual([(a, st) for a, st, _k in self.sent], [
+            (['--steam-base', '10', 'on'], False),
+            (['--steam-base', '30', 'off'], False),
+            (['--steam-base-flush'], True)])                    # behind the Steam gate
+        self.assertTrue(self.p.chooser.isHidden())
+        self.assertFalse(self.p.owns_base_job(['--steam-base-flush']))   # it may wait all session
+
+    def test_pending_off_is_not_ticked_again(self):
+        off = dict(GAMES[1], appid='60', name='Going Off', follow=True, state='pending-off')
+        self.p.chooser.set_games([off])
+        self.assertEqual(self.p.chooser.ticks.ticked(), [])
+        self.assertFalse(self.p.chooser.btn_save.isEnabled())
+        self.assertEqual(self.p.chooser.btn_save.text(), "Save")
+
+    def test_save_with_steam_closed_has_no_flush(self):
+        self.p.chooser.set_games(GAMES)
+        self.p.chooser.ticks.boxes['10'].setChecked(True)
+        with mock.patch.object(bp, 'steam_running', lambda: False):
+            self.p.chooser.btn_save.click()
+        self.assertEqual([a for a, _s, _k in self.sent], [['--steam-base', '10,20', 'on']])
+
+    @linux_only
+    def test_pad_reaches_choose_and_rows(self):
+        from nexus.gui.input import SpatialNav
+        self.p.set_data(data_for())
+        QApplication.processEvents()
+        nav = SpatialNav(self.win)
+        _app.installEventFilter(nav)
+        self.addCleanup(_app.removeEventFilter, nav)
+        self.win.activateWindow()
+        self.assertIn(self.p.btn_choose, _reach(self.p, self.p.default_focus()))
+        self.p.open_chooser()
+        self.p.chooser.set_games(GAMES)
+        QApplication.processEvents()
+        got = _reach(self.p, self.p.default_focus())
+        self.assertEqual(self.p.default_focus(), self.p.chooser.btn_back)
+        for b in list(self.p.chooser.ticks.boxes.values()) + [self.p.chooser.btn_save,
+                                                               self.p.chooser.btn_cancel]:
+            if b.isEnabled():
+                self.assertIn(b, got, b.text())
 
 
 def _reach(host, start):

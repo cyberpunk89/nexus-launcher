@@ -15,8 +15,8 @@ from datetime import datetime
 
 from PyQt6.QtCore import pyqtSignal, QProcess, Qt, QTimer
 from PyQt6.QtGui import QGuiApplication
-from PyQt6.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
-    QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QBoxLayout, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+    QPushButton, QVBoxLayout, QWidget)
 
 from nexus import launchtiles
 
@@ -53,6 +53,11 @@ def saved_text(counts: dict | None) -> str:
         return "Saved · no game follows it yet"
     return f"Saved · reaches {n} game{'s' * (n != 1)} at {'their' if n != 1 else 'its'} " \
            "next launch"
+
+
+def steam_count_text(counts: dict | None) -> str:
+    n = int((counts or {}).get('steam') or 0)
+    return f"Steam games: {n} follow" if n else "Steam games: none follow yet"
 
 
 def counts_text(counts: dict | None) -> str:
@@ -117,6 +122,280 @@ def _gen_text(gen: str | None) -> str:
     return dict(GPU_GENS).get(gen or '', "unknown")
 
 
+# ---- Steam games (w-242) ------------------------------------------------------------
+
+STEAM_STATE_TEXT = {
+    'on': "On: Steam starts it with the base profile",
+    'pending-on': "Waiting for Steam to close, then it turns on",
+    'pending-off': "Waiting for Steam to close, then it turns off",
+    'hand-edited': "You edited the Steam line yourself, so Nexus left it alone",
+    'off': "Off: Steam starts it with its own options"}
+STEAM_FLUSH_TITLE = "Write Steam launch options"
+
+
+def _upfirst(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def steam_row_model(info: dict) -> dict:
+    """--steam-base-status APPID --json as the game page's row: {switch (show
+    it), on, status, reason, suggestion, line, left_out}. A game the base
+    can't go to shows its reason and no switch; one that already follows
+    keeps the switch so it can be turned off."""
+    el = info.get('eligible') or {}
+    follow = bool(info.get('follow'))
+    st = info.get('state') or 'off'
+    refused = not el.get('ok', True) and not follow
+    left = [str(x).split(':', 1)[-1] for x in info.get('skipped') or []]
+    return {'switch': not refused, 'on': follow and st != 'pending-off',
+            'status': '' if refused else STEAM_STATE_TEXT.get(st, ''),
+            'reason': (_upfirst((el.get('text') or '').strip()) if refused else ''),
+            'suggestion': (el.get('suggestion') or '') if refused else '',
+            'line': (info.get('line') or '') if follow else '',
+            'left_out': left if follow else []}
+
+
+def steam_toggle_jobs(appid: str, on: bool, steam_up: bool) -> list[tuple[list, str, bool]]:
+    """What the switch sends: the change (the CLI records it as pending while
+    Steam runs), then, with Steam up, the write behind the Steam gate so it
+    goes out by itself when Steam closes."""
+    jobs = [(['--steam-base', str(appid), 'on' if on else 'off'],
+             "Base profile for Steam" if on else "Taking the base profile off Steam", False)]
+    if steam_up:
+        jobs.append((['--steam-base-flush'], STEAM_FLUSH_TITLE, True))
+    return jobs
+
+
+def steam_chooser_rows(games: list[dict]) -> list[tuple]:
+    """TickList rows for --steam-base-status all: games the base can go to
+    (or already follows), ticked when they follow or have no Steam options of
+    their own; a game with its own says its line wins."""
+    rows = []
+    for g in games:
+        follow = bool(g.get('follow')) and g.get('state') != 'pending-off'
+        if not follow and not (g.get('eligible') or {}).get('ok'):
+            continue
+        text = g['name'] + ("  ·  Your Steam options win" if g.get('own') and not follow else '')
+        pend_off = g.get('state') == 'pending-off'          # the user's own pending off stays
+        rows.append((str(g['appid']), text, follow or (not g.get('own') and not pend_off), ''))
+    return rows
+
+
+def steam_chooser_args(games: list[dict], ticked) -> list[tuple[list, str]]:
+    """One on and one off for what changed, as the CLI takes them."""
+    ticked = set(ticked)
+    now = {str(g['appid']) for g in games
+           if g.get('follow') and g.get('state') != 'pending-off'}
+    out = []
+    for ids, word in ((sorted(ticked - now, key=int), 'on'), (sorted(now - ticked, key=int), 'off')):
+        if ids:
+            out.append((['--steam-base', ','.join(ids), word],
+                        f"Steam games {'follow' if word == 'on' else 'stop following'} "
+                        "the base profile"))
+    return out
+
+
+class SteamBaseRow(QWidget):
+    """The game page's "Use my base profile" row for an installed Steam game:
+    a switch, what state it is in, and the line Steam starts it with. A game
+    the base can't go to shows why (and the Proton GE suggestion for
+    anti-cheat) instead of the switch. Hidden until the CLI has answered, and
+    wherever there is no launch_profiles (the Windows edition)."""
+    job = pyqtSignal(list, str, bool)          # args, title, needs Steam closed
+    changed = pyqtSignal()                      # shown or hidden
+
+    def __init__(self):
+        super().__init__()
+        self.appid = ''
+        self.model: dict = {}
+        self._loading = False
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(SP['1_5'])
+        top = QHBoxLayout()
+        texts = QVBoxLayout()
+        texts.setSpacing(SP['0_5'])
+        texts.addWidget(_text("Use my base profile", "RowTitle", wrap=True))
+        self.status = _text("", "Muted", wrap=True)
+        texts.addWidget(self.status)
+        top.addLayout(texts, 1)
+        self.switch = Switch("Use my base profile")
+        self.switch.toggled.connect(self._toggled)
+        top.addWidget(self.switch, 0, Qt.AlignmentFlag.AlignTop)
+        lay.addLayout(top)
+        self.reason = _text("", "LaunchHint", wrap=True)
+        lay.addWidget(self.reason)
+        self.suggestion = _text("", "LaunchHint", wrap=True)
+        lay.addWidget(self.suggestion)
+        self.left_out = _text("", "LaunchHint", wrap=True)
+        lay.addWidget(self.left_out)
+        self.line_box = QWidget()
+        ll = QVBoxLayout(self.line_box)
+        ll.setContentsMargins(0, 0, 0, 0)
+        ll.setSpacing(SP['1_5'])
+        ll.addWidget(_text("Steam starts it with", "StatLabel"))
+        row = QHBoxLayout()
+        self.line = QLineEdit()
+        self.line.setReadOnly(True)
+        row.addWidget(self.line, 1)
+        self.btn_copy = QPushButton("Copy")
+        self.btn_copy.setToolTip("Copy the options the game starts with")
+        self.btn_copy.clicked.connect(lambda: QGuiApplication.clipboard().setText(
+            self.line.text()))
+        row.addWidget(self.btn_copy)
+        ll.addLayout(row)
+        lay.addWidget(self.line_box)
+        self.clear()
+
+    def clear(self):
+        self.appid, self.model = '', {}
+        self.switch.setEnabled(True)
+        was = not self.isHidden()
+        self.setVisible(False)
+        if was:
+            self.changed.emit()
+
+    def load(self, appid):
+        """Ask the CLI about this game (never cached: a change is on disk)."""
+        self.clear()
+        self.appid = str(appid)
+        self.refresh()
+
+    def refresh(self):
+        if not self.appid:
+            return
+        want = self.appid
+        cli_json(['--steam-base-status', want, '--json'],
+                 lambda info, _err, w=want: self._got(w, info), 60000, ttl=0)
+
+    def _got(self, appid, info):
+        if appid != self.appid or not isinstance(info, dict):
+            return
+        try:
+            self.fill(info)
+        except RuntimeError:                   # the page went away
+            pass
+
+    def fill(self, info: dict):
+        m = self.model = steam_row_model(info)
+        self._loading = True
+        try:
+            self.switch.setChecked(m['on'])
+        finally:
+            self._loading = False
+        self.switch.setEnabled(True)               # this game's job is over: ask again
+        self.switch.setVisible(m['switch'])
+        for lab, text in ((self.status, m['status']), (self.reason, m['reason']),
+                          (self.suggestion, m['suggestion']),
+                          (self.left_out, "Left out of the line: " + ", ".join(m['left_out'])
+                           if m['left_out'] else '')):
+            lab.setText(text)
+            lab.setVisible(bool(text))
+        self.line.setText(m['line'])
+        self.line.setCursorPosition(0)
+        self.line_box.setVisible(bool(m['line']))
+        was = not self.isHidden()
+        self.setVisible(True)
+        if not was:
+            self.changed.emit()
+
+    def summary(self) -> str:
+        return "Base profile" if self.model.get('on') else ''
+
+    def _toggled(self, on: bool):
+        if self._loading or not self.appid:
+            return
+        self.switch.setEnabled(False)       # one change at a time: fill() lets go when it is read
+        self.status.setText(STEAM_STATE_TEXT['pending-on' if on else 'pending-off']
+                            if steam_running() else "Saving…")
+        for args, title, steam in steam_toggle_jobs(self.appid, on, steam_running()):
+            self.job.emit(args, title, steam)
+
+
+class SteamChooser(QWidget):
+    """"Choose Steam games…": a page in place inside the base profile page,
+    a tick per Steam game the base can go to. Save sends one on and one off."""
+    back = pyqtSignal()
+    save = pyqtSignal(list)                    # [(args, title)]: one CLI job each
+
+    def __init__(self):
+        super().__init__()
+        self.games: list[dict] = []
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(SP['3'])
+        self.btn_back = QPushButton("‹ Base profile")
+        self.btn_back.setObjectName("Ghost")
+        self.btn_back.clicked.connect(self.back)
+        head = QHBoxLayout()
+        head.addWidget(self.btn_back)
+        head.addStretch(1)
+        lay.addLayout(head)
+        lay.addWidget(_text("Steam games that follow the base profile", "CategoryTitle",
+                            wrap=True))
+        lay.addWidget(_text("Steam starts a ticked game with the base profile's options. A "
+                            "game with Steam options of its own keeps them, and your line "
+                            "wins where they overlap. Steam's Proton choice is left alone.",
+                            "Muted", wrap=True))
+        self.note = _text("Looking at your Steam library…", "LaunchHint", wrap=True)
+        lay.addWidget(self.note)
+        self.ticks = TickList("All Steam games")
+        self.ticks.FOLD_AT = 10 ** 6            # a long list scrolls with the page
+        self.ticks.changed.connect(self._sync)
+        lay.addWidget(self.ticks)
+        bar = QHBoxLayout()
+        self.btn_save = QPushButton("Save")
+        self.btn_save.setObjectName("LaunchStrong")
+        self.btn_save.clicked.connect(self._save)
+        bar.addWidget(self.btn_save)
+        self.btn_cancel = QPushButton("Cancel")
+        self.btn_cancel.setObjectName("Ghost")
+        self.btn_cancel.clicked.connect(self.back)
+        bar.addWidget(self.btn_cancel)
+        bar.addStretch(1)
+        lay.addLayout(bar)
+        lay.addStretch(1)
+        self.btn_save.setEnabled(False)
+
+    def open(self):
+        self.games = []
+        self.ticks.set_rows([])
+        self.btn_save.setEnabled(False)
+        self.note.setText("Looking at your Steam library…")
+        self.note.setVisible(True)
+        cli_json(['--steam-base-status', 'all', '--json'], self._got, 120000, ttl=0)
+
+    def _got(self, data, err):
+        if not isinstance(data, dict):
+            self.note.setText(f"Couldn't read your Steam library: {err or 'no answer'}")
+            return
+        self.set_games(data.get('games') or [])
+
+    def set_games(self, games: list[dict]):
+        self.games = games
+        rows = steam_chooser_rows(games)
+        self.ticks.set_rows(rows)
+        self.note.setText('' if rows else "No installed Steam game can follow the base "
+                                          "profile yet.")
+        self.note.setVisible(not rows)
+        self._sync()
+
+    def _sync(self):
+        n = sum(len(args[1].split(',')) for args, _t in
+                steam_chooser_args(self.games, self.ticks.ticked()))
+        self.btn_save.setText(f"Save · {n} change{'s' * (n != 1)}" if n else "Save")
+        self.btn_save.setEnabled(n > 0)
+
+    def _save(self):
+        jobs = steam_chooser_args(self.games, self.ticks.ticked())
+        if jobs:
+            self.save.emit(jobs)
+        self.back.emit()
+
+    def default_focus(self) -> QWidget:
+        return self.btn_back
+
+
 # ---- the page ---------------------------------------------------------------------
 
 def _card() -> tuple[QFrame, QVBoxLayout]:
@@ -161,7 +440,11 @@ class BaseProfilePage(QWidget):
         self._stuck.setSingleShot(True)
         self._stuck.setInterval(STUCK_MS)
         self._stuck.timeout.connect(self._unstick)
-        outer = QVBoxLayout(self)
+        root = QVBoxLayout(self)                 # the page, or the Steam chooser in its place
+        root.setContentsMargins(0, 0, 0, 0)
+        self.main = QWidget()
+        root.addWidget(self.main)
+        outer = QVBoxLayout(self.main)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(SP['3'])
 
@@ -221,6 +504,11 @@ class BaseProfilePage(QWidget):
         self.cols.addWidget(self.side, 0, Qt.AlignmentFlag.AlignTop)
         outer.addLayout(self.cols)
         outer.addStretch(1)
+        self.chooser = SteamChooser()
+        self.chooser.back.connect(self.close_chooser)
+        self.chooser.save.connect(self._send_steam)
+        root.addWidget(self.chooser)
+        self.chooser.setVisible(False)
         self._narrow = False
         if load:
             self.load()
@@ -329,6 +617,17 @@ class BaseProfilePage(QWidget):
         cl.addStretch(1)
         self.n_follow, self.n_own, self.n_plain = stats
         lay.addWidget(self.counts_box)
+        steam = QHBoxLayout()
+        self.steam_line = _text("", "LaunchState", wrap=True)
+        steam.addWidget(self.steam_line, 1)
+        self.btn_choose = QPushButton("Choose Steam games…")
+        self.btn_choose.setObjectName("Ghost")
+        self.btn_choose.clicked.connect(self.open_chooser)
+        steam.addWidget(self.btn_choose, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.steam_box = QWidget()
+        self.steam_box.setLayout(steam)
+        steam.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.steam_box)
         row = QHBoxLayout()
         self.btn_apply_all = QPushButton("Apply base to all games…")
         self.btn_apply_all.setObjectName("LaunchOutline")
@@ -393,6 +692,7 @@ class BaseProfilePage(QWidget):
         for lab, key in ((self.n_follow, 'follow'), (self.n_own, 'own_changes'),
                          (self.n_plain, 'not_following')):
             lab.setText(str(int(c.get(key) or 0)))
+        self.steam_line.setText(steam_count_text(c))
         self.counts_box.setAccessibleName(counts_text(c))
         self.counts_box.setToolTip(counts_text(c))
 
@@ -596,6 +896,35 @@ class BaseProfilePage(QWidget):
     def _copy(self, text: str):
         QGuiApplication.clipboard().setText(text)
 
+    # ---- Steam games (w-242) ----
+    def open_chooser(self):
+        self.main.setVisible(False)
+        self.chooser.setVisible(True)
+        self.chooser.open()
+        self.chooser.btn_back.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def close_chooser(self):
+        if not self.chooser.isVisible():
+            return
+        self.chooser.setVisible(False)
+        self.main.setVisible(True)
+        self.btn_choose.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def back_sub(self) -> bool:
+        """B / Escape: the chooser closes before the page does."""
+        if self.chooser.isVisible():
+            self.close_chooser()
+            return True
+        return False
+
+    def _send_steam(self, jobs: list):
+        """The chooser's save: the changes (the CLI records them as pending
+        while Steam runs), then one write behind the Steam gate."""
+        for args, title in jobs:
+            self._send(args, title)
+        if steam_running():           # not owned: it may wait all Steam session
+            self.request.emit(['--steam-base-flush'], STEAM_FLUSH_TITLE, True, 'task')
+
     def _copy_install(self, pkg: str, button: QPushButton):
         QGuiApplication.clipboard().setText(install_command(pkg))
         button.setText("Copied")
@@ -614,7 +943,7 @@ class BaseProfilePage(QWidget):
 
     # ---- focus and layout ----
     def default_focus(self) -> QWidget:
-        return self.crumb
+        return self.chooser.default_focus() if self.chooser.isVisible() else self.crumb
 
     def fit(self, width: int):
         """Settings says how wide its column can be: two columns from
@@ -639,4 +968,5 @@ from .launchpages import screen_mode  # noqa: E402
 from .launchpanel import (_kicker, _UPSCALER_TEXT, gpu_text, LaunchPanel,  # noqa: E402
     pc_line, perf_of)  # noqa: F401  (pc_line: the strip's words, tested from here)
 from .settings import Switch  # noqa: E402
-from .widgets import ask, clear_layout, NoWheelCombo  # noqa: E402
+from .config import steam_running  # noqa: E402
+from .widgets import ask, clear_layout, NoWheelCombo, TickList  # noqa: E402

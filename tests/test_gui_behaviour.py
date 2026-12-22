@@ -1739,6 +1739,158 @@ class GamePanel(unittest.TestCase):
         self.assertIn('manage', self.visible_tabs())
 
 
+STEAM_OK = {'ok': True, 'reason': None, 'text': '', 'suggestion': None}
+
+
+def steam_info(**kw):
+    return {'appid': '77', 'name': 'S', 'follow': False, 'state': 'off', 'pending': False,
+            'steam_running': False, 'skipped': [], 'line': '', 'eligible': STEAM_OK, **kw}
+
+
+@unittest.skipIf(nx is None, "PyQt6 not available")
+class SteamBaseRow(unittest.TestCase):
+    """w-242: a Steam game's "Use my base profile" row on its game page."""
+    GAME = {'slug': 'steam-77', 'display_name': 'S', 'source': 'steam', 'appid': 77,
+            'installed': True}
+
+    def setUp(self):
+        saved = dict(nx.Disclosure.OPEN)
+        self.addCleanup(lambda: (nx.Disclosure.OPEN.clear(), nx.Disclosure.OPEN.update(saved)))
+        self.asked = []
+        p = patch_gui('cli_json', lambda args, cb, *a, **k: self.asked.append((args, cb)))
+        p.start()
+        self.addCleanup(p.stop)
+        self.p = nx.DetailsPanel()
+        self.p.resize(400, 900)
+        self.p.show()
+        self.addCleanup(self.p.deleteLater)
+        self.sent = []
+        self.p.request.connect(lambda args, title, steam, kind: self.sent.append((args, steam)))
+
+    def show(self, info=None, game=None):
+        self.p.show_games([dict(self.GAME, **(game or {}))])
+        self.answer(info)
+
+    def answer(self, info):
+        if info is not None:
+            for args, cb in self.asked:
+                if args[:1] == ['--steam-base-status']:
+                    cb(info, '')
+        self.p.sec_launch.set_open(True, remember=False)
+
+    @linux_features
+    def test_row_asks_the_cli_and_shows_the_switch(self):
+        self.show(steam_info(follow=True, state='on', line='A=1 %command%'))
+        self.assertIn((['--steam-base-status', '77', '--json']),
+                      [a for a, _cb in self.asked])
+        row = self.p.steam_base
+        self.assertFalse(row.isHidden())
+        self.assertTrue(row.switch.isChecked())
+        self.assertFalse(self.p.sec_launch.isHidden())       # Launch shows for the row alone
+        self.assertEqual(row.line.text(), 'A=1 %command%')
+        self.assertEqual(self.p.sec_launch.summary.text(), "Base profile")
+
+    @linux_features
+    def test_switch_pending_while_steam_runs(self):
+        from nexus.gui import baseprofile as bpm
+        self.show(steam_info())
+        row = self.p.steam_base
+        with mock.patch.object(bpm, 'steam_running', lambda: True):
+            row.switch.setChecked(True)
+        self.assertEqual(self.sent, [(['--steam-base', '77', 'on'], False),
+                                     (['--steam-base-flush'], True)])    # waits on the gate
+        self.assertIn("Waiting for Steam to close", row.status.text())
+        self.assertFalse(row.switch.isEnabled())            # on/off/on can't pile up
+        row.switch.click()                                  # a disabled switch ignores it
+        self.assertEqual(len(self.sent), 2)
+        # The CLI records it as pending; the page reads it again after the job.
+        row.refresh()
+        row._got('77', steam_info(follow=True, state='pending-on', steam_running=True))
+        self.assertTrue(row.switch.isChecked())
+        self.assertTrue(row.switch.isEnabled())             # read again: free to change
+        self.assertIn("Waiting for Steam to close", row.status.text())
+
+    @linux_features
+    def test_switch_written_at_once_with_steam_closed(self):
+        from nexus.gui import baseprofile as bpm
+        self.show(steam_info(follow=True, state='on'))
+        with mock.patch.object(bpm, 'steam_running', lambda: False):
+            self.p.steam_base.switch.setChecked(False)
+        self.assertEqual(self.sent, [(['--steam-base', '77', 'off'], False)])
+
+    @linux_features
+    def test_filling_sends_nothing(self):
+        self.show(steam_info(follow=True, state='on'))
+        self.p.steam_base.fill(steam_info())
+        self.assertEqual(self.sent, [])
+
+    @linux_features
+    def test_skipped_game_shows_reason_not_switch(self):
+        el = {'ok': False, 'reason': 'anticheat', 'suggestion': 'Switch it to GE-Proton10-1',
+              'text': 'uses EasyAntiCheat: Nexus leaves it alone'}
+        self.show(steam_info(eligible=el))
+        row = self.p.steam_base
+        self.assertFalse(row.isHidden())
+        self.assertTrue(row.switch.isHidden())
+        self.assertIn("EasyAntiCheat", row.reason.text())
+        self.assertIn("GE-Proton10-1", row.suggestion.text())
+        self.assertTrue(row.line_box.isHidden())
+        self.assertFalse(self.p.sec_launch.isHidden())
+        self.show(steam_info(eligible={'ok': False, 'reason': 'native',
+                                       'text': 'is a native Linux game', 'suggestion': None}))
+        self.assertIn("native Linux game", row.reason.text())
+        self.assertTrue(row.suggestion.isHidden())
+
+    @linux_features
+    def test_not_for_other_pages(self):
+        self.p.show_games([{'slug': 'r', 'display_name': 'R', 'source': 'nexus',
+                            'launcher': '/r', 'installed': True}])
+        self.assertTrue(self.p.steam_base.isHidden())
+        self.assertFalse([a for a, _cb in self.asked if a[:1] == ['--steam-base-status']])
+        self.p.show_games([dict(self.GAME, slug='steam-78', appid=78, installed=False)])
+        self.assertTrue(self.p.steam_base.isHidden())
+
+    def test_windows_shows_nothing(self):
+        from nexus import features
+        with mock.patch.object(features, 'FEATURES', features.WINDOWS):
+            self.show(steam_info(follow=True, state='on'))
+        self.assertTrue(self.p.steam_base.isHidden())
+        self.assertFalse([a for a, _cb in self.asked if a[:1] == ['--steam-base-status']])
+
+    @linux_features
+    def test_pad_reaches_switch(self):
+        from nexus.gui.input import SpatialNav
+        from PyQt6.QtTest import QTest
+        self.show(steam_info())
+        self.p.show_tab('manage')
+        QApplication.processEvents()
+        sw = self.p.steam_base.switch
+        self.assertTrue(sw.isVisibleTo(self.p))
+        self.assertTrue(sw.focusPolicy() & Qt.FocusPolicy.TabFocus)
+        self.p.nav_scope = lambda: self.p              # the panel stands in for the window
+        self.p.default_focus = lambda: None
+        nav = SpatialNav(self.p)
+        QApplication.instance().installEventFilter(nav)
+        self.addCleanup(QApplication.instance().removeEventFilter, nav)
+        self.p.activateWindow()
+        seen = set()
+        todo = [w for w in self.p.sec_launch.findChildren(QWidget)
+                if w.isVisible() and w.isEnabled() and w.focusPolicy() & Qt.FocusPolicy.TabFocus
+                and w is not sw][:1]                 # the section's header: the way in
+        while todo:
+            w = todo.pop()
+            if w in seen:
+                continue
+            seen.add(w)
+            for key in (Qt.Key.Key_Down, Qt.Key.Key_Up, Qt.Key.Key_Right, Qt.Key.Key_Left):
+                w.setFocus()
+                QTest.keyClick(w, key)
+                f = QApplication.focusWidget()
+                if f is not None and self.p.isAncestorOf(f):
+                    todo.append(f)
+        self.assertIn(sw, seen)
+
+
 @unittest.skipIf(nx is None, "PyQt6 not available")
 class MenuShape(unittest.TestCase):
     """The game menu: everyday actions at the top, the rest in a few named

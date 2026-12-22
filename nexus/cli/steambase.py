@@ -486,7 +486,10 @@ def _ge_suggestion() -> str:
             "Compatibility")
 
 
-def eligibility(appid) -> dict:
+_LOOKUP = object()
+
+
+def eligibility(appid, app=_LOOKUP, mapping=None) -> dict:
     """Whether a Steam game may follow the base profile: {ok, reason, text,
     suggestion}. reason: None, 'shortcut', 'tool', 'not-installed', 'native'
     (no Proton prefix, no per-game Proton in Steam (the global default
@@ -502,12 +505,14 @@ def eligibility(appid) -> dict:
     aid = int(appid)
     if aid >= SHORTCUT_MIN:
         return no('shortcut', "is a Nexus shortcut, use its own launch settings")
-    app = steamlib.installed_app(Path(STEAM_ROOT), aid)
+    if app is _LOOKUP:
+        app = steamlib.installed_app(Path(STEAM_ROOT), aid)
     if steamlib.is_tool(aid, (app or {}).get('name') or _manifest_name(aid) or ''):
         return no('tool', "is a Steam tool, not a game")
     if app is None:
         return no('not-installed', "isn't installed in Steam")
-    mapped = (_read_compat_mapping().get(str(aid)) or '').strip()
+    mapped = ((_read_compat_mapping() if mapping is None else mapping).get(str(aid))
+              or '').strip()
     if not mapped and not Path(app['compatdata']).is_dir():
         if _linux_build(app.get('install_dir')):
             return no('native', "is a native Linux game: the base profile is for games that "
@@ -842,6 +847,35 @@ def status(appid=None) -> dict:
             'eligible': el}
 
 
+def status_all() -> dict:
+    """--steam-base-status all: status(None) plus games: [{appid, name,
+    follow, state, own, eligible}] for every installed Steam game, by name.
+    own = it has Steam launch options of its own (the user's line wins).
+    One read of localconfig.vdf, no per-game parse; eligible is
+    eligibility() (not the 'no-block' check, which needs that parse)."""
+    from nexus import steamlib
+    out = status(None)
+    acc = _account()
+    raws: dict = {}
+    if acc:
+        try:
+            raws = launch_options_containing(localconfig_path(acc), '')
+        except LocalConfigError:
+            raws = {}
+    games = []
+    mapping = _read_compat_mapping()
+    for a in steamlib.installed_apps(Path(STEAM_ROOT)):
+        aid = str(a['appid'])
+        e = out['apps'].get(aid) or {}
+        prof = user_profile(raws.get(aid))
+        games.append({'appid': aid, 'name': a['name'], 'follow': bool(e.get('follow')),
+                      'state': e.get('state') or 'off',
+                      'own': bool(prof['env'] or prof['wrappers'] or prof['args']),
+                      'eligible': eligibility(aid, a, mapping)})
+    out['games'] = games
+    return out
+
+
 def _scan() -> tuple[list[dict], list[tuple[str, str]]]:
     """(hooked_apps(), [(account, why)] for each account whose
     localconfig.vdf Nexus can't read: hooks in it can't be seen)."""
@@ -946,6 +980,10 @@ def cmd_steam_base(appids: str, value: str, force: bool = False) -> None:
 
 
 def cmd_steam_base_status(appid: str | None, as_json: bool = False) -> None:
+    if appid and appid.strip().lower() == 'all':
+        info = status_all()
+        print(json.dumps(info))
+        return
     if appid and not _is_id(appid.strip()):
         print("--steam-base-status takes a Steam appid.", file=sys.stderr)
         sys.exit(2)

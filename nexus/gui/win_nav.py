@@ -342,6 +342,9 @@ class NavigationMixin:
         if in_details and self.details.back_sub():     # a Launch sub-page closes first
             self.sounds.play('back')
             return
+        if self.current() == self.SETTINGS and self.SETTINGS not in self._lazy and self.settings.back_sub():
+            self.sounds.play('back')          # the Steam chooser on the base page
+            return
         if self._theatre:
             if self.theatre.back():           # F11 or the quick menu leave Theatre, not B
                 self.sounds.play('back')      # only when B closed something

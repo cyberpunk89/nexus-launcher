@@ -1435,6 +1435,12 @@ class DetailsPanel(QFrame):
         self.perf.copy_wanted.connect(self._copy)
         lay.addWidget(self.perf)
 
+        # A Steam game can follow the base profile (w-242): the switch, or why not.
+        self.steam_base = SteamBaseRow()
+        self.steam_base.job.connect(lambda args, title, steam: self._emit(args, title, steam))
+        self.steam_base.changed.connect(self._sync_launch_section)
+        lay.addWidget(self.steam_base)
+
         # Suggested fixes: recipes for this GPU and game (Add applies one now;
         # for Steam/Heroic games, Copy for their own launch options).
         self.sugg_box = QWidget()
@@ -1722,6 +1728,11 @@ class DetailsPanel(QFrame):
         self.tune_pg_row.setVisible(False)
         self.sec_launch.setVisible(self._launch_full)
         self.ac_notice.setVisible(False)
+        self.steam_base.clear()
+        g = self.game or {}
+        if g.get('source') == 'steam' and is_installed(g) and has('launch_profiles') \
+                and g.get('appid') is not None:
+            self.steam_base.load(g['appid'])
         self._store, self._tips = {}, {}
         self._fill_overview()
         self._sync_tabs()
@@ -1808,12 +1819,22 @@ class DetailsPanel(QFrame):
         sugg = has('proton') and bool(recipes)
         self.sugg_box.setVisible(sugg)
         if not self._launch_full:            # Steam/Heroic: advice only, when there is some
-            self.sec_launch.setVisible(sugg or show_pg)
-            self.sec_launch.set_summary(
-                f"{len(recipes)} suggestion{'s' if len(recipes) != 1 else ''}" if recipes else '')
+            self._sync_launch_section()
         self._fill_overview()
         self._fill_summary(g)
         self._sync_tabs()
+
+    def _sync_launch_section(self):
+        """Steam and Heroic games: Launch shows only while there is something
+        in it (suggestions, protongen's line, the base profile row)."""
+        if self._launch_full or not self.slug:
+            return
+        n = len((self._tips or {}).get('recipes') or [])
+        self.sec_launch.setVisible(not self.sugg_box.isHidden()
+                                   or not self.tune_pg_row.isHidden()
+                                   or not self.steam_base.isHidden())
+        self.sec_launch.set_summary(f"{n} suggestion{'s' if n != 1 else ''}" if n
+                                    else self.steam_base.summary())
 
     def _save_notes(self):
         if self._notes_for:
@@ -1964,7 +1985,8 @@ class DetailsPanel(QFrame):
             sec.setVisible(not external)
         if self._launch_full:
             self.sec_launch.setVisible(True)
-        elif not self.slug or self.sugg_box.isHidden() and self.tune_pg_row.isHidden():
+        elif not self.slug or (self.sugg_box.isHidden() and self.tune_pg_row.isHidden()
+                               and self.steam_base.isHidden()):
             self.sec_launch.setVisible(False)
         if external:
             self.confirm.setVisible(False)
@@ -2500,6 +2522,7 @@ from .gameinfo import (anticheat_warning, dlc_left_out_line, dlc_summary, dlc_wa
     is_installed, play_enabled, play_label, SOURCE_LABEL)  # noqa: E402
 from .input import focus_and_reveal  # noqa: E402
 from .jobs import cli_json, in_thread  # noqa: E402
+from .baseprofile import SteamBaseRow  # noqa: E402
 from .launchpanel import LaunchPanel  # noqa: E402
 from .overview import (_FACTS, credits_text, game_facts, overview_facts, overview_model,
     studio_credits,

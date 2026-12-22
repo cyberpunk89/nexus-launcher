@@ -925,6 +925,7 @@ class LibraryMixin:
             if not self._steam_resumed and not cached:
                 self._steam_resumed = True
                 self._resume_steam_pending()
+                self._resume_steam_base()
         self._sync_system()
         if same:
             self._sync_live()
