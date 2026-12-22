@@ -47,7 +47,8 @@ def panel_info(data: dict) -> dict:
 
 
 def saved_text(counts: dict | None) -> str:
-    n = int((counts or {}).get('follow') or 0)
+    c = counts or {}
+    n = int(c.get('reach', c.get('follow')) or 0)          # reach: Steam games too (w-240)
     if not n:
         return "Saved · no game follows it yet"
     return f"Saved · reaches {n} game{'s' * (n != 1)} at {'their' if n != 1 else 'its'} " \

@@ -295,6 +295,42 @@ def write_app_file(appid, raw: str | None) -> dict:
     return {'rev': rev, 'skipped': skipped}
 
 
+def follower_count() -> int:
+    """Steam games that follow the base (on, or waiting for Steam to close)."""
+    return sum(1 for e in load_state()['apps'].values()
+               if e.get('follow') and e.get('state') in ('on', 'pending-on'))
+
+
+def regen_all() -> int:
+    """After a base edit: regenerate every Steam follower's <appid>.sh from
+    its current Steam line. Reads localconfig.vdf, never writes Steam files.
+    How many files were written."""
+    from nexus import features
+    if not features.has('launch_profiles'):
+        return 0
+    state = load_state()
+    todo = {a: e for a, e in state['apps'].items()
+            if e.get('follow') and e.get('state') in ('on', 'pending-on')}
+    if not todo:
+        return 0
+    n = 0
+    for aid, e in todo.items():
+        try:
+            raw = launch_options_raw(localconfig_path(e['account']), aid)[0]
+        except (LocalConfigError, OSError, KeyError):
+            raw = e.get('orig')                  # unreadable now: the line we recorded
+        try:
+            e.update(write_app_file(aid, raw))
+        except OSError:
+            continue
+        n += 1
+    try:
+        _save_state(state)
+    except OSError:
+        pass                                      # the files are right; rev shows next time
+    return n
+
+
 def drop_app_file(appid) -> None:
     try:
         app_file(appid).unlink()

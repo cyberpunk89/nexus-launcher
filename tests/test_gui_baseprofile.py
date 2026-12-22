@@ -62,6 +62,10 @@ class Pure(unittest.TestCase):
             (['--base-edit', '--try-env', 'PROTON_NO_NTSYNC=1'], lpanel.BASE_TITLE, False)])
         self.assertEqual(lpanel.base_ops(info, {}), [])
 
+    def test_saved_text_counts_steam(self):
+        """w-240: Steam games that follow the base count in the reach."""
+        self.assertIn("reaches 43 games", bp.saved_text({'follow': 41, 'steam': 2, 'reach': 43}))
+
     def test_saved_text(self):
         self.assertEqual(bp.saved_text({'follow': 41}),
                          "Saved · reaches 41 games at their next launch")

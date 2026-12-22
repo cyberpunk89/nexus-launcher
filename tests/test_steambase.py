@@ -591,3 +591,50 @@ class Cli(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class Regen(unittest.TestCase):
+    """w-240: a base edit reaches Steam followers through their <appid>.sh only."""
+    ACCOUNTS, setUp, lc, raw, cli, hook = (Cli.ACCOUNTS, Cli.setUp, Cli.lc, Cli.raw, Cli.cli,
+                                           Cli.hook)
+
+    def test_base_edit_rewrites_sh_not_localconfig(self):
+        self.assertEqual(self.cli('--steam-base', POE2, 'on')[0], 0)
+        lc, mtime = self.lc().read_bytes(), self.lc().stat().st_mtime_ns
+        sh = self.data / 'steam-hook' / f'{POE2}.sh'
+        new = {'version': 1, 'rev': 5, 'profile': {
+            'env': [['DXVK_FRAME_RATE', '60']], 'wrappers': [], 'args': [], 'proton': None}}
+        with patch_cli('load_base', lambda: new):
+            self.assertEqual(steambase.regen_all(), 1)
+        self.assertIn('DXVK_FRAME_RATE=60', sh.read_text())
+        self.assertEqual((self.lc().read_bytes(), self.lc().stat().st_mtime_ns), (lc, mtime))
+        self.assertEqual(steambase.load_state()['apps'][POE2]['rev'], 5)
+
+    def test_regen_skips_off_and_never_writes_steam(self):
+        self.cli('--steam-base', POE2, 'on')
+        self.cli('--steam-base', POE2, 'off')
+        before = self.lc().read_bytes()
+        self.assertEqual(steambase.regen_all(), 0)
+        self.assertFalse((self.data / 'steam-hook' / f'{POE2}.sh').exists())
+        self.assertEqual(self.lc().read_bytes(), before)
+
+    def test_regen_pending_while_steam_runs(self):
+        self.running = True
+        self.cli('--steam-base', POE2, 'on')
+        self.assertEqual(steambase.regen_all(), 1)            # the file matters once written
+
+    def test_counts_include_steam(self):
+        self.cli('--steam-base', f'{POE2},10', 'on')
+        self.assertEqual(steambase.follower_count(), 2)
+        from nexus.cli import launchbase
+        c = launchbase.counts({'games': {}})
+        self.assertEqual((c['follow'], c['steam'], c['reach']), (0, 2, 2))
+
+    def test_save_base_regenerates(self):
+        self.cli('--steam-base', POE2, 'on')
+        with mock.patch.object(steambase, 'regen_all', return_value=1) as regen:
+            from nexus.cli import launchbase
+            with patch_cli('load_base', launchbase.load_base):
+                launchbase.save_base({'env': [['A', '1']], 'wrappers': [], 'args': [],
+                                      'proton': None})
+        regen.assert_called_once()

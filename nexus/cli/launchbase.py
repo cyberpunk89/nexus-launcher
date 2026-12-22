@@ -159,6 +159,11 @@ def save_base(profile: dict | None = None, **meta) -> int:
                     hit = True
             if hit:
                 save_registry(reg)
+            from .steambase import regen_all     # w-240: Steam followers' hook files
+            try:
+                regen_all()
+            except Exception:                    # noqa: BLE001 — never fail a base save
+                pass
         return data['rev']
 
 
@@ -310,9 +315,15 @@ def game_state(entry: dict | None) -> str:
 def counts(reg: dict | None = None) -> dict:
     games = (reg or load_registry())['games'].values()
     fol = [e for e in games if following(e)]
+    from .steambase import follower_count
+    try:
+        steam = follower_count()
+    except Exception:                            # noqa: BLE001 — a count, never fatal
+        steam = 0
     return {'follow': len(fol),
             'own_changes': sum(1 for e in fol if count_changes(_changes(e['launch_base']))),
-            'not_following': len(games) - len(fol)}
+            'not_following': len(games) - len(fol),
+            'steam': steam, 'reach': len(fol) + steam}
 
 
 def stale(entry: dict, base: dict | None = None) -> bool:
@@ -489,7 +500,7 @@ def cmd_base_profile(as_json: bool = False) -> None:
 
 
 def _saved(rev: int) -> None:
-    n = counts()['follow']
+    n = counts()['reach']
     print(f"Saved (rev {rev}) · reaches {n} game{'s' * (n != 1)} at their next launch.")
 
 

@@ -269,7 +269,7 @@ class Migrate(BaseCase):
                          {'none': 'plain', 'pin-only': 'plain', 'pg-default': 'follow',
                           'pg-default-edited': 'own', 'tuned': 'own', 'cleared': 'own',
                           'steam-owned': 'plain'})
-        self.assertEqual(self.LB.counts(), {'follow': 1, 'own_changes': 0, 'not_following': 6})
+        self.assertEqual(self.LB.counts(), {'follow': 1, 'own_changes': 0, 'not_following': 6, 'steam': 0, 'reach': 1})
 
 
 class Follow(BaseCase):
@@ -320,7 +320,7 @@ class Follow(BaseCase):
         a = self.reg()['a']
         self.assertEqual((a['launch_base']['env'], a['launch_base']['unset']),
                          ([['PROTON_LOG', '1']], ['mangohud']))
-        self.assertEqual(self.LB.counts(), {'follow': 1, 'own_changes': 1, 'not_following': 1})
+        self.assertEqual(self.LB.counts(), {'follow': 1, 'own_changes': 1, 'not_following': 1, 'steam': 0, 'reach': 1})
 
     def test_keep_try_place_keeps_following(self):
         """--try-place puts a new wrapper where the user chose; the game

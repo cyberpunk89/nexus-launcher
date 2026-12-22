@@ -1602,7 +1602,7 @@ class BaseProfile(unittest.TestCase):
         state.write_text('[global_profile]\nruntime = "GE-Proton10-1"\n'
                          'env = [["PROTON_FSR4_UPGRADE", "1"]]\nwrappers = [["mangohud", ""]]\n')
         info = self.base_json()
-        self.assertEqual(info['counts'], {'follow': 0, 'own_changes': 0, 'not_following': 1})
+        self.assertEqual(info['counts'], {'follow': 0, 'own_changes': 0, 'not_following': 1, 'steam': 0, 'reach': 0})
         self.assertEqual(info['games'], {'test-game': 'plain'})
         self.assertEqual(info['launch_options'], 'PROTON_FSR4_UPGRADE=1 mangohud %command%')
         self.assertEqual((info['rev'], info['new_games'], info['profile']['proton']),
