@@ -548,7 +548,21 @@ def cmd_track_session(slug: str, launcher: str) -> None:
         presence.release(awake)
     played = _record_session(slug, name, started, elapsed)
     backup_saves_after(slug, entry, played)
+    if played:
+        send_store_playtime(entry, started, started + timedelta(seconds=elapsed))
     sys.exit(rc)
+
+
+def send_store_playtime(entry: dict, start: datetime, end: datetime) -> None:
+    """w-261: queue the session for Epic or GOG (when that store's switch
+    is on) and send the queue from a detached `--send-store-playtime`, so
+    the session's end never waits on the network. Never raises."""
+    try:
+        from nexus import storeplaytime
+        if storeplaytime.record(entry, start, end):
+            platform.spawn_detached([*NX.cli_command(), '--send-store-playtime'])
+    except Exception:                       # noqa: BLE001 — never spoils the session end
+        pass
 
 
 def backup_saves_after(slug: str, entry: dict, played: bool) -> None:

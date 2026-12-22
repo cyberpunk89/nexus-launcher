@@ -413,6 +413,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "kill (stop everything running in it)")
     parser.add_argument('--track-session', nargs=2, metavar=('SLUG', 'LAUNCHER'),
                         dest='track_session', help=argparse.SUPPRESS)
+    parser.add_argument('--send-store-playtime', action='store_true', dest='send_store_playtime',
+                        help="Internal: send queued play time to Epic and GOG (the launch "
+                             "tracker starts it after a session; [epic]/[gog] send_playtime)")
     parser.add_argument('--orphans', action='store_true',
                         help='List stray Steam compatdata prefixes (with --json for the GUI)')
     gm = parser.add_argument_group('moving, adding and snapshots')
@@ -865,6 +868,14 @@ def _cmd_restore_saves(args, install_base):
     sys.exit(0)
 
 
+def _cmd_send_store_playtime():
+    """--send-store-playtime (internal, w-261): one flush of the queue."""
+    from nexus import storeplaytime
+    r = storeplaytime.flush()
+    print(f"Sent {r['sent']} session(s); {r['kept']} wait, {r['dropped']} dropped")
+    sys.exit(0)
+
+
 def _cmd_backup_saves(args, install_base):
     """--backup-saves SLUG: a save backup now (w-194), as --uninstall
     --save-backup takes one: where the Ludusavi index says (a Windows or
@@ -1197,6 +1208,7 @@ COMMANDS = (
     ('update_prepare', lambda a, base: cmd_update_prepare()),
     ('update_apply', lambda a, base: cmd_update_apply(a.update_apply)),
     ('track_session', lambda a, base: cmd_track_session(*a.track_session)),
+    ('send_store_playtime', lambda a, base: _cmd_send_store_playtime()),
     ('orphans', _cmd_orphans),
     ('list_protons', lambda a, base: cmd_list_protons(load_config(), as_json=a.json)),
     ('prefix_tool',

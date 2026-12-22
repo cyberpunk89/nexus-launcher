@@ -1868,6 +1868,19 @@ class SettingsPage(QWidget):
         self._field_row(adv, "This PC's name", "How Game-db lists this Nexus on its account "
                         "page.", self.gdb_device, keywords="device hostname game-db",
                         key='device')
+        # Play time back to the stores (w-261): opt-in, one switch each.
+        sec = self._group(cat, 'store_time', "Play time for the stores", 'clock',
+                          "After you play a game installed from Epic or GOG, tell the store "
+                          "how long, so it shows there too.")
+        self.epic_time = Switch()
+        self._row(sec, "Send play time to Epic", "Only for games installed from your Epic "
+                  "account. Sent when you close the game, or later if you're offline.",
+                  self.epic_time, keywords="epic games playtime hours sync",
+                  key='epic_playtime')
+        self.gog_time = Switch()
+        self._row(sec, "Send play time to GOG", "Only for games installed from your GOG "
+                  "account. Sent when you close the game, or later if you're offline.",
+                  self.gog_time, keywords="gog galaxy playtime hours sync", key='gog_playtime')
         sec = self._group(cat, 'sgdb', "SteamGridDB", 'image',
                           "Covers, heroes and logos for every game.")
         self.key = self._secret(QLineEdit())
@@ -2418,7 +2431,7 @@ class SettingsPage(QWidget):
                     self.trash_repack, self.gdb_enabled, self.gdb_games, self.gdb_sessions,
                     self.gdb_other, self.gdb_library, self.fr_enabled, self.al_atl,
                     self.al_fitgirl, self.al_updates, self.al_proton, self.al_free,
-                    self.tor_slow, self.auto_saves]
+                    self.tor_slow, self.auto_saves, self.epic_time, self.gog_time]
         if has('proton'):
             switches.append(self.unpack)
         if has('native_games'):
@@ -3043,6 +3056,8 @@ class SettingsPage(QWidget):
         self.unattended.setChecked(c.get('unattended', True))
         self.trash_repack.setChecked(c.get('trash_repack', False))
         self.auto_saves.setChecked(c.get('auto_save_backup', True))
+        self.epic_time.setChecked(c.get('send_playtime_epic', False))
+        self.gog_time.setChecked(c.get('send_playtime_gog', False))
         if has('proton'):
             self.unpack.setChecked(c.get('install_unpack', 'run') == 'extract')
         if has('native_games'):
@@ -3253,6 +3268,8 @@ class SettingsPage(QWidget):
         put('install', 'trash_repack', self.trash_repack.isChecked(),
             c.get('trash_repack', False))
         put('saves', 'auto_backup', self.auto_saves.isChecked(), c.get('auto_save_backup', True))
+        put('epic', 'send_playtime', self.epic_time.isChecked(), c.get('send_playtime_epic', False))
+        put('gog', 'send_playtime', self.gog_time.isChecked(), c.get('send_playtime_gog', False))
         if has('proton'):
             put('install', 'unpack', 'extract' if self.unpack.isChecked() else 'run',
                 c.get('install_unpack', 'run'))

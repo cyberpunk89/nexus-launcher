@@ -737,6 +737,13 @@ Epic doesn't support it officially.
   server but Epic's own.
 - DLC and mod kits are left out. A game Heroic or the Epic Games Launcher also has shows once,
   as the installed copy; otherwise Epic's own row wins over Heroic's.
+- **Play time back to the store** (off by default): with **Settings → Accounts and keys →
+  Play time for the stores** on (`[epic] send_playtime = true`, `[gog] send_playtime = true`),
+  a session of a game installed from that store is sent to it when you close the game, the
+  way Heroic does: Epic's library service gets the start and end, GOG's gameplay service the
+  start and the minutes. Runs under a minute are not sent. Offline or refused for now, the
+  session waits in `~/.local/share/nexus/store-playtime/queue.json` (0600) and goes with the
+  next one; nothing older than 30 days is sent.
 - **Accounts hub:** **Settings → Accounts and keys** opens on cards, one per account (GOG, Epic
   Games, Steam, Game-db, SteamGridDB) with its logo, a state (Linked, Needs you, Not linked)
   and one action; a card opens that account's own page with the rows above.

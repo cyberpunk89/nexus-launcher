@@ -23,7 +23,8 @@ def load_config() -> dict:
            'friends_enabled': False, 'friends_steamid': None, 'stats_count': None,
            'import_steam_log': True, 'ledger': True, 'prefer_native': True,
            'epic_client_id': None, 'epic_client_secret': None, 'epic_user_agent': None,
-           'epic_label': None, 'auto_save_backup': True}
+           'epic_label': None, 'auto_save_backup': True,
+           'send_playtime_epic': False, 'send_playtime_gog': False}
 
     try:
         import tomllib
@@ -92,6 +93,11 @@ def load_config() -> dict:
         sv = data.get('saves') if isinstance(data.get('saves'), dict) else {}
         # a save backup after each session whose saves changed (w-247)
         cfg['auto_save_backup'] = as_bool(sv.get('auto_backup', True))
+        # Send play time back to the store after a session (w-261): opt-in.
+        for store in ('epic', 'gog'):
+            sec = data.get(store) if isinstance(data.get(store), dict) else {}
+            cfg[f'send_playtime_{store}'] = as_bool(sec.get('send_playtime', False),
+                                                    default=False)
         # [gog] prefer_native: a GOG game with a Linux build installs that one (w-209).
         gg = data.get('gog') if isinstance(data.get('gog'), dict) else {}
         cfg['prefer_native'] = as_bool(gg.get('prefer_native', True))

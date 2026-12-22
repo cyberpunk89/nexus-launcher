@@ -174,16 +174,19 @@ def get(url: str, timeout: float = 20, headers: dict | None = None,
 
 
 def post(url: str, data: bytes, headers: dict | None = None, timeout: float = 15, *,
-         secret: bool = False, limit: int = 1 << 16) -> bytes:
+         secret: bool = False, limit: int = 1 << 16, method: str = 'POST') -> bytes:
     """A small POST (push notifications, token exchanges). https only; the
     headers go to this host alone - a redirect elsewhere drops Authorization
     (see _open). `secret`: the URL or the body carries a token, so errors
     name the host and the status only. A 4xx's NetError keeps up to 4 KB of
-    the reply as `.body`, for the caller to read the store's error code."""
+    the reply as `.body`, for the caller to read the store's error code.
+    `method`: 'PUT' for an upload that replaces (Epic's play time)."""
     import urllib.request
     if not url.startswith('https://'):
         raise NetError(f"refusing non-https URL: {_where(url, secret)}")
-    req = urllib.request.Request(url, data=data, method='POST',
+    if method not in ('POST', 'PUT'):
+        raise ValueError(method)
+    req = urllib.request.Request(url, data=data, method=method,
                                  headers={'User-Agent': UA, **(headers or {})})
     try:
         with _open(req, timeout) as r:

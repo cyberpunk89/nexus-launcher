@@ -1175,7 +1175,8 @@ class Settings(unittest.TestCase):
                        'report_relay' if k == ('report', 'relay') else
                        'import_steam_log' if k == ('history', 'import_steam_log') else
                        'ledger' if k == ('history', 'ledger') else
-                       'auto_save_backup' if k == ('saves', 'auto_backup') else '_'): v
+                       'auto_save_backup' if k == ('saves', 'auto_backup') else
+                       f'send_playtime_{k[0]}' if k[1] == 'send_playtime' else '_'): v
                       for k, v in u.items()}))),
                  patch_gui('load_config', lambda: dict(base)),
                  patch_gui('cli_json', lambda args, cb, *a, **k: answers.append(args))]
@@ -1253,6 +1254,17 @@ class Settings(unittest.TestCase):
         self.assertEqual(saved[-1], {('saves', 'auto_backup'): False})
         page.load()
         self.assertFalse(page.auto_saves.isChecked())
+
+    def test_store_playtime_switches_save(self):
+        """w-261: Accounts › Play time for the stores, off until switched on."""
+        page, saved, _ = self.page({})
+        self.assertFalse(page.epic_time.isChecked() or page.gog_time.isChecked())
+        page.gog_time.toggle()
+        self.assertEqual(saved[-1], {('gog', 'send_playtime'): True})
+        page.epic_time.toggle()
+        self.assertEqual(saved[-1], {('epic', 'send_playtime'): True})
+        page.load()
+        self.assertTrue(page.epic_time.isChecked() and page.gog_time.isChecked())
 
     def test_ledger_switch_saves(self):
         """w-151: on both editions; nothing else wires it, so it must save by itself."""

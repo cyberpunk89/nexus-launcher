@@ -36,6 +36,7 @@ def load_config() -> dict:
            'runner': 'auto', 'repacks': True, 'report_relay': True, 'stats_count': None,
            'queue_reorder': True, 'slow_while_playing': False, 'import_steam_log': True,
            'ledger': True, 'prefer_native': True, 'auto_save_backup': True,
+           'send_playtime_epic': False, 'send_playtime_gog': False,
            'error': None}
     try:
         data = _read_config_toml()
@@ -99,6 +100,9 @@ def load_config() -> dict:
     cfg['ledger'] = hi.get('ledger', True) is not False
     sv = data.get('saves') if isinstance(data.get('saves'), dict) else {}
     cfg['auto_save_backup'] = sv.get('auto_backup', True) is not False     # w-247
+    for store in ('epic', 'gog'):                                          # w-261, opt-in
+        sec = data.get(store) if isinstance(data.get(store), dict) else {}
+        cfg[f'send_playtime_{store}'] = sec.get('send_playtime') is True
     gg = data.get('gog') if isinstance(data.get('gog'), dict) else {}
     cfg['prefer_native'] = as_bool(gg.get('prefer_native', True))     # w-209
     al = data.get('alerts', {}) if isinstance(data.get('alerts'), dict) else {}
