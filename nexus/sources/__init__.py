@@ -77,6 +77,23 @@ class Found:
     extra: dict = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class DlcContent:
+    """One DLC ready to install into its game's folder (w-249), as a store's
+    adapter hands it to cli/storeinstall.py: its own file lists (`game`, and
+    `support` for the install script), `fetch(chunk) -> bytes` for them, and
+    `ref` (with `extra`) what the store needs to fetch it again later (a store
+    app name for Epic; GOG's is the DLC's own id). Nothing signed is kept here."""
+    id: str
+    name: str
+    game: object
+    support: object
+    fetch: object = field(default=None, repr=False)
+    ref: str = ''
+    version: str = ''
+    extra: dict = field(default_factory=dict)       # what the store also needs for `ref` (Epic's namespace)
+
+
 class Source(Protocol):
     name: str
 

@@ -1,6 +1,7 @@
-"""Owned DLC an install leaves out (w-245): the stores' owned_dlc(), the dry-run
-plan, the install's log line, record and registry entry. Read-only: Nexus still
-installs no DLC. Every id and name here is made up."""
+"""Owned DLC (w-245, w-249): the stores' owned_dlc(), the dry-run plan, what an
+install leaves out and says about it (log line, record, registry entry). The
+DLC an install brings is in test_store_dlc_install. Every id and name here is
+made up."""
 
 import tests.sandbox  # noqa: F401  (HOME -> a temp dir; before any nexus import)
 
@@ -97,7 +98,8 @@ class EpicSync(te.Home):
         catalog['itemfoundry'] = {**catalog['itemfoundry'], 'mainGameItem': {'id': 'itemkestrel'}}
         out = account.sync(epic.ADAPTER, te.world(catalog=catalog))
         self.assertEqual(out['dlc'], [{'id': 'itemsoundtrack', 'name': 'Kestrel Run Soundtrack',
-                                       'main': 'itemkestrel'}])      # a mod isn't DLC
+                                       'main': 'itemkestrel', 'app': 'KestrelSoundtrack',
+                                       'ns': 'nskestrel'}])      # a mod isn't DLC; w-249: where it downloads from
         self.assertEqual(account.owned_cache(epic.ADAPTER)['dlc'], out['dlc'])
         self.assertEqual([g['id'] for g in out['games']], ['Kestrel', 'Shipyard'])
 
@@ -190,21 +192,54 @@ class GogContent(tgc.Content):
 
 
 class GogPlan(tgc.CliBase):
-    def test_dry_run_lists_the_owned_dlc_of_the_build(self):
+    def setUp(self):
+        super().setUp()
         build = tgc.fx('build_1000002.json')
         build['products'] = [BASE, {'name': 'Bento Hats', 'productId': '1000003'},
-                             {'name': 'Bento Maps', 'productId': '1000004'}]
+                             {'name': 'Bento Maps', 'productId': '1000004'},
+                             {'name': 'Bento Unlock', 'productId': '1000005'}]
+        build['depots'] += [{'size': 500, 'compressedSize': 300, 'productId': '1000003',
+                             'languages': ['*'], 'manifest': tgc.h(0x20)}]
         self.get.routes[tgc.meta(tgc.h(0x92))] = tgc.z(build)
         path = gog.owned_path()
         data = json.loads(path.read_text())
-        path.write_text(json.dumps({**data, 'owned_ids': ['1000002', '1000003']}))
-        code, out, err = self.run_cli('--store-install', 'gog:1000002', '--dry-run', '--json',
-                                      '--install-dir', str(self.base))
+        path.write_text(json.dumps({**data, 'owned_ids': ['1000002', '1000003', '1000005']}))
+
+    def plan(self, *extra):
+        return self.run_cli('--store-install', 'gog:1000002', '--dry-run', '--json',
+                            '--install-dir', str(self.base), *extra)
+
+    def test_dry_run_lists_the_owned_dlc_with_sizes_and_what_installs(self):
+        code, out, err = self.plan()
         self.assertEqual(code, 0, err)
-        self.assertEqual(json.loads(out)['dlc_left_out'], [{'id': '1000003', 'name': 'Bento Hats'}])
-        code, text, _ = self.run_cli('--store-install', 'gog:1000002', '--dry-run',
+        got = json.loads(out)
+        self.assertEqual(got['dlc'], [
+            {'id': '1000003', 'name': 'Bento Hats', 'size': 500, 'download': 300, 'need': 500,
+             'state': 'ok'},
+            {'id': '1000005', 'name': 'Bento Unlock', 'size': 0, 'download': 0, 'need': 0,
+             'state': 'none'}])                         # Maps isn't owned: not listed
+        self.assertEqual((got['dlc_install'], got['dlc_left_out']), (['1000003'], []))
+        self.assertEqual((got['need'], got['download']), (3022, 1790))     # the game alone
+
+    def test_dlc_none_leaves_out_what_could_have_been_installed(self):
+        code, out, err = self.plan('--dlc', 'none')
+        got = json.loads(out)
+        self.assertEqual((got['dlc_install'], got['dlc_left_out']),
+                         ([], [{'id': '1000003', 'name': 'Bento Hats'}]))
+        code, text, _ = self.run_cli('--store-install', 'gog:1000002', '--dry-run', '--dlc', 'none',
                                      '--install-dir', str(self.base))
         self.assertIn('Owned DLC not installed: Bento Hats', text)
+        code, text, _ = self.run_cli('--store-install', 'gog:1000002', '--dry-run',
+                                     '--install-dir', str(self.base))
+        self.assertIn('DLC installed with it: Bento Hats', text)
+        self.assertNotIn('not installed', text)
+
+    def test_dlc_ids_pick_and_a_bad_list_is_refused(self):
+        got = json.loads(self.plan('--dlc', '1000005')[1])
+        self.assertEqual((got['dlc_install'], got['dlc_left_out']),
+                         ([], [{'id': '1000003', 'name': 'Bento Hats'}]))   # an unlock installs nothing
+        code, out, _ = self.plan('--dlc', 'a b')
+        self.assertEqual((code, json.loads(out)['error']['kind']), (2, 'input'))
 
 
 class Text(unittest.TestCase):
@@ -226,19 +261,21 @@ class Text(unittest.TestCase):
 
 
 class EpicPlan(EpicWorld):
-    def test_dry_run_lists_the_owned_dlc(self):
+    def test_dry_run_says_unknown_for_owned_dlc_epics_asset_list_does_not_have(self):
+        """Not "nothing to install": Nexus can't tell, and the row says why."""
         dlc_cache()
+        self.get.routes[f'{epic.LAUNCHER}/assets/Windows'] = []     # Epic lists no app for them
         code, out, err = self.plan('--json')
         self.assertEqual(code, 0, out + err)
         got = json.loads(out)
-        self.assertEqual(sorted(d['name'] for d in got['dlc_left_out']),
-                         ['Demo Skins', 'Demo Soundtrack'])
-        code, text, _ = self.plan()
-        self.assertIn('Owned DLC not installed: ', text)
+        self.assertEqual(sorted((d['name'], d['state']) for d in got['dlc']),
+                         [('Demo Skins', 'build'), ('Demo Soundtrack', 'build')])
+        self.assertTrue(all('sync Epic again' in d['why'] for d in got['dlc']), got['dlc'])
+        self.assertEqual(got['dlc_install'], [])
 
     def test_no_dlc_is_an_empty_list_and_a_broken_adapter_does_not_stop_the_plan(self):
         code, out, err = self.plan('--json')
-        self.assertEqual((code, json.loads(out)['dlc_left_out']), (0, []), err)
+        self.assertEqual((code, json.loads(out)['dlc']), (0, []), err)
         from unittest import mock
         with mock.patch.object(ec, 'owned_dlc', side_effect=RuntimeError('https://x?token=SECRET')):
             code, out, err = self.plan('--json')
@@ -247,27 +284,22 @@ class EpicPlan(EpicWorld):
 
 
 class EpicInstallDlc(EpicInstallBase):
-    def test_install_logs_records_and_keeps_them_for_the_game_page(self):
-        dlc_cache()
-        code, out, err = self.install()
-        self.assertEqual(code, 0, out + err)
-        self.assertIn('Owned DLC not installed: ', out)
-        self.assertIn('Demo Skins', out)
-        saved = json.loads((self.base / 'demo-game/.nexus/store-manifest.json').read_text())
-        names = sorted(d['name'] for d in saved['dlc_left_out'])
-        self.assertEqual(names, ['Demo Skins', 'Demo Soundtrack'])
-        self.assertEqual(sorted(d['name'] for d in self.entry()['store_dlc_left_out']), names)
-        self.assertEqual(sorted(d['name'] for d in si._load_manifest(
-            self.base / 'demo-game')['dlc_left_out']), names)
-        self.assertIn('"dlc_left_out"', out)                 # the event the Downloads page reads
-        self.assertNotIn('tok', json.dumps(saved).lower().replace('token', ''))
-
     def test_install_without_dlc_adds_nothing(self):
         code, out, err = self.install()
         self.assertEqual(code, 0, out + err)
         self.assertNotIn('DLC', out)
         saved = json.loads((self.base / 'demo-game/.nexus/store-manifest.json').read_text())
-        self.assertNotIn('dlc_left_out', saved)
+        for key in ('dlc_left_out', 'dlc_installed', 'dlc_failed'):
+            self.assertNotIn(key, saved)
+        for key in ('store_dlc_left_out', 'store_dlc', 'store_dlc_failed'):
+            self.assertNotIn(key, self.entry())
+
+    def test_dlc_with_nothing_to_download_is_not_left_out(self):
+        dlc_cache()
+        self.get.routes[f'{epic.LAUNCHER}/assets/Windows'] = []
+        code, out, err = self.install()
+        self.assertEqual(code, 0, out + err)
+        self.assertNotIn('Owned DLC not installed', out)
         self.assertNotIn('store_dlc_left_out', self.entry())
 
 

@@ -160,6 +160,10 @@ class ActionsMixin:
         if args and args[0] == '__action__':
             self.on_game_action(args[1], self.details.game)
             return
+        if args and args[0] == '__dlc__':               # Manage → DLC's Apply (w-249)
+            g = self.details.game or {}
+            self._change_dlc(g, args[1:])
+            return
         if args and args[0] == '__batch__':
             self._batch_action(args[1], list(self.details.games))
             return
@@ -396,6 +400,8 @@ class ActionsMixin:
         elif action == 'settings':
             self._reveal_game(slug)
             self.details.open_section('launch')
+        elif action == 'dlc':
+            self._manage_dlc(game)
         elif action == 'view-log':
             self._reveal_game(slug)
             self.details.open_section('log')

@@ -693,10 +693,10 @@ def owned_title(pid) -> str:
     return str(g.get('title') or g['id'])
 
 
-def owned_dlc(pid, resolved=None) -> list:
-    """The DLC you own for `pid`, [{'id', 'name'}], from the owned cache the
-    last sync wrote (no request). Best effort: anything missing or odd gives
-    [] and nothing is raised or logged with an address."""
+def _owned_dlc_records(pid, resolved=None) -> list:
+    """The DLC you own for `pid` as the owned cache keeps them: [{'id' (the
+    catalog item), 'name', 'app', 'ns'}] ('app' and 'ns' are '' in a cache
+    from before w-249). No request. Anything missing or odd gives []."""
     from . import account, epic
     try:
         item = str(getattr(resolved, 'item', '') or '')
@@ -710,10 +710,139 @@ def owned_dlc(pid, resolved=None) -> list:
         out = []
         for d in account.owned_cache(epic.ADAPTER).get('dlc') or ():
             if isinstance(d, dict) and d.get('main') == item and d.get('name') and d.get('id'):
-                out.append({'id': str(d['id']), 'name': str(d['name'])})
+                out.append({'id': str(d['id']), 'name': str(d['name']),
+                            'app': str(d.get('app') or ''), 'ns': str(d.get('ns') or '')})
         return out
     except Exception:                                   # noqa: BLE001 - a hint, never a failure
         return []
+
+
+def owned_dlc(pid, resolved=None) -> list:
+    """The DLC you own for `pid`, [{'id', 'name'}], from the owned cache the
+    last sync wrote (no request). Best effort: anything missing or odd gives
+    [] and nothing is raised or logged with an address."""
+    return [{'id': d['id'], 'name': d['name']} for d in _owned_dlc_records(pid, resolved)]
+
+
+def _dlc_refs(pid, resolved, owned: list, get) -> list:
+    """`owned` DLC ([{'id', 'name'}]) with the store app and namespace each
+    is downloaded under. A cache from before w-249 lacks them: Epic's asset
+    list is read once to fill them in (a DLC is an app of its own there)."""
+    from . import account, epic
+    have = {d['id']: d for d in _owned_dlc_records(pid, resolved)}
+    refs = [{**have.get(str(d['id']), {}), 'id': str(d['id']), 'name': str(d['name'])}
+            for d in owned]
+    if all(r.get('app') and r.get('ns') for r in refs):
+        return refs
+    assets = {a['item']: a for a in epic._assets(account.access(epic.ADAPTER, get), get)}
+    for r in refs:
+        a = assets.get(r['id'])
+        if a and not (r.get('app') and r.get('ns')):
+            r['app'], r['ns'] = a['app'], a['ns']
+    return refs
+
+
+_BUILDS: dict = {}                      # (DLC app, item) -> (when, its build), for this process
+BUILD_TTL = 120                         # seconds: a build holds signed links, so it isn't kept long
+
+
+def _dlc_build(ref: dict, get):
+    """(depot.Manifest, Manifest, bases, secrets) of one DLC's build, read
+    once a run. EpicError 'missing' when Epic has no build of it (an unlock
+    or a currency: nothing to download)."""
+    key = (ref.get('app'), ref.get('id'))
+    now = time.monotonic()
+    hit = _BUILDS.get(key)
+    if hit is None or now - hit[0] > BUILD_TTL:
+        hit = _BUILDS[key] = (now, _dlc_build_read(ref, get))
+    return hit[1]
+
+
+def _dlc_build_read(ref: dict, get):
+    from . import account, epic
+    if not (ref.get('app') and ref.get('ns')):
+        # not 'missing' (nothing to download): Epic's list of your apps doesn't have it
+        # at all, so Nexus can't tell, and says so instead of "nothing to install"
+        raise EpicError("Epic's list of your apps doesn't have that DLC (sync Epic again)",
+                        'unknown')
+    token = account.access(epic.ADAPTER, get)
+    build = manifest_info(ref['ns'], ref['id'], ref['app'], token, label=epic.LABEL, get=get)
+    if build.preloaded:
+        raise EpicError("Epic has that DLC as a preload that isn't released yet", 'preload')
+    man, bases = fetch_manifest(build, get=get)
+    game = to_depot(man)
+    game = depot.Manifest(f"{man.build_version}-{ref['app']}", game.entries, game.chunks)
+    if not any(e.kind == 'file' for e in game.entries):
+        raise EpicError("That DLC has no files to download", 'missing')
+    return game, man, tuple(bases), dict(build.secrets)
+
+
+def dlc_listing(r: Resolved, owned: list, *, get=None) -> list:
+    """The owned DLC of `r` as the install sheet and Manage show them:
+    [{'id', 'name', 'size', 'download', 'need', 'state'}], each from the
+    DLC's own build (a manifest apiece, read side by side). `state` is 'ok',
+    'none' (Epic has nothing to download for it: an unlock, a currency) or
+    'build' (its build couldn't be read; 'why' says why). EpicError only
+    when the sign-in is gone."""
+    from concurrent.futures import ThreadPoolExecutor
+    get = get or net.get
+    refs = _dlc_refs(r.pid, r, owned, get)
+
+    def one(ref):
+        row = {'id': ref['id'], 'name': ref['name'], 'size': 0, 'download': 0, 'need': 0,
+               'state': 'ok'}
+        try:
+            game = _dlc_build(ref, get)[0]
+        except EpicError as e:
+            if e.kind == 'auth':
+                raise
+            row['state'] = 'none' if e.kind == 'missing' else 'build'
+            if row['state'] == 'build':
+                row['why'] = str(e)
+            return row
+        size = sum(e.size for e in game.entries if e.kind == 'file')
+        row.update(size=size, need=size, download=sum(c.csize for c in game.chunks.values()))
+        return row
+    with ThreadPoolExecutor(min(8, max(1, len(refs)))) as pool:
+        return list(pool.map(one, refs))
+
+
+def dlc_content(r: Resolved, ids, *, owned: 'list | None' = None, get=None) -> tuple:
+    """(content, failed) for the DLC `ids` (of `owned`, [{'id', 'name'}]):
+    `content` is {id: DlcContent}, each one's file list and a fetcher for its
+    chunks; `failed` is {id: why} for a build that couldn't be read. A DLC
+    Epic has nothing to download for is left out of both. EpicError only
+    when the sign-in is gone."""
+    from . import DlcContent
+    get = get or net.get
+    wanted = {str(i) for i in ids}
+    want = [d for d in (owned if owned is not None else owned_dlc(r.pid, r))
+            if str(d['id']) in wanted]
+    out, failed = {}, {}
+    for ref in _dlc_refs(r.pid, r, want, get):
+        try:
+            game, man, bases, secrets = _dlc_build(ref, get)
+        except EpicError as e:
+            if e.kind == 'auth':
+                raise
+            if e.kind != 'missing':
+                failed[ref['id']] = str(e)
+            continue
+        out[ref['id']] = DlcContent(
+            ref['id'], ref['name'], game, depot.Manifest(game.build, ()),
+            fetcher(man, bases, secrets=secrets), ref['app'], man.build_version,
+            {'ns': ref['ns']})
+    return out, failed
+
+
+def dlc_fetcher(rec: dict, *, get=None):
+    """`fetch(chunk)` for a DLC installed earlier (verify, repair, update),
+    from its saved record ({'id', 'ref' (the DLC's app), 'extra': {'ns'}}):
+    its build is read again."""
+    ref = {'id': str(rec['id']), 'app': str(rec.get('ref') or ''),
+           'ns': str((rec.get('extra') or {}).get('ns') or '')}
+    _, man, bases, secrets = _dlc_build(ref, get or net.get)
+    return fetcher(man, bases, secrets=secrets)
 
 
 def resolve(pid, *, lang: str = 'en-US', os: str = 'windows', build_id=None, get=None) -> Resolved:

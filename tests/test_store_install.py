@@ -82,6 +82,7 @@ class Epic(EpicWorld):
         self.assertEqual(got.pop('choice'), 'windows')
         self.assertEqual(got.pop('platforms'), [{'platform': 'windows', 'version': '1.0'}])
         self.assertEqual(got.pop('dlc_left_out'), [])
+        self.assertEqual((got.pop('dlc'), got.pop('dlc_install')), ([], []))
         self.assertEqual(got, {
             'store': 'epic', 'id': 'Demo', 'title': 'Demo Game', 'build': '1.0', 'version': '1.0',
             'lang': 'en-US', 'files': 4, 'download': 1030, 'size': 1850, 'need': 1850, 'short_by': 0,

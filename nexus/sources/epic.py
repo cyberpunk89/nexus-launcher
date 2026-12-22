@@ -379,7 +379,8 @@ def _fetch_owned(access: str, get) -> list[dict]:
     games, dlc = _Games(), []
     for a, rec in zip(assets, records):
         if rec.get('dlc') and not rec.get('missing') and not rec.get('mods') and rec.get('main'):
-            dlc.append({'id': a['item'], 'name': rec['title'], 'main': rec['main']})
+            dlc.append({'id': a['item'], 'name': rec['title'], 'main': rec['main'],
+                        'app': a['app'], 'ns': a['ns']})
         if rec.get('missing') or rec.get('dlc') or rec.get('mods'):
             continue
         games.append({'id': a['app'], 'title': rec['title'], 'app': a['app'], 'ns': a['ns'],

@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QMenu, QPushButton, QScrollAre
 
 from ..features import has
 from .common import COLLECTION_NAMES
+from .gameinfo import dlc_wanted
 from .overlay import Overlay
 from .motion import crossfade
 from .theme import collection_look, G, MS, P, SP
@@ -44,7 +45,7 @@ ACTION_GLYPHS = {'launch': 'play', 'open-folder': 'folder', 'settings': 'setting
                  'artwork': 'image', 'hide': 'eye_off', 'uninstall': 'trash',
                  'steam-uninstall': 'trash', 'col-new': 'plus', 'move': 'arrow_right',
                  'snapshots': 'history', 'stage-pin': 'pin', 'stage-unpin': 'pin_off',
-                 'gog-galaxy': 'external', 'epic-launcher': 'external'}
+                 'gog-galaxy': 'external', 'epic-launcher': 'external', 'dlc': 'puzzle'}
 
 
 def action_glyph(a: 'GameAction') -> str:
@@ -83,10 +84,10 @@ def _supported(key: str) -> bool:
 # using not while it plays.
 NOT_WHILE_BUSY = ('install-update', 'discard-incomplete', 'add-steam', 'remove-steam',
                   'add-heroic', 'remove-heroic', 'follow-base', 'restore-saves',
-                  'check-integrity', 'verify-files', 'tool:winecfg', 'tool:regedit',
+                  'check-integrity', 'verify-files', 'dlc', 'tool:winecfg', 'tool:regedit',
                   'tool:winetricks', 'uninstall', 'move', 'backup-saves', 'set-proton')
 NOT_WHILE_PLAYING = ('install-update', 'restore-saves', 'backup-saves', 'uninstall',
-                     'steam-verify', 'verify-files',
+                     'steam-verify', 'verify-files', 'dlc',
                      'steam-uninstall', 'tool:winetricks', 'benchmark', 'move')
 
 
@@ -97,7 +98,7 @@ MAINTENANCE = "Maintenance"
 _ADD_TO = {'add-steam', 'remove-steam', 'add-heroic', 'remove-heroic', 'add-sunshine',
            'remove-sunshine'}
 _MAINTENANCE = {'follow-base', 'refetch-art', 'restore-saves', 'backup-saves', 'set-proton',
-                'check-integrity', 'verify-files', 'snapshots',
+                'check-integrity', 'verify-files', 'snapshots', 'dlc',
                 'move', 'benchmark', 'view-log', 'steam-props', 'steam-verify', 'protongen',
                 'rename-local', 'rename-reset', 'artwork'}
 # Top-level group order: play, favourite/hidden, the submenus, uninstall last.
@@ -185,6 +186,7 @@ def _game_actions(game: dict, theatre: bool) -> list[GameAction]:
                 *([] if kept else [
                     A('verify-files', "Verify and repair files", 'tools') if game.get('store_spec')
                     else A('check-integrity', "Check file integrity", 'tools')]),
+                *([A('dlc', "DLC…", 'tools')] if dlc_wanted(game) else []),
                 *([A('snapshots', "Snapshots (undo an update)…", 'tools', desk=True),
                    A('move', "Move to another drive…", 'tools', desk=True)]
                   if game.get('owned_dir') else []),

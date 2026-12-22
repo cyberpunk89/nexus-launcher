@@ -41,6 +41,19 @@ def dlc_left_out_line(dlc) -> tuple[str, str]:
             else "1 DLC you own isn't installed yet"), '\n'.join(str(d['name']) for d in rows)
 
 
+def dlc_summary(game: dict) -> str:
+    """"2 of 4 installed" for a store game's DLC, '' when it has none."""
+    have = len(dlc_list(game.get('store_dlc')))
+    out = len(dlc_list(game.get('store_dlc_left_out')))
+    return f"{have} of {have + out} installed" if have + out else ''
+
+
+def dlc_wanted(game: dict) -> bool:
+    """Whether a store game has DLC to manage (the DLC… action, Manage → DLC)."""
+    return bool(game.get('store_spec')) and bool(
+        game.get('store_dlc') or game.get('store_dlc_left_out') or game.get('store_dlc_failed'))
+
+
 def anticheat_warning(tips: dict) -> str | None:
     """One line when Are We Anti-Cheat Yet says online play won't work."""
     ac = (tips or {}).get('anticheat') or {}

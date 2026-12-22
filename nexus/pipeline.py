@@ -373,7 +373,7 @@ def store_recent(p, now: float) -> bool:
 
 def _store_card(spec: str, *, title, slug, stage: str, state: str, step: str,
                 frac, done=None, total=None, rate=None, reason=None, installed_at=None,
-                drive=None, update: bool = False) -> dict:
+                drive=None, update: bool = False, dlc_args=None) -> dict:
     """A store install's card: the torrent card's shape, hash None, keyed by
     `store:<spec>`, `spec` the --store-install argument (STORE:ID); `update`
     for an update of an installed game (--store-update), whose Retry runs the
@@ -382,7 +382,8 @@ def _store_card(spec: str, *, title, slug, stage: str, state: str, step: str,
     eta = int((total - done) / rate) if (state == 'downloading' and rate and total
                                          and done is not None) else None
     c = {'key': f'store:{spec}', 'hash': None, 'store': spec.split(':', 1)[0], 'spec': spec,
-         'update': bool(update), 'title': title or slug or spec, 'slug': slug, 'appid': None, 'repack_slug': None,
+         'update': bool(update), 'dlc_args': list(dlc_args) if dlc_args else None,
+         'title': title or slug or spec, 'slug': slug, 'appid': None, 'repack_slug': None,
          'stage': stage, 'state': state, 'step': step, 'error': None, 'reason': reason,
          'track': _track(stage, verified=True, frac=frac, failed=failed, ready=ready,
                          pending=state == 'waiting', stages=STORE_STAGES),
@@ -436,7 +437,8 @@ def store_cards(progress: dict, now: float, alive, install_drive=None,
         except (TypeError, ValueError):
             rate = None
         kw = {'title': p.get('title'), 'slug': p.get('slug'), 'done': done, 'total': total,
-              'drive': install_drive, 'update': bool(p.get('update'))}
+              'drive': install_drive, 'update': bool(p.get('update')),
+              'dlc_args': [str(a) for a in p.get('dlc_args') or ()]}
         end = p.get('end')
         if end == 'installed':
             at = epoch(p.get('installed_at'))

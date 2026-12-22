@@ -12,7 +12,7 @@ from PyQt6.QtGui import QDesktopServices
 from nexus import alerts, hypervisor, instance, net, paths as NX, pipeline, steamlib, torrent
 from nexus.features import has
 
-from . import drops
+from . import dlc, drops
 from .common import alive, CLI, cli_args, DATA_DIR
 from .downloads import finishing, grab_fit_line, store_moving, theatre_rows, torrent_cards
 from .gameinfo import dlc_names
@@ -37,7 +37,7 @@ def card_token(c: dict):
     return (c or {}).get('hash') or (c or {}).get('spec')
 
 
-STORE_FLAGS = ('--store-install', '--store-update', '--store-verify')
+STORE_FLAGS = ('--store-install', '--store-update', '--store-verify', '--store-dlc')
 
 
 def store_spec(argv):
@@ -529,8 +529,11 @@ class DownloadsMixin:
         spec = c.get('spec')
         if not spec:
             return
-        flag = '--store-update' if c.get('update') else '--store-install'
-        self._start_install([*CLI, flag, spec, '--yes', '--log', '--defer-steam'],
+        if c.get('dlc_args'):                    # a DLC change runs as it was asked (w-249)
+            cmd = [*CLI, *c['dlc_args']]
+        else:
+            cmd = [*CLI, '--store-update' if c.get('update') else '--store-install', spec]
+        self._start_install([*cmd, '--yes', '--log', '--defer-steam'],
                             c.get('title') or spec, c.get('slug') or '')
         self._poll_torrents()
 
@@ -1108,29 +1111,88 @@ class DownloadsMixin:
             self._start_install([*base, *extra], name, slug)
             self._poll_torrents()
 
-        if game['source'] != 'gog' or not has('native_games') \
-                or not self.config.get('prefer_native', True):
+        def dlc_then(plan, extra=()):
+            """The plan has DLC to pick from: ask, then queue with the choice."""
+            if not dlc.tickable(plan.get('dlc')):
+                queue(*extra)
+                return
+            dlc.ask_dlc(self, name, plan, lambda ids: queue(*extra, *dlc.dlc_args(plan, ids)))
+            self._update_hints()
+
+        asks_platform = game['source'] == 'gog' and has('native_games') \
+            and self.config.get('prefer_native', True)
+        asks_dlc = dlc.hint(game)
+        if not asks_platform and not asks_dlc:
             queue()
             return
+
+        def pick_platform(platform):
+            extra = ('--platform', platform)
+            if not asks_dlc:
+                queue(*extra)
+                return
+            cli_json(['--store-install', spec, '--dry-run', '--json', *extra],
+                     lambda d, _e: alive(self) and dlc_then(d or {}, extra), 90000)
 
         def got(data, _err):
             if not alive(self):
                 return
-            if (data or {}).get('choice') != 'ask':
-                queue()
+            data = data or {}
+            if data.get('choice') != 'ask':
+                dlc_then(data)
                 return
             versions = {p.get('platform'): p.get('version') or ''
                         for p in data.get('platforms') or [] if isinstance(p, dict)}
             sheet = self.theatre_sheet if self._theatre else self.sheet
             sheet.choose(f"Install {name}", [
                 (f"Linux version {versions.get('linux', '?')} (older)", G['download'],
-                 lambda: queue('--platform', 'linux'), True),
+                 lambda: pick_platform('linux'), True),
                 (f"Windows version {versions.get('windows', '?')} (runs through Proton)",
-                 G['proton'], lambda: queue('--platform', 'windows'))],
+                 G['proton'], lambda: pick_platform('windows'))],
                 "GOG's Linux version of this game is older than its Windows one.")
             self._update_hints()
-        self.toast("Checking GOG's versions", 'info', None, 2500)
+        self.toast("Checking GOG's versions" if asks_platform else "Checking for DLC",
+                   'info', None, 2500)
         cli_json(['--store-install', spec, '--dry-run', '--json'], got, 90000)
+
+    def _change_dlc(self, game, args):
+        """Add or remove a store game's DLC (`--store-dlc SPEC --add/--remove`):
+        one install-kind job, so its card and toast follow it."""
+        spec = game.get('store_spec')
+        if not spec or not args:
+            return
+        self._start_install([*CLI, *args, '--yes', '--log', '--defer-steam'],
+                            game.get('display_name', game['slug']), game['slug'])
+        self._poll_torrents()
+
+    def _manage_dlc(self, game):
+        """The DLC… action: the game's Manage → DLC on the desktop; in
+        Theatre (a pad can't reach a panel) the same picks in a modal."""
+        slug, name = game['slug'], game.get('display_name', game['slug'])
+        spec = game.get('store_spec')
+        if not spec:
+            return
+        if not self._theatre:
+            self._reveal_game(slug)
+            self.details.open_section('dlc')
+            return
+        self._dlc_modal(game)
+
+    def _dlc_modal(self, game):
+        """Manage → DLC's picks in the modal (Theatre's, at its scale)."""
+        name, spec = game.get('display_name', game['slug']), game.get('store_spec')
+
+        def got(data, err):
+            if not alive(self):
+                return
+            rows = (data or {}).get('dlc')
+            if not rows:
+                why = ((data or {}).get('error') or {}).get('message') or err or 'try again'
+                self.toast(f"Couldn't read {name}'s DLC — {why}", 'warn', None, 6000)
+                return
+            dlc.ask_manage(self, name, rows, spec, lambda args: self._change_dlc(game, args))
+        self.toast("Checking DLC", 'info', None, 2000)
+        cli_json(['--store-dlc', spec, '--list', '--json'], got, 90000)
 
     def _watch_installs(self):
         """Poll while something is downloading or was just asked for."""
@@ -1261,8 +1323,18 @@ class DownloadsMixin:
                     else f"{name} is updated" if inst.get('update') else f"{name} is installed")
             if inst.get('skipped'):                     # the admin prompt was declined
                 text += " (redistributables skipped)"
-            if dlc_names(inst.get('dlc_left_out')):          # the store's DLC isn't installed (w-245)
-                text += f" (owned DLC not installed: {dlc_names(inst['dlc_left_out'])})"
+            if inst.get('dlc_change'):                       # Manage → DLC (w-249)
+                text = f"{name}'s DLC are updated"
+            notes = []                                       # what happened to the store's DLC
+            names = [str(n) for n in inst.get('dlc') or () if n]
+            if names and not inst.get('dlc_change'):         # installed with no question asked too
+                notes.append("with DLC: " + dlc_names([{'name': n} for n in names]))
+            if dlc_names(inst.get('dlc_failed')):            # one the store sent but didn't arrive
+                notes.append(f"DLC that didn't install: {dlc_names(inst['dlc_failed'])}")
+            elif dlc_names(inst.get('dlc_left_out')) and not inst.get('dlc_change'):
+                notes.append(f"owned DLC not installed: {dlc_names(inst['dlc_left_out'])}")
+            if notes:
+                text += f" ({'; '.join(notes)})"
             if len(cands) > 1 and picked.get('chosen'):
                 text += f" — it starts {Path(picked['chosen']).name}"
             if slug:

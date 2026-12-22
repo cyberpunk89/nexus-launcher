@@ -197,6 +197,16 @@ def depots(build: dict, lang: str = 'en-US', bitness: str = '64') -> tuple:
                 and isinstance(d.get('languages'), list)):
             raise _bad_build()
 
+    used, chosen = _choose(mine, lang, bitness)
+    if not chosen:
+        raise _bad_build()
+    return chosen, used
+
+
+def _choose(mine: list, lang: str, bitness: str) -> tuple:
+    """(language used, depots) out of one product's depots: those for every
+    language ('*') and for `lang`, falling back to en-US when none is for
+    `lang`; of a 32/64-bit pair the one for `bitness`."""
     def has(d, code):
         return code.casefold() in (str(x).casefold() for x in d['languages'])
 
@@ -208,9 +218,18 @@ def depots(build: dict, lang: str = 'en-US', bitness: str = '64') -> tuple:
     fits = [d for d in tagged if str(bitness) in map(str, d['osBitness'])]
     if fits:                                        # a 32-bit-only game still installs
         chosen = [d for d in chosen if d not in tagged or d in fits]
-    if not chosen:
-        raise _bad_build()
-    return chosen, used
+    return used, chosen
+
+
+def dlc_depots(build: dict, dlc_id: str, lang: str = 'en-US', bitness: str = '64') -> list:
+    """The depots of DLC product `dlc_id` in a build manifest, chosen like
+    the game's (`depots`). [] when the build has none for it (an unlock-only
+    DLC) or they aren't what GOG sends: one odd DLC never stops the game."""
+    listed = build.get('depots') if isinstance(build, dict) else None
+    mine = [d for d in listed or () if isinstance(d, dict) and str(d.get('productId')) == dlc_id
+            and isinstance(d.get('manifest'), str) and isinstance(d.get('size'), int)
+            and not isinstance(d.get('size'), bool) and isinstance(d.get('languages'), list)]
+    return _choose(mine, lang, bitness)[1] if mine else []
 
 
 @dataclass(frozen=True)
@@ -636,6 +655,7 @@ class Resolved:
     download: int = 0
     size: int = 0
     dlc: tuple = ()                     # the build's other products: ({'id', 'name'}, ...)
+    dlc_depots: tuple = ()              # their depots: ({'id', 'depots', 'size', 'download'}, ...)
 
 
 def _dlc_products(products, pid: str) -> tuple:
@@ -647,6 +667,21 @@ def _dlc_products(products, pid: str) -> tuple:
         i = str(p.get('productId') or '')
         if i.isdigit() and i != pid and p.get('name'):
             out.append({'id': i, 'name': str(p['name'])})
+    return tuple(out)
+
+
+def _dlc_depot_sets(build: dict, products, pid: str, lang: str) -> tuple:
+    """What each DLC product of a build downloads, from the build's depot
+    list alone (no manifest is read): ({'id', 'depots', 'size' (on disk),
+    'download' (compressed)}, ...), the ones with a depot only."""
+    out = []
+    for p in _dlc_products(products, pid):
+        chosen = dlc_depots(build, p['id'], lang)
+        if chosen:
+            out.append({'id': p['id'], 'depots': chosen,
+                        'size': sum(d['size'] for d in chosen),
+                        'download': sum(d['compressedSize'] for d in chosen
+                                        if isinstance(d.get('compressedSize'), int))})
     return tuple(out)
 
 
@@ -717,7 +752,7 @@ def resolve(pid, *, lang: str = 'en-US', os: str = 'windows', build_id=None, get
         temp_exe=str(mine.get('temp_executable') or ''),
         download=sum(c.csize for c in content.game.chunks.values()),
         size=sum(e.size for e in content.game.entries if e.kind == 'file'),
-        dlc=_dlc_products(products, pid))
+        dlc=_dlc_products(products, pid), dlc_depots=_dlc_depot_sets(build, products, pid, used))
 
 
 def redist_manifest(dep: dict, *, get=None) -> depot.Manifest:
@@ -763,9 +798,121 @@ def setup_steps(r: Resolved, *, game_win: str, support_win: str, lang: str) -> l
     return []
 
 
+def dlc_setup_steps(r: Resolved, d, *, game_win: str, support_win: str, lang: str) -> list:
+    """The install script interpreter for one installed DLC (`d`, a
+    DlcContent), like the game's own step but for the DLC's product id: it
+    writes the DLC's registry key. Only for a game with an install script
+    and a DLC that came with support files (its script)."""
+    if not r.script or not d.support.entries:
+        return []
+    isi = next((x for x in r.dependencies if x['id'] == 'ISI' and x['exe']), None)
+    if isi is None:
+        return []
+    return [{'name': f'ISI {d.id}', 'dep': 'ISI', 'exe': isi['exe'],
+             'args': isi_args(d.id, build=r.build, version=r.version, lang=lang,
+                              game_win=game_win, support_win=support_win)}]
+
+
 def launch_exe(r: Resolved, game_root) -> 'Path | None':
     """The game's main program under `game_root`, from the goggame-<id>.info
     the build carries; None when it names none that exists."""
     task = gog._play_task(str(game_root), r.pid)
     exe = Path(task['exe']) if task else None
     return exe if exe is not None and exe.is_file() else None
+
+
+def dlc_stub(pid, *, get=None):
+    """What `owned_dlc` needs of a build when only the Linux version is
+    wanted (no Windows depots are read): an object with the newest Windows
+    build's other products as `dlc`. None when GOG has no such build or
+    can't be asked. Two requests, nothing signed."""
+    from types import SimpleNamespace
+    get = get or net.get
+    try:
+        pid = _pid(pid)
+        item = pick_build(builds(pid, 'windows', get=get))
+        if item is None:
+            return None
+        build = manifest(item.get('link'), get=get)
+        products = build.get('products') if isinstance(build.get('products'), list) else []
+        return SimpleNamespace(dlc=_dlc_products(products, pid))
+    except (GogError, AttributeError, TypeError):
+        return None
+
+
+def dlc_listing(r: Resolved, owned: list) -> list:
+    """The owned DLC of build `r` as the install sheet and Manage show them:
+    [{'id', 'name', 'size', 'download', 'need', 'state'}], from the build's
+    depot list (nothing more is asked of GOG). `state`: 'ok', or 'none' for
+    a DLC with no files to fetch (an unlock). `need` is the room it takes."""
+    sets = {d['id']: d for d in r.dlc_depots}
+    out = []
+    for d in owned:
+        got = sets.get(str(d['id']))
+        out.append({'id': str(d['id']), 'name': str(d['name']),
+                    'size': got['size'] if got else 0,
+                    'download': got['download'] if got else 0,
+                    'need': got['size'] if got else 0, 'state': 'ok' if got else 'none'})
+    return out
+
+
+def dlc_content(r: Resolved, ids, *, owned=None, get=None) -> tuple:
+    """(content, failed) for the DLC `ids` of build `r`: `content` is
+    {id: DlcContent}, each DLC's depot manifests as the game's and the
+    support depot.Manifests with a fetcher on the DLC's own signed address
+    (asked for now, so a DLC you don't own fails before anything downloads);
+    `failed` is {id: why} for the ones GOG wouldn't give (one never stops
+    the others). An id with no depot in `r` is left out of both. GogError
+    only when the sign-in is gone. `owned` is for Epic's shape; unused."""
+    from . import DlcContent
+    get = get or net.get
+    names = {d['id']: d['name'] for d in r.dlc}
+    sets = {d['id']: d for d in r.dlc_depots}
+    out, failed = {}, {}
+    for i in ids:
+        i, got = str(i), sets.get(str(i))
+        if got is None:
+            continue
+        try:
+            content = entries([manifest(d['manifest'], get=get) for d in got['depots']],
+                              f"{r.build}-{i}")
+            out[i] = DlcContent(i, names.get(i, i), content.game, content.support,
+                                fetcher(i, get=get), i, r.version)
+        except GogError as e:
+            if e.kind == 'auth':
+                raise
+            failed[i] = str(e)
+    return out, failed
+
+
+def dlc_fetcher(rec: dict, *, get=None):
+    """`fetch(chunk)` for a DLC installed earlier (verify, repair, update),
+    from its saved record: its `ref` is the DLC's own product id."""
+    return fetcher(str(rec.get('ref') or rec['id']), get=get)
+
+
+def native_dlc_listing(owned: list, lang: str = 'en-US', *, get=None) -> list:
+    """The owned DLC with a Linux installer, the way `dlc_listing` shows the
+    Windows ones: each DLC is a product of its own, with its own installer
+    (one request each). `state` is 'platform' when GOG has no Linux
+    installer (or one in several parts) for it. `size` and `download` are
+    the installer's; `need` twice that, as for a game."""
+    from concurrent.futures import ThreadPoolExecutor
+    get = get or net.get
+
+    def one(d):
+        row = {'id': str(d['id']), 'name': str(d['name']), 'size': 0, 'download': 0, 'need': 0,
+               'state': 'platform'}
+        try:
+            inst = native_installer(row['id'], lang, get=get)
+            file = one_file(inst) if inst else None
+        except GogError as e:
+            if e.kind in ('auth', 'network'):
+                raise
+            return row
+        if file:
+            row.update(size=file['size'], download=file['size'], need=2 * file['size'],
+                       state='ok', version=inst['version'])
+        return row
+    with ThreadPoolExecutor(min(8, max(1, len(owned)))) as pool:
+        return list(pool.map(one, owned))

@@ -12,7 +12,7 @@ from PyQt6.QtCore import (pyqtSignal, QEasingCurve, QEvent, QObject, QPoint, QPo
     QPropertyAnimation, QRect, QRectF, QSize, Qt, QTimer, QVariantAnimation)
 from PyQt6.QtGui import (QBrush, QColor, QFont, QIcon, QImage, QLinearGradient, QPainter, QPen,
     QPixmap, QRadialGradient)
-from PyQt6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QComboBox, QFrame,
+from PyQt6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QCheckBox, QComboBox, QFrame,
     QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLayout, QLineEdit, QMenu, QPushButton,
     QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
@@ -1819,6 +1819,99 @@ class SteamGate(QFrame):
     def _cancel(self):
         self.pending = []
         self._refresh()
+
+
+class TickRow(QCheckBox):
+    """One tick in a TickList. Return toggles it like Space does, so a pad's A
+    (a Space on a button) and Steam's Desktop layout (a Return) both work."""
+
+    def keyPressEvent(self, ev):
+        if ev.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self.toggle()
+            return
+        super().keyPressEvent(ev)
+
+
+class TickList(QWidget):
+    """A list of things to tick (w-249's DLC, any pick-some list): rows of
+    (key, text, ticked, note). `note` set means it can't be ticked: the row
+    shows dimmed with the note under it. An "All N" row heads a list longer
+    than `ALL_AT` and ticks or unticks every row; a list longer than
+    `FOLD_AT` shows its first `FOLD_AT` rows and a "Show all N" button for
+    the rest. `changed` fires after any tick; `ticked()` is the keys."""
+    changed = pyqtSignal()
+    ALL_AT = 3
+    FOLD_AT = 8
+
+    def __init__(self, all_label: str = "All"):
+        super().__init__()
+        self.all_label = all_label
+        self.boxes: dict[str, TickRow] = {}
+        self.all_box: TickRow | None = None
+        self.more: QPushButton | None = None
+        self._lay = QVBoxLayout(self)
+        self._lay.setContentsMargins(0, 0, 0, 0)
+        self._lay.setSpacing(SP['1_5'])
+
+    def set_rows(self, rows: list[tuple]):
+        clear_layout(self._lay)
+        self.boxes, self.all_box, self.more = {}, None, None
+        tickable = [r for r in rows if not r[3]]
+        if len(tickable) > self.ALL_AT:
+            self.all_box = TickRow(f"{self.all_label} ({len(tickable)})")
+            self.all_box.setChecked(all(r[2] for r in tickable))
+            self.all_box.clicked.connect(self._all_clicked)
+            self._lay.addWidget(self.all_box)
+        hidden = []
+        for i, (key, text, ticked, note) in enumerate(rows):
+            box = TickRow(amp(text))
+            box.setChecked(bool(ticked) and not note)
+            if note:
+                box.setEnabled(False)
+                box.setToolTip(note)
+                box.setText(amp(f"{text}  ·  {note}"))
+            else:
+                box.toggled.connect(self._ticked)
+                self.boxes[key] = box
+            self._lay.addWidget(box)
+            if i >= self.FOLD_AT and len(rows) > self.FOLD_AT:
+                box.setVisible(False)
+                hidden.append(box)
+        if hidden:
+            self.more = QPushButton(f"Show all {len(rows)}")
+            self.more.setObjectName("Ghost")
+            self.more.clicked.connect(lambda: self._unfold(hidden))
+            self._lay.addWidget(self.more, 0, Qt.AlignmentFlag.AlignLeft)
+
+    def _unfold(self, hidden):
+        for b in hidden:
+            b.setVisible(True)
+        if self.more is not None:
+            self.more.setVisible(False)
+        self.changed.emit()
+
+    def _all_clicked(self, on: bool):
+        for b in self.boxes.values():
+            b.blockSignals(True)
+            b.setChecked(on)
+            b.blockSignals(False)
+        self.changed.emit()
+
+    def _ticked(self, *_):
+        if self.all_box is not None:
+            self.all_box.setChecked(all(b.isChecked() for b in self.boxes.values()))
+        self.changed.emit()
+
+    def ticked(self) -> list[str]:
+        return [k for k, b in self.boxes.items() if b.isChecked()]
+
+    def set_ticked(self, keys):
+        keys = set(keys)
+        for k, b in self.boxes.items():
+            b.blockSignals(True)
+            b.setChecked(k in keys)
+            b.blockSignals(False)
+        self._ticked()
 
 
 # Siblings, imported last: they import this module too, and every use

@@ -700,6 +700,16 @@ def build_parser() -> argparse.ArgumentParser:
                      dest='platform',
                      help="Internal (used by the app): with --store-install, which build "
                           "(auto follows [gog] prefer_native)")
+    g10.add_argument('--dlc', metavar='all|none|ID,ID', dest='dlc', default='all',
+                     help="Internal (used by the app): with --store-install, which owned DLC "
+                          "to install with the game (default all)")
+    g10.add_argument('--store-dlc', metavar='STORE:ID', dest='store_dlc',
+                     help="Internal (used by the app): an installed store game's DLC: --list "
+                          "(with --json) says which are installed, --add and --remove change them")
+    g10.add_argument('--add', metavar='ID,ID', dest='add_dlc',
+                     help="Internal (used by the app): with --store-dlc, DLC to install")
+    g10.add_argument('--remove', metavar='ID,ID', dest='remove_dlc',
+                     help="Internal (used by the app): with --store-dlc, DLC to remove")
     g10.add_argument('--store-update', metavar='STORE:ID', dest='store_update',
                      help="Internal (used by the app): bring an installed store game to the "
                           "store's newest build, fetching only what changed")
@@ -1099,6 +1109,7 @@ COMMANDS = (
     ('prune', lambda a, base: sys.exit(cmd_prune(yes=a.yes, as_json=a.json))),
     (lambda a: a.repair_launchers is not None,
      lambda a, base: cmd_repair_launchers(base, load_config(), a.repair_launchers or None)),
+    ('store_dlc', lambda a, base: cmd_store_dlc(a, base)),
     ('list', lambda a, base: cmd_list(base, as_json=a.json, compute_sizes=a.sizes)),
     ('reindex', lambda a, base: cmd_reindex(base)),
     ('scan', lambda a, base: cmd_scan(resolve_scan_dirs(a.scan_dir), as_json=a.json)),
@@ -1345,7 +1356,8 @@ from .sgdb import (cmd_art_variants, cmd_fill_art, cmd_folder_cover, cmd_set_art
 from .steam import set_steam_account_pin  # noqa: E402
 from .stores import (cmd_store_sign_in, cmd_store_sign_in_url,
     cmd_store_sign_out, cmd_store_status, cmd_store_sync, STORES)  # noqa: E402
-from .storeinstall import cmd_store_install, cmd_store_update, cmd_store_verify  # noqa: E402
+from .storeinstall import (cmd_store_dlc, cmd_store_install, cmd_store_update,  # noqa: E402
+    cmd_store_verify)
 from .integrity import cmd_check_integrity  # noqa: E402
 from .savedata import (_report_failed_copies, AUTO, backup_manifest_saves, backup_prefix_saves,
     backup_source, is_manifest_backup, last_fingerprint, latest_save_backup, NO_SAVE_PATHS,

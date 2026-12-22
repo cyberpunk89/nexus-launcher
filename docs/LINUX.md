@@ -783,6 +783,14 @@ A cut download resumes where it stopped. A third-party game Epic only hands to a
 - From a terminal: `nexus-cli --store-install gog:<id>` or `epic:<app>` (`--dry-run` shows the
   size and free space and creates nothing; `--yes` skips the question), `--store-update` and
   `--store-verify` with the same `store:id`. All take `--json`.
+- **DLC** you own installs with the game: the install asks which (all ticked; a list over 8
+  folds, over 3 has an *All DLC* row), `--dlc all|none|ID,ID` answers it from a terminal, and
+  `--dry-run --json` lists them with sizes. Afterwards **Manage → DLC** (or *DLC…* in the
+  menu and in Theatre) ticks more in or out; `--store-dlc STORE:ID --list`, `--add ID,ID` and
+  `--remove ID,ID` do the same. GOG's Windows build has each DLC's files in the build's depot
+  list, its Linux build one installer per DLC; Epic has each DLC as an app with a build of its
+  own. Update, verify and uninstall cover them. A DLC with nothing to download (an unlock)
+  shows as such and isn't counted as left out.
 
 ## Finding a repack to install
 
@@ -1293,6 +1301,8 @@ list. Flags whose help says *Internal* are the app's own plumbing and may change
 | `--repack-catalogue [--json]` | List the repacks in the local catalogue (from the last `--repack-index`), one row per game with its newest post, marked when you wishlist, own or run it |
 | `--repack-grab SLUG [--auto-install]` | Send a repack's magnet link to your torrent client, and install it when done |
 | `--torrents --all` | Every torrent in the client, not only the ones Nexus added |
+| `--dlc all\|none\|ID,ID` | With `--store-install`: which owned DLC to install (default `all`) |
+| `--store-dlc STORE:ID [--list] [--add ID,ID] [--remove ID,ID]` | A store game's DLC: list them with what is installed, or add and remove some (`--json` for the list) |
 | `--no-client` | Internal: with `--torrents --all`, only the store installs, without asking the torrent client |
 | `--torrent-pause HASH…`, `--torrent-resume HASH…` | Pause / resume torrents |
 | `--torrent-auto-install HASH on\|off` | Turn "install when it finishes" on or off for a download Nexus added (the Install page's "Installs when done" toggle) |

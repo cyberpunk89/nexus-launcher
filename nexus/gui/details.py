@@ -1158,9 +1158,13 @@ class DetailsPanel(QFrame):
         self.context.filter_library.connect(self.filter_library)
         v.addWidget(self.context)
         # Owned DLC an install left out (w-245): a plain line, hidden when none.
-        self.dlc_note = label("", "Muted", wrap=True)
+        self.dlc_note = QPushButton("")
+        self.dlc_note.setObjectName("ContextMore")
+        self.dlc_note.setCursor(Qt.CursorShape.PointingHandCursor)
+        set_glyph_icon(self.dlc_note, G['puzzle'], 14, 'accent', hover_role=None)
+        self.dlc_note.clicked.connect(lambda: self.open_section('dlc'))     # w-249: it opens Manage → DLC
         self.dlc_note.setVisible(False)
-        v.addWidget(self.dlc_note)
+        v.addWidget(self.dlc_note, 0, Qt.AlignmentFlag.AlignLeft)
         # Friends who own it (w-81): hidden until there is something to say.
         self.friends_box = FriendsBlock()
         v.addWidget(self.friends_box)
@@ -1238,6 +1242,9 @@ class DetailsPanel(QFrame):
         self.steam_tools.setVisible(False)
         v.addWidget(self.steam_tools)
         self.sec_launch = Disclosure('launch', "Launch", G['tune'], self._launch_tab())
+        self.sec_dlc = Disclosure('dlc', "DLC", G['puzzle'], self._dlc_tab())
+        self.sec_dlc.toggled.connect(lambda on: on and self._load_dlc())
+        self.sec_dlc.setVisible(False)
         self.sec_files = Disclosure('files', "Game and files", G['folder'], self._files_tab())
         self.sec_files.toggled.connect(
             lambda on: on and not self.snap_box.isHidden() and self._load_snapshots(force=True))
@@ -1246,7 +1253,7 @@ class DetailsPanel(QFrame):
         self.sec_trouble.toggled.connect(lambda on: on and self._load_log())
         self.sections = QVBoxLayout()
         self.sections.setSpacing(SP['2'])
-        for sec in (self.sec_launch, self.sec_files, self.sec_trouble):
+        for sec in (self.sec_launch, self.sec_dlc, self.sec_files, self.sec_trouble):
             self.sections.addWidget(sec)
         v.addLayout(self.sections)
         return w
@@ -1275,6 +1282,7 @@ class DetailsPanel(QFrame):
                  'media': bool(self.media.shots or self.media.trailers),
                  'achievements': self._ach() is not None,
                  'manage': not (self.steam_tools.isHidden() and self.sec_launch.isHidden()
+                                and self.sec_dlc.isHidden()
                                 and self.sec_files.isHidden() and self.sec_trouble.isHidden())}
         for key, on in shown.items():
             if self.tabs.item(key).isHidden() == on:
@@ -1481,6 +1489,83 @@ class DetailsPanel(QFrame):
         self.apply_bar.setVisible(False)
         lay.addWidget(self.apply_bar)
         return w
+
+    def _dlc_tab(self) -> QWidget:
+        """Manage → DLC (w-249): a store game's DLC, ticked when installed.
+        Ticking or unticking waits for Apply, like the Launch section."""
+        w, v = self._column(SP['2'])
+        self.dlc_state = label("", "Muted", wrap=True)
+        v.addWidget(self.dlc_state)
+        self.dlc_ticks = TickList("All DLC")
+        self.dlc_ticks.changed.connect(self._dlc_pending)
+        v.addWidget(self.dlc_ticks)
+        self.dlc_bar = QFrame()
+        self.dlc_bar.setObjectName("Card")
+        bl = QHBoxLayout(self.dlc_bar)
+        bl.setContentsMargins(SP['4'], SP['2'], SP['2'], SP['2'])
+        bl.setSpacing(SP['2'])
+        self.dlc_text = label("", "ApplyText", wrap=True)
+        bl.addWidget(self.dlc_text, 1)
+        discard = QPushButton("Discard")
+        discard.clicked.connect(self._dlc_discard)
+        self.dlc_apply = QPushButton("Apply")
+        self.dlc_apply.setObjectName("Primary")
+        self.dlc_apply.clicked.connect(self._dlc_apply)
+        bl.addWidget(discard)
+        bl.addWidget(self.dlc_apply)
+        self.dlc_bar.setVisible(False)
+        v.addWidget(self.dlc_bar)
+        self._dlc_rows: list = []
+        self._dlc_slug = None
+        self._dlc_busy = False
+        return w
+
+    def _load_dlc(self, force: bool = False):
+        """Ask the CLI which DLC the store has for this game and which are
+        installed (it reads the store: a moment)."""
+        g = self.game or {}
+        spec = g.get('store_spec')
+        if not spec or not dlc_wanted(g) or self.sec_dlc.isHidden():
+            return
+        if not force and self._dlc_slug == g['slug'] and self._dlc_rows:
+            return
+        slug = g['slug']
+        self._dlc_slug, self._dlc_busy = slug, True
+        self.dlc_state.setText("Checking what the store has…")
+        self.dlc_state.setVisible(True)
+
+        def got(data, err):
+            self._dlc_busy = False
+            if not alive(self) or (self.game or {}).get('slug') != slug:
+                return
+            rows = (data or {}).get('dlc') or []
+            self._dlc_rows = [r for r in rows if isinstance(r, dict)]
+            problem = ((data or {}).get('error') or {}).get('message') if data else (err or '')
+            note = ("Offline: showing what is installed." if data and not data.get('checked', True)
+                    else problem or '')
+            self.dlc_state.setText(note or ("" if self._dlc_rows else "No DLC for this game."))
+            self.dlc_state.setVisible(bool(self.dlc_state.text()))
+            self.dlc_ticks.set_rows(dlc_manage_rows(self._dlc_rows))
+            self._dlc_pending()
+        cli_json(['--store-dlc', spec, '--list', '--json'], got, 90000)
+
+    def _dlc_pending(self, *_):
+        text = dlc_change_footer(self._dlc_rows, self.dlc_ticks.ticked())
+        self.dlc_text.setText(text)
+        self.dlc_bar.setVisible(bool(text))
+
+    def _dlc_discard(self):
+        self.dlc_ticks.set_rows(dlc_manage_rows(self._dlc_rows))
+        self._dlc_pending()
+
+    def _dlc_apply(self):
+        g = self.game or {}
+        add, drop = dlc_change(self._dlc_rows, self.dlc_ticks.ticked())
+        if (add or drop) and g.get('store_spec'):
+            self.dlc_bar.setVisible(False)
+            self.request.emit(['__dlc__', *dlc_change_args(g['store_spec'], add, drop)], '',
+                              False, 'action')
+            self._dlc_rows = []                       # read again once the job is done
 
     def _logs_tab(self):
         w = QWidget()
@@ -1883,6 +1968,16 @@ class DetailsPanel(QFrame):
             self.sec_launch.setVisible(False)
         if external:
             self.confirm.setVisible(False)
+        self.sec_dlc.setVisible(not external and dlc_wanted(g) and is_installed(g))
+        self.sec_dlc.set_summary(dlc_summary(g))
+        if not dlc_wanted(g) or g['slug'] != self._dlc_slug:
+            self._dlc_rows, self._dlc_slug = [], None
+            self.dlc_ticks.set_rows([])
+            self.dlc_bar.setVisible(False)
+            if dlc_wanted(g) and self.sec_dlc.is_open:
+                self._load_dlc(force=True)
+        elif self.sec_dlc.is_open and not self._dlc_rows and not self._dlc_busy:
+            self._load_dlc(force=True)
         steam = src == 'steam'
         self.steam_tools.setVisible(steam)
         for act in ('steam-props', 'protongen'):
@@ -1932,7 +2027,7 @@ class DetailsPanel(QFrame):
         similar = self._fill_similar()
         self.friends_box.set_game(self.game)
         line, tip = dlc_left_out_line((self.game or {}).get('store_dlc_left_out'))
-        self.dlc_note.setText(line)
+        self.dlc_note.setText(amp(line))
         self.dlc_note.setToolTip(tip)
         self.dlc_note.setVisible(bool(line))
         self.bare_note.setVisible(not (ctx or tiles or similar))
@@ -2068,6 +2163,7 @@ class DetailsPanel(QFrame):
 
     # Older keys (menus, shortcuts, the five sections before w-54) -> (tab, section).
     SECTION_KEYS = {'launch': ('manage', 'launch'), 'tune': ('manage', 'launch'),
+                    'dlc': ('manage', 'dlc'),
                     'files': ('manage', 'files'), 'snapshots': ('manage', 'files'),
                     'troubleshoot': ('manage', 'troubleshoot'), 'log': ('manage', 'troubleshoot'),
                     'about': ('overview', 'about'), 'compat': ('overview', 'tiles'),
@@ -2080,7 +2176,7 @@ class DetailsPanel(QFrame):
         tab, part = self.SECTION_KEYS.get(key, (None, None))
         if tab is None or self.tabs.item(tab).isHidden():
             return
-        sec = {'launch': self.sec_launch, 'files': self.sec_files,
+        sec = {'launch': self.sec_launch, 'dlc': self.sec_dlc, 'files': self.sec_files,
                'troubleshoot': self.sec_trouble}.get(part)
         if sec is not None and sec.isHidden():
             return
@@ -2397,15 +2493,17 @@ from .app import main  # noqa: E402
 from .art import (ART, art_source, fit_image, HERO_KINDS, LOGO_KINDS, placeholder_pixmap,
     rounded_pixmap)  # noqa: E402
 from .dashboard import _game_store_id, ClickRow  # noqa: E402
+from .dlc import (change as dlc_change, change_args as dlc_change_args,  # noqa: E402
+                  change_footer as dlc_change_footer, manage_rows as dlc_manage_rows)
 from .friends import FRIENDS, FriendsBlock, names_text  # noqa: E402
-from .gameinfo import (anticheat_warning, dlc_left_out_line, is_installed, play_enabled, play_label,
-    SOURCE_LABEL)  # noqa: E402
+from .gameinfo import (anticheat_warning, dlc_left_out_line, dlc_summary, dlc_wanted,  # noqa: E402
+    is_installed, play_enabled, play_label, SOURCE_LABEL)  # noqa: E402
 from .input import focus_and_reveal  # noqa: E402
 from .jobs import cli_json, in_thread  # noqa: E402
 from .launchpanel import LaunchPanel  # noqa: E402
 from .overview import (_FACTS, credits_text, game_facts, overview_facts, overview_model,
     studio_credits,
     OverviewTiles)  # noqa: E402,F401  (_FACTS, game_facts: tests patch them here)
-from .widgets import (amp, ask, clear_layout, FlowLayout, icon_button, icon_label, label,
+from .widgets import (amp, ask, clear_layout, FlowLayout, icon_button, icon_label, label, TickList,
     NoWheelCombo, plain_label, SegmentedControl, set_glyph_icon,
     soft_wrap)  # noqa: E402
