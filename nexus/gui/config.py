@@ -75,6 +75,8 @@ def load_config() -> dict:
     cfg['gamedb_enabled'] = gamedb.settings()['enabled']       # config, or the env token
     st = data.get('steam') if isinstance(data.get('steam'), dict) else {}
     cfg['steam_web_api_key'] = str(st.get('web_api_key') or '').strip() or None
+    it = data.get('itad') if isinstance(data.get('itad'), dict) else {}
+    cfg['itad_key'] = str(it.get('key') or '').strip() or None
     fr = data.get('friends') if isinstance(data.get('friends'), dict) else {}
     cfg['friends_enabled'] = fr.get('enabled', False) is True
     cfg['friends_steamid'] = str(fr.get('steamid') or '').strip() or None

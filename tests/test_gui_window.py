@@ -7641,6 +7641,38 @@ class Deals(unittest.TestCase):
                       'fetched_at': time.time(), 'stale': False, 'error': None}
         return d
 
+    def test_a_steam_account_brings_deals_and_upcoming_without_gamedb(self):
+        from nexus import localdeals
+        d = self._free_win(True)
+        d.set_gamedb(True)
+        calls = []
+        self.win.config['gamedb_enabled'] = False
+        with mock.patch.object(d, 'load_catalogue'), \
+                mock.patch.object(localdeals, 'available', lambda: True), \
+                patch_gui('cli_json', lambda args, cb, *_a: calls.append(args)):
+            self.win._sync_deals()
+            d.refresh(force=True)
+        seg = d.seg
+        for k in ('deals', 'upcoming'):
+            self.assertTrue(seg.item(k).isVisibleTo(d.tabs), k)
+        self.assertFalse(seg.item('backlog').isVisibleTo(d.tabs))   # Game-db only
+        self.assertTrue(d.connect_line.isHidden())
+        self.assertIn(['--gamedb', '--json', '--refresh'], calls)    # the CLI says where from
+        d.res = {'configured': True, 'source': 'steam', 'itad': True, 'fetched_at': time.time(),
+                 'summary': {'region': 'US', 'wishlist': [], 'radar': {'onSaleCount': 2}}}
+        d._sync_tags()
+        self.assertIn("from your Steam wishlist", d.status.text())
+        self.assertFalse(d.itad_link.isHidden())                     # ITAD's terms: a link
+        d.res['partial'] = {'loaded': 3, 'total': 9}
+        d._sync_tags()
+        self.assertIn("3 of 9 loaded", d.status.text())
+        from nexus.gui import deals as gd
+        links = gd.deal_links({'appid': 1, 'itadUrl': 'https://isthereanydeal.com/steam/app/1/'},
+                              'wishlist', None, set())[2]
+        self.assertIn(("View on IsThereAnyDeal", 'https://isthereanydeal.com/steam/app/1/'), links)
+        d.set_gamedb(False, False)                                   # the account goes away
+        self.assertEqual(d.section(), 'free')
+
     def test_deals_tab_shows_free_only_without_gamedb(self):
         d = self._free_win(True)
         d.set_gamedb(True)

@@ -478,7 +478,11 @@ def cmd_gamedb(section: str, refresh: bool, as_json: bool, time_budget: str = '1
     (cached 45 min; --refresh to bypass). section: all|deals|upcoming|backlog."""
     from nexus import gamedb, steamlib
     s = gamedb.settings()
+    local = False
     if not gamedb.configured(s):
+        from nexus import localdeals          # no Game-db: the Steam wishlist, when an account is known
+        local = not s['url_error'] and localdeals.available()
+    if not gamedb.configured(s) and not local:
         why = s['url_error'] or (
             "Game-db isn't set up — create a token on " f"{s['url']}/account and add it in "
             "Settings ([gamedb] token / NEXUS_GAMEDB_TOKEN, [gamedb] enabled = true)"
@@ -492,7 +496,7 @@ def cmd_gamedb(section: str, refresh: bool, as_json: bool, time_budget: str = '1
         print(why, file=sys.stderr)
         sys.exit(2)
     try:
-        res = gamedb.summary(refresh=refresh)
+        res = localdeals.summary(refresh_=refresh) if local else gamedb.summary(refresh=refresh)
     except gamedb.GameDbError as e:
         if as_json:
             print(json.dumps({'configured': True, 'url': s['url'],
@@ -504,8 +508,11 @@ def cmd_gamedb(section: str, refresh: bool, as_json: bool, time_budget: str = '1
     if as_json:
         installed = sorted({int(g['appid']) for g in steamlib.scan(STEAM_ROOT)
                             if str(g.get('appid', '')).isdigit()})
-        out = {'configured': True, 'url': s['url'], 'fetched_at': res['fetched_at'],
-               'stale': res['stale'], 'error': res['error'], 'installed_appids': installed}
+        out = {'configured': True, 'url': None if local else s['url'],
+               'fetched_at': res['fetched_at'], 'stale': res['stale'], 'error': res['error'],
+               'installed_appids': installed}
+        if local:                          # the Steam wishlist, not Game-db (w-256)
+            out.update(source='steam', itad=res['itad'], partial=res['partial'])
         try:
             out['owned_appids'] = sorted(_owned_store_ids())
         except Exception:                                 # noqa: BLE001 — optional
@@ -571,7 +578,8 @@ CONFIG_SECRETS = (('steamgriddb', 'api_key', 'SteamGridDB key'),
                   ('gamedb', 'token', 'Game-db token'),
                   ('torrent', 'password', 'torrent client password'),
                   ('notify', 'ntfy_token', 'ntfy token'),
-                  ('steam', 'web_api_key', 'Steam Web API key'))
+                  ('steam', 'web_api_key', 'Steam Web API key'),
+                  ('itad', 'key', 'IsThereAnyDeal key'))
 
 
 def config_secrets_doctor(add, group: str) -> None:

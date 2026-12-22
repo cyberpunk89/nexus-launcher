@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import (QApplication, QComboBox, QFrame, QGraphicsOpacityEf
     QLabel, QLineEdit, QMenu, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout,
     QWidget)
 
-from nexus import freebies, gamedb, hypervisor, pipeline
+from nexus import freebies, gamedb, hypervisor, localdeals, pipeline
 from nexus.features import has
 
 from .fmt import fmt_ago
@@ -61,6 +61,8 @@ def deal_was(price: dict) -> str | None:
     ("€10.03" at -44% -> "€17.91")."""
     cur, cut = price.get('current'), price.get('cutPct')
     text = price.get('currentStr') or ''
+    if cut and price.get('regularStr'):           # the Steam wishlist (w-256) knows it exactly
+        return price['regularStr']
     if not cur or not cut or not 0 < cut < 100 or not re.search(r'\d', text):
         return None
     was = cur / (1 - cut / 100)
@@ -143,6 +145,9 @@ def deal_links(item: dict, kind: str, base: str | None, installed: set):
         primary_label = "Open deal" if deal else "Open on Steam"
     if steam_page:
         links.append(("Open on Steam", steam_page))
+    itad = gamedb.safe_url(item.get('itadUrl'))             # the Steam wishlist's lowest price (w-256)
+    if itad:
+        links.append(("View on IsThereAnyDeal", itad))
     if base and appid:
         gdb = gamedb.safe_url(gamedb.detail_url(base, appid), base)
         if gdb:
@@ -723,6 +728,13 @@ class DealsPage(DF.FreeMixin, DH.HomeMixin, DC.SearchMixin, QWidget):
             t.setFixedHeight(SOFT_TAG_H)
             t.hide()
             head.addWidget(t)
+        self.itad_link = QPushButton("Lows via IsThereAnyDeal")     # w-256: ITAD asks for a link
+        self.itad_link.setObjectName("LaunchLinkMuted")
+        self.itad_link.setFlat(True)
+        self.itad_link.setToolTip(localdeals.ITAD_SITE)
+        self.itad_link.clicked.connect(lambda: self._open(localdeals.ITAD_SITE))
+        self.itad_link.hide()
+        head.addWidget(self.itad_link)
         head.addStretch()
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search your wishlist")
@@ -752,8 +764,7 @@ class DealsPage(DF.FreeMixin, DH.HomeMixin, DC.SearchMixin, QWidget):
                                    "library, installed, or installed from a repack")
         self.owned_chip.toggled.connect(self._owned_toggled)
         head.addWidget(self.owned_chip)
-        self.btn_refresh = icon_button(G['refresh'], "Refresh from Game-db (bypasses the "
-                                                     "45-minute cache)", 32)
+        self.btn_refresh = icon_button(G['refresh'], "Refresh (bypasses the cache)", 32)
         self.btn_refresh.clicked.connect(lambda: self.refresh(force=True))
         head.addWidget(self.btn_refresh)
         self.btn_more = icon_button(G['more'], "More", 32)
@@ -983,12 +994,21 @@ class DealsPage(DF.FreeMixin, DH.HomeMixin, DC.SearchMixin, QWidget):
             on = (d.get('radar') or {}).get('onSaleCount')
             count = f"{on} on sale" if on and self._section == 'deals' else ''
             sync = f"synced {fmt_ago(self.res.get('fetched_at'))} · region {d.get('region', '?')}"
+            if self.res.get('source') == 'steam':      # w-256: no Game-db behind it
+                sync += " · from your Steam wishlist"
+                part = self.res.get('partial')
+                if isinstance(part, dict):
+                    sync += f" · {part.get('loaded')} of {part.get('total')} loaded"
+                    sync += " · Refresh for the rest"
         else:
             count, sync = '', ("Loading…" if self._busy else '')
         self.tag_count.setText(count)
         self.tag_count.setVisible(bool(count))
         self.status.setText(sync)
         self.status.setVisible(bool(sync))
+        self.itad_link.setVisible(bool(sync) and view != 'results' and self._section != 'free'
+                                  and self.res.get('source') == 'steam'
+                                  and bool(self.res.get('itad')))
 
     def _chip(self, lay, text, checked, fn):
         c = QPushButton(text)

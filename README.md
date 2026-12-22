@@ -142,7 +142,10 @@ and Switch pads). Start it with F11, the controller's Menu button or `nexus --th
 
 ### Stay informed
 
-- **Deals, Upcoming and Backlog** (with a [Game-db](#game-db) server): wishlist sales sorted
+- **Deals, Upcoming and Backlog**: with just a Steam account on this PC, Deals and Upcoming
+  show your Steam wishlist (what is on sale, and when the rest comes out); a free
+  IsThereAnyDeal key adds each game's lowest price. A [Game-db](#game-db) server is the richer
+  option and adds Backlog: wishlist sales sorted
   by how close they are to an all-time low, a countdown for unreleased games, and tonight's
   three picks for the time you have. **Get it** on a deal finds the game's repack download,
   sends it to your torrent client and installs it when it's done, asking first when the match
@@ -194,7 +197,7 @@ run natively on Windows and need a compatibility layer on Linux.
 | Storage cleanup, health checks, move and back up games | ✓ | ✓ |
 | Save backup around uninstall | ✓ | ✓ (from the Ludusavi manifest) |
 | Torrent client control (Transmission, qBittorrent) | ✓ | ✓ |
-| Deals, Upcoming, Backlog (needs a [Game-db](#game-db) server) | ✓ | ✓ |
+| Deals, Upcoming (Steam wishlist, or a [Game-db](#game-db) server); Backlog (Game-db) | ✓ | ✓ |
 | Background alerts, tray icon, Discord status | ✓ | ✓ |
 | Runs in the background | systemd user service | tray, started with Windows |
 | App-menu entries | `.desktop` launchers | Start Menu shortcuts |

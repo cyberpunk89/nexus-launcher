@@ -22,7 +22,8 @@ class FreeMixin:
     """The Free section of DealsPage (and the Game-db gate around it)."""
     free_res: dict = {}                  # the last --freebies reply ({} = none yet)
     _free_busy = _free_loaded = False
-    _gamedb = True                       # Game-db is on: Deals, Upcoming and Backlog show
+    _gamedb = True                       # Deals has data (Game-db's or the Steam wishlist's)
+    _backlog = True                      # ... and Backlog shows too: only Game-db has it
     _services: list = list(freebies.SERVICES)
     _free_seen: list = []                # giveaway ids already looked at (the badge)
     _remembered = 'deals'                # the section to come back to when Game-db is off
@@ -44,7 +45,8 @@ class FreeMixin:
         row = QHBoxLayout(self.connect_line)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(SP['1'])
-        row.addWidget(label("Wishlist deals, upcoming releases and backlog need Game-db.",
+        row.addWidget(label("Wishlist deals and upcoming releases need Game-db or a Steam account "
+                            "on this PC; the backlog needs Game-db.",
                             "Muted"))
         self.connect_btn = QPushButton("Connect")
         self.connect_btn.setObjectName("LaunchLink")
@@ -55,25 +57,34 @@ class FreeMixin:
         self.connect_line.hide()
 
     # ---- the Game-db gate ----
-    def set_gamedb(self, on: bool):
-        """Game-db on: all four sections. Off: only Free (Deals, Upcoming and
-        Backlog hide, a line says what they need); the section you had is
-        kept and comes back when Game-db does."""
-        on = bool(on)
-        if on == self._gamedb:
+    def set_gamedb(self, on: bool, local: bool = False):
+        """Game-db on: all four sections. Only a Steam account (`local`, w-256):
+        Deals and Upcoming from its wishlist, Free; no Backlog. Neither: only
+        Free (a line says what the rest need); the section you had is kept and
+        comes back when its data does."""
+        has, backlog = bool(on) or bool(local), bool(on)
+        if (has, backlog) == (self._gamedb, self._backlog):
             return
-        if not on:
+        if not has:
             self._remembered = self._section
-        self._gamedb = on
+        elif self._section == 'backlog' and not backlog:
+            self._remembered = 'deals'
+        self._gamedb, self._backlog = has, backlog
         for key in SIDE:
-            self.seg.set_item_visible(key, on)
-        if on:
+            self.seg.set_item_visible(key, backlog if key == 'backlog' else has)
+        if has:
             self._section = self._remembered if self._remembered in dict(self.SECTIONS) \
                 else 'deals'
+            if self._section == 'backlog' and not backlog:
+                self._section = 'deals'
         else:
             self._section = 'free'
         self._fill_tabs()
         self._fill()
+
+    def has_deals(self) -> bool:
+        """Deals and Upcoming have a source: Game-db, or the Steam wishlist."""
+        return self._gamedb
 
     def load_catalogue(self):
         if self._gamedb:                       # FitGirl's search is a Game-db thing here

@@ -21,6 +21,7 @@ def load_config() -> dict:
            'snapshots_keep': 1, 'repacks': True,
            'report_relay': True, 'report_url': None, 'steam_web_api_key': None,
            'friends_enabled': False, 'friends_steamid': None, 'stats_count': None,
+           'itad_key': None, 'deals_country': None,
            'import_steam_log': True, 'ledger': True, 'prefer_native': True,
            'epic_client_id': None, 'epic_client_secret': None, 'epic_user_agent': None,
            'epic_label': None, 'auto_save_backup': True,
@@ -83,6 +84,11 @@ def load_config() -> dict:
         # Steam friends (nexus/cli/friends.py): the user's own Web API key.
         st = data.get('steam') if isinstance(data.get('steam'), dict) else {}
         cfg['steam_web_api_key'] = str(st.get('web_api_key') or '').strip() or None
+        # Deals without Game-db (nexus/localdeals.py): an optional IsThereAnyDeal key.
+        it = data.get('itad') if isinstance(data.get('itad'), dict) else {}
+        cfg['itad_key'] = str(it.get('key') or '').strip() or None
+        dl = data.get('deals') if isinstance(data.get('deals'), dict) else {}
+        cfg['deals_country'] = str(dl.get('country') or '').strip() or None
         fr = data.get('friends') if isinstance(data.get('friends'), dict) else {}
         cfg['friends_enabled'] = fr.get('enabled', False) is True
         cfg['friends_steamid'] = str(fr.get('steamid') or '').strip() or None
@@ -122,6 +128,7 @@ def load_config() -> dict:
     cfg['api_key'] = os.environ.get('STEAMGRIDDB_API_KEY') or cfg['api_key']
     cfg['steam_web_api_key'] = (os.environ.get('STEAM_WEB_API_KEY') or '').strip() \
         or cfg['steam_web_api_key']
+    cfg['itad_key'] = (os.environ.get('ITAD_API_KEY') or '').strip() or cfg['itad_key']
     return cfg
 
 

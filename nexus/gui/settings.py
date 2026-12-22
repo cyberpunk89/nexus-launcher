@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QFileDial
 
 from datetime import date
 
-from nexus import __version__, events, gamedb, platform, stats, updates
+from nexus import __version__, events, gamedb, localdeals, platform, stats, updates
 from nexus.features import has
 
 from .accounts import friends_problem, friends_status_text
@@ -41,6 +41,7 @@ SGDB_KEY_URL = 'https://www.steamgriddb.com/profile/preferences/api'
 STEAM_KEY_URL = 'https://steamcommunity.com/dev/apikey'
 STEAM_PRIVACY_URL = 'https://steamcommunity.com/my/edit/settings'
 STEAM_KEY_ENV = 'STEAM_WEB_API_KEY'
+ITAD_KEY_ENV = 'ITAD_API_KEY'
 STEAM_KEY_RE = re.compile(r'^[0-9A-Fa-f]{32}$')
 STEAMID_RE = re.compile(r'^7656119\d{10}$')
 LOCAL_URL_RE = re.compile(r'^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$')
@@ -1897,6 +1898,18 @@ class SettingsPage(QWidget):
         self._field_row(sec, "Steam account", "Whose Steam gets the shortcuts. Leave empty for "
                         "the last one signed in.", self.account, keywords="profile user",
                         key='steam_account')
+        sec = self._group(cat, 'itad', "Deals without Game-db", 'deals',
+                          "With a Steam account on this PC, Deals shows your Steam wishlist "
+                          "and what is on sale, with no Game-db.")
+        self.itad_key = self._secret(QLineEdit())
+        self.itad_key.setPlaceholderText("not set")
+        get = QPushButton("Get a key")
+        get.setToolTip("Opens IsThereAnyDeal's apps page (free, needs an account there)")
+        get.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(localdeals.ITAD_KEY_URL)))
+        self._field_row(sec, "IsThereAnyDeal key", "Optional. Adds the lowest price a game has "
+                        "had, from IsThereAnyDeal. Game ids go to isthereanydeal.com; your "
+                        "wishlist stays here.", self.itad_key, extra=(get,),
+                        keywords="itad historical low deals wishlist price", key='itad_key')
         self._build_stores(cat)
         self._build_friends(cat)
 
@@ -2422,7 +2435,7 @@ class SettingsPage(QWidget):
         leave them (or press Enter). Library preferences go out as signals."""
         for e in (self.key, self.fr_key, self.fr_steamid, self.base, self.scan_dir,
                   self.scan_more, self.account,
-                  self.gdb_url, self.gdb_token, self.gdb_device, self.tor_url, self.tor_user, self.tor_pass,
+                  self.gdb_url, self.gdb_token, self.gdb_device, self.itad_key, self.tor_url, self.tor_user, self.tor_pass,
                   self.tor_dir, self.tor_ratio):
             e.textChanged.connect(self._edited)
             e.editingFinished.connect(self.commit)
@@ -3087,6 +3100,10 @@ class SettingsPage(QWidget):
         self.gdb_token.setPlaceholderText("set by NEXUS_GAMEDB_TOKEN" if env_token else "gdb_…")
         self.gdb_games.setChecked(c.get('gamedb_games', True))
         self.gdb_device.setText(c.get('gamedb_device') or "")
+        env_itad = bool(os.environ.get(ITAD_KEY_ENV))
+        self.itad_key.setText("" if env_itad else (c.get('itad_key') or ""))
+        self.itad_key.setEnabled(not env_itad)
+        self.itad_key.setPlaceholderText(f"set by {ITAD_KEY_ENV}" if env_itad else "not set")
         env_key = bool(os.environ.get(STEAM_KEY_ENV))
         self.fr_key.setText("" if env_key else (c.get('steam_web_api_key') or ""))
         self.fr_key.setEnabled(not env_key)
@@ -3254,6 +3271,8 @@ class SettingsPage(QWidget):
                 self.fr_key, not fkey or bool(STEAM_KEY_RE.match(fkey)),
                 "A Steam Web API key is 32 letters and digits (0-9 and A-F)."):
             put('steam', 'web_api_key', fkey, c.get('steam_web_api_key'))
+        if self.itad_key.isEnabled():
+            put('itad', 'key', self.itad_key.text().strip() or None, c.get('itad_key'))
         put('friends', 'enabled', self.fr_enabled.isChecked(), c.get('friends_enabled', False))
         sid = self.fr_steamid.text().strip() or None
         if self._check(self.fr_steamid, not sid or bool(STEAMID_RE.match(sid)),

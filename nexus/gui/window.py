@@ -14,7 +14,7 @@ from PyQt6.QtGui import QColor, QDesktopServices, QPainter
 from PyQt6.QtWidgets import (QApplication, QMainWindow, QSplitter, QSplitterHandle,
     QStackedWidget, QVBoxLayout, QWidget)
 
-from nexus import __version__, events, freebies, gamedb, paths as NX, platform, stats
+from nexus import __version__, events, freebies, gamedb, localdeals, paths as NX, platform, stats
 from nexus.features import has
 
 from .. import smart, updates
@@ -1051,7 +1051,13 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         """Deals is always there: Free needs no setup. Game-db's own sections
         (Deals, Upcoming, Backlog) come and go with Game-db."""
         self.nav[self.DEALS].setVisible(True)
-        self.dealspage.set_gamedb(bool(self.config.get('gamedb_enabled')))
+        gdb = bool(self.config.get('gamedb_enabled'))
+        local = not gdb and localdeals.available()      # w-256: the Steam wishlist instead
+        self.dealspage.set_gamedb(gdb, local)
+        if getattr(self, '_deals_source', None) not in (None, (gdb, local)):
+            self.dealspage.res, self.dealspage._loaded = {}, False
+            self.dealspage.emit_counts()
+        self._deals_source = (gdb, local)
 
     def _deals_count(self, n):
         self.nav[self.DEALS].set_badge(n or '', 'accent')
@@ -1074,7 +1080,7 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
                 'gamedb_enabled'):
             self.dealspage.res, self.dealspage._loaded = {}, False
             self.dealspage.emit_counts()              # only free games left to count
-            if self.config.get('gamedb_enabled'):
+            if self.dealspage.has_deals():
                 self.dealspage.refresh()
         self.dash_update('news', 'deals')
         # Steam friends may have been switched on or off, or got a key.

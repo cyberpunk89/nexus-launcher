@@ -340,6 +340,13 @@ window (or at a big Size) the page tabs fold into **More** first, then the label
   article, Copy link, Show game; ⌃/⌄ walk the stories, Esc closes). Pictures are fetched
   only when their card nears the screen, and cards are built 36 at a time. Add your own
   https RSS/Atom feeds under **Manage feeds**. Can be hidden in Settings.
+- **Deals without Game-db** — with a Steam account on this PC, Deals and Upcoming read your
+  Steam wishlist (`nexus/localdeals.py`): Steam's public wishlist, prices and release dates,
+  cached an hour under `~/.cache/nexus/steam-deals.json` (0600). A private wishlist says so.
+  The country for prices is the system's region, or `[deals] country = "DE"`. An optional
+  IsThereAnyDeal key (Settings → Accounts, `[itad] key`, or `ITAD_API_KEY`) adds each game's
+  lowest price ever, kept a day. Backlog stays Game-db only; with Game-db set up, nothing
+  here changes.
 - **Deals** (with [Game-db](#game-db-integration)) — three tabs. **Deals**: your Steam
   wishlist, on-sale games first (closest to their all-time low), with price, discount,
   all-time-low / near-low pills, best shop, bundle and ProtonDB tier; filter On sale ·

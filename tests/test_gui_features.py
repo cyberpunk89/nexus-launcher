@@ -624,7 +624,8 @@ class SettingsCategories(unittest.TestCase):
     VALID = {'base': '/tmp/nexus-games', 'scan_dir': '/tmp/nexus-dl',
              'scan_more': '/tmp/a; /tmp/b', 'account': 'someone', 'key': 'abc123',
              'gdb_url': 'https://gamedb.example.com', 'gdb_token': 'gdb_' + 'a' * 43,
-             'gdb_device': 'Test PC', 'tor_url': 'http://127.0.0.1:9091', 'tor_user': 'me',
+             'gdb_device': 'Test PC', 'itad_key': 'itad-' + 'a' * 20,
+             'tor_url': 'http://127.0.0.1:9091', 'tor_user': 'me',
              'tor_pass': 'secret', 'tor_dir': '/tmp/nexus-torrents', 'tor_ratio': '1.5',
              'custom': '#123456', 'fr_key': '0123456789ABCDEF' * 2,
              'fr_steamid': '76561190000000001'}
@@ -667,9 +668,10 @@ class SettingsCategories(unittest.TestCase):
         # w-238: the Vespers card (Special events)
         # w-247: Playing › Saves, Back up saves after playing
         # w-261: Accounts › Play time for the stores, Epic and GOG
+        # w-256: Accounts › Deals without Game-db, the IsThereAnyDeal key
         # A git-excluded "<key>-try" event file (dated to try an event live) adds its card.
         tries = sum(k.startswith('events.') and k.endswith('-try') for k in page.rows)
-        self.assertEqual(len(page.rows) - tries, 97 + features.has('steam_log')
+        self.assertEqual(len(page.rows) - tries, 98 + features.has('steam_log')
                          + features.has('proton') + features.has('native_games'))
         self.assertEqual(sorted(page.rows.values(), key=id), sorted(rows, key=id))
         for key, row in page.rows.items():

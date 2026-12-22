@@ -14,6 +14,11 @@ are ordinary downloads with no id; like any download, the site sees your IP addr
 exceptions are the store accounts you sign in to (below): those requests carry your
 account's sign-in token, as they do in the store's own launcher. Deals › Free reads the
 current giveaways from GamerPower (`www.gamerpower.com`), an ordinary download with no id.
+Without Game-db, Deals reads your Steam wishlist: Steam is asked for the list of the Steam
+account on this computer (public lists only) and for the prices and release dates of those
+games. If you add an IsThereAnyDeal key in Settings, the Steam ids of those games (no name, no
+account) go to `api.isthereanydeal.com` to fetch their lowest prices; the key stays in
+`config.toml`.
 
 On Linux, Play history also reads Steam's local game log (`logs/gameprocess_log.txt`), so
 games you played while Nexus was closed still count. Only the game, start and end times are
