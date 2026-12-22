@@ -1023,6 +1023,19 @@ nexus-cli --prefix-tool <slug> winecfg           # also: regedit, winetricks, ki
 Until a game has a profile, the launch options you set in Steam/Heroic yourself are left
 alone. In the GUI all of this is on the game's page (click its tile) under *Launch*.
 
+**Steam games follow the base profile too** (opt in, per game): a Steam game's page has *Use
+my base profile* under *Launch*, and **Settings → Playing → Base profile → Choose Steam
+games…** ticks every game that has no Steam launch options of its own. Nexus adds one short
+hook before `%command%` in that game's Steam launch options (written only while Steam is
+closed; otherwise it waits and is written when Steam closes), and the hook starts the game with
+your base profile's env vars, wrappers and arguments. Your own Steam options always win where
+they overlap, and turning it off puts the line back exactly as it was. Steam keeps choosing
+the Proton build; OptiScaler isn't applied to Steam games. Native Linux games and Steam's own
+tools are left out, anti-cheat games get a suggestion to use GE-Proton instead, and with
+Flatpak Steam the base's wrappers are left out (the sandbox can't run them). **Doctor** finds a
+game whose hook is gone and puts it back or removes it. From a terminal: `--steam-base APPID
+on|off`, `--steam-base-status [APPID] --json`.
+
 **The base launch profile** is one profile your games can follow: a game that follows it
 runs the base plus its own changes (a variable, a wrapper, MangoHud items), and a change
 to the base reaches every following game — `launch.sh` at its next launch, Steam and Heroic
