@@ -553,11 +553,11 @@ def cmd_track_session(slug: str, launcher: str) -> None:
 
 def backup_saves_after(slug: str, entry: dict, played: bool) -> None:
     """w-247: after a real session (history.is_session) of a game Nexus
-    can back up (a Wine prefix, or a native Windows install), start
+    can back up (a Wine prefix, or a native Windows or Linux install), start
     `--backup-saves SLUG --auto` as its own detached job: it copies only
     when the saves changed and keeps the newest few, and the tracker exits
     now. [saves] auto_backup = false turns it off. Never raises."""
-    if not played or not (entry.get('wine_prefix') or entry.get('platform') == 'windows'):
+    if not played or not (entry.get('wine_prefix') or entry.get('platform') in ('windows', 'linux')):
         return
     try:
         if not load_config().get('auto_save_backup', True):

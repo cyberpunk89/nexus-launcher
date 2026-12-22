@@ -926,6 +926,7 @@ class AdoptSync(HeroicWorld):
                   mock.patch.object(steamlib, 'find_heroic_config', lambda: self.cfg),
                   mock.patch.object(features, 'FEATURES', features.FEATURES | {'proton', 'heroic'}),
                   mock.patch.object(net, 'Pool', side_effect=AssertionError('no CDN here')),
+                  mock.patch('nexus.saves.load_index', lambda *a, **k: None),   # no manifest fetch (w-248)
                   patch_cli('prepare_prefix', prepare),
                   patch_cli('resolve_umu_gameid', return_value=None)):
             p.start()

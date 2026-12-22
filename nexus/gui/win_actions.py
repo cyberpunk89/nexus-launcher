@@ -366,6 +366,11 @@ class ActionsMixin:
         elif action == 'open-folder' and src != 'nexus':
             if game.get('install_dir') and Path(game['install_dir']).is_dir():
                 QDesktopServices.openUrl(QUrl.fromLocalFile(game['install_dir']))
+        elif action in ('backup-saves', 'restore-saves') and src == 'steam':
+            back = action == 'backup-saves'         # a Steam game's compatdata (w-248)
+            self.run(['--backup-saves' if back else '--restore-saves', slug],
+                     f"Backing up {name}'s saves" if back else f"Restoring saves for {name}",
+                     slug, 'task', False)
         elif src != 'nexus':
             return                                  # Nexus-only action
         elif action == 'launch':

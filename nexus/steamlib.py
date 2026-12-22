@@ -463,6 +463,21 @@ def _manifests(lib: Path):
         yield acf, st, appid, name
 
 
+def installed_app(steam_root: Path, appid: int) -> dict | None:
+    """One installed Steam game by appid, without a library scan:
+    {appid, name, install_dir, library, compatdata} (paths as text, where
+    Steam keeps them; they may not exist). None when no library has it."""
+    for lib in library_folders(steam_root):
+        for _acf, st, aid, name in _manifests(lib):
+            if aid != int(appid):
+                continue
+            idir = _ci(st, 'installdir') or ''
+            return {'appid': aid, 'name': name or idir or str(aid), 'library': str(lib),
+                    'install_dir': str(lib / 'steamapps' / 'common' / idir) if idir else None,
+                    'compatdata': str(lib / 'steamapps' / 'compatdata' / str(aid))}
+    return None
+
+
 def library_count(lib: Path) -> int:
     """Fully installed games (no tools, no partial downloads) in one library."""
     return sum(1 for _a, st, _i, _n in _manifests(lib)

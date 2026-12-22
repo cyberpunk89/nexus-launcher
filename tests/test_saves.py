@@ -77,10 +77,11 @@ def index():
 
 
 class Index(unittest.TestCase):
-    def test_keeps_windows_save_paths_only(self):
+    def test_keeps_windows_and_linux_save_paths_only(self):
         g = index()['games']
         self.assertNotIn('! Bastard Gold !', g)          # registry only
-        self.assertEqual(g['Anyway: The Game'], [['<winLocalAppData>/anyway', ['windows']]])
+        self.assertEqual(g['Anyway: The Game'], [['<winLocalAppData>/anyway', ['windows']],
+                                                 ['<xdgData>/anyway', ['linux']]])
         paths = [p for p, _ in g['Hollow Knight™']]
         self.assertIn('<base>/saves', paths)
         self.assertIn('<winDocuments>/My Games/HK/<storeUserId>/user.sav', paths)
@@ -179,7 +180,8 @@ class BackupRestore(unittest.TestCase):
         self.assertEqual((n, failed), (2, []))
         self.assertEqual(dest.parent, self.t / 'saves' / 'hk')
         mapping = json.loads((dest / savedata.SAVE_FILES_MAP).read_text())
-        self.assertEqual(sorted(mapping.values()), sorted([str(a), str(b)]))
+        # given folders, each file is also recorded as placeholder + path (w-248)
+        self.assertEqual(sorted(v['path'] for v in mapping.values()), sorted([str(a), str(b)]))
         a.unlink()
         b.write_text('changed')
         self.assertEqual(savedata.restore_manifest_saves('hk'), (2, []))

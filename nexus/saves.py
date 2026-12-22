@@ -27,7 +27,7 @@ MANIFEST_DIR = CACHE_DIR / 'ludusavi'
 INDEX_PATH = MANIFEST_DIR / 'index.json'
 ETAG_PATH = MANIFEST_DIR / 'etag'
 MAX_AGE = 7 * 86400                  # the manifest is rebuilt daily; weekly is plenty
-INDEX_VERSION = 1
+INDEX_VERSION = 2          # 2: Linux paths kept too (w-248)
 
 
 # ---------------------------------------------------------------- manifest
@@ -74,7 +74,7 @@ def _indent(line: str) -> int:
 def build_index(lines) -> dict:
     """The index from the manifest's lines. Only what saves need is kept:
     each game's `files` (path → tags, oses), its Steam appids and aliases.
-    Paths for other OSes are dropped. The layout is fixed (two-space indents, one key per line), so this reads
+    Paths for systems other than Windows and Linux are dropped. The layout is fixed (two-space indents, one key per line), so this reads
     it line by line instead of being a YAML parser."""
     games: dict[str, list] = {}
     steam: dict[str, str] = {}
@@ -88,7 +88,7 @@ def build_index(lines) -> dict:
             return
         files = [[p, sorted(e['os'])] for p, e in entries.items()
                  if (not e['tags'] or 'save' in e['tags'])
-                 and (not e['os'] or 'windows' in e['os'])]
+                 and (not e['os'] or e['os'] & {'windows', 'linux'})]
         if files:
             games[title] = files
         for i in ids:
@@ -155,12 +155,24 @@ def norm_title(title: str) -> str:
     return re.sub(r'[^a-z0-9]+', '', t)
 
 
-def _read_index() -> dict | None:
+def _read_index(old_ok: bool = False) -> dict | None:
+    """The cached index; with `old_ok` also the previous version (1), which
+    holds the Windows paths only: good enough when nothing newer can be got."""
     try:
         idx = json.loads(INDEX_PATH.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return None
-    return idx if isinstance(idx, dict) and idx.get('version') == INDEX_VERSION else None
+    if not isinstance(idx, dict):
+        return None
+    return idx if idx.get('version') == INDEX_VERSION or (old_ok and idx.get('version') == 1) \
+        else None
+
+
+def cached_index() -> dict | None:
+    """The index we already have, of any age, never fetched: for the paths
+    that must not touch the network (uninstall and the make-room list of a
+    game that is not a Windows install)."""
+    return _read_index()
 
 
 def load_index(refresh: bool = False) -> dict | None:
@@ -169,6 +181,7 @@ def load_index(refresh: bool = False) -> dict | None:
     failed fetch serves the last index we have (or None), and isn't retried
     for net.FAIL_TTL, as net.cached_json does."""
     idx = _read_index()
+    old = _read_index(old_ok=True) if idx is None else None   # a v1 cache: stale, used if all else fails
     try:
         if idx is not None and not refresh and net._age(INDEX_PATH) < MAX_AGE:
             return idx
@@ -177,7 +190,7 @@ def load_index(refresh: bool = False) -> dict | None:
     failed = INDEX_PATH.with_name('index.failed')
     try:
         if not refresh and net._age(failed) < net.FAIL_TTL:
-            return idx
+            return idx or old
     except OSError:
         pass
     headers = {}
@@ -199,7 +212,7 @@ def load_index(refresh: bool = False) -> dict | None:
             net.write_atomic(failed, str(e)[:200])
         except OSError:
             pass
-        return idx
+        return idx or old
     idx = build_index(raw.decode('utf-8', 'replace').splitlines())
     if net.save_json(INDEX_PATH, idx, separators=(',', ':')):
         failed.unlink(missing_ok=True)
@@ -260,6 +273,35 @@ def windows_folders(home: Path | None = None) -> dict[str, str]:
     }
 
 
+def prefix_folders(pfx: Path) -> dict[str, str]:
+    """The manifest's placeholders for a Wine prefix `pfx` (the folder holding
+    drive_c): where a Windows game running in it keeps its saves. Proton and
+    Nexus's own prefixes both use the user `steamuser`."""
+    pfx = Path(pfx)
+    c = pfx / 'drive_c'
+    h = c / 'users' / 'steamuser'
+    return {
+        '<home>': str(h),
+        '<winAppData>': str(h / 'AppData' / 'Roaming'),
+        '<winLocalAppData>': str(h / 'AppData' / 'Local'),
+        '<winDocuments>': str(h / 'Documents'),
+        '<winPublic>': str(c / 'users' / 'Public'),
+        '<winProgramData>': str(c / 'ProgramData'),
+    }
+
+
+def linux_folders(home: Path | None = None) -> dict[str, str]:
+    """The placeholders for a native Linux game: the real home and the XDG
+    data and config folders (their variables, else the defaults under home)."""
+    h = Path(home) if home is not None else Path.home()
+    env = os.environ if home is None else {}
+    return {
+        '<home>': str(h),
+        '<xdgData>': env.get('XDG_DATA_HOME') or str(h / '.local' / 'share'),
+        '<xdgConfig>': env.get('XDG_CONFIG_HOME') or str(h / '.config'),
+    }
+
+
 _PLACEHOLDER = re.compile(r'<[A-Za-z]+>')
 
 
@@ -289,16 +331,18 @@ def _fixed_root(pattern: str) -> Path:
 
 
 def resolve(entry: list, base: Path, folders: dict[str, str] | None = None,
-            noise=None) -> list[tuple[Path, Path]]:
+            noise=None, system: str = 'windows') -> list[tuple[Path, Path]]:
     """Existing save files for a game's manifest `entry` (its index list of
-    [path, oses]), installed in `base`. Each is (file, root): `root` is the
+    [path, oses]), installed in `base`, for the paths that apply on `system`
+    ('windows', which includes a Windows game in a Wine prefix, or 'linux').
+    Each is (file, root): `root` is the
     folder the pattern names, so noise is judged below it (a log or cache in
     the game's own save folder, as `noise(rel)` decides)."""
     folders = windows_folders() if folders is None else folders
     seen: set[Path] = set()
     out: list[tuple[Path, Path]] = []
     for path, oses in entry:
-        if oses and 'windows' not in oses:
+        if oses and system not in oses:
             continue
         pattern = expand(path, base, folders)
         if pattern is None:

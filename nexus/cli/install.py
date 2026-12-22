@@ -292,7 +292,10 @@ def _install(args, install_base: Path, report: 'InstallReport') -> None:
                     ans = 'n'
                 do_restore = ans in ('y', 'yes')
             if do_restore:
-                n, failed = restore_prefix_saves(slug, wine_prefix) or (0, [])
+                from nexus import saves
+                n, failed = (restore_manifest_saves(slug, saves.prefix_folders(wine_prefix))
+                             if is_manifest_backup(backup)
+                             else restore_prefix_saves(slug, wine_prefix)) or (0, [])
                 if n:
                     log.print(f"  Restored {n} save file(s) from {backup.name}.")
                 if failed:
@@ -604,4 +607,5 @@ from .runner import (browser_muted, damaged_protons, find_proton, init_prefix,
 from .sgdb import fetch_artwork  # noqa: E402
 from .snapshots import auto_snapshot, make_game_dir  # noqa: E402
 from .steam import add_steam_shortcut_native, steam_is_running  # noqa: E402
-from .savedata import latest_save_backup, restore_prefix_saves  # noqa: E402
+from .savedata import (is_manifest_backup, latest_save_backup, restore_manifest_saves,  # noqa: E402
+                       restore_prefix_saves)

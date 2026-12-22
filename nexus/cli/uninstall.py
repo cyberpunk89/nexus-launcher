@@ -181,18 +181,22 @@ def _remove_gog_keys(entry: dict) -> None:
 
 
 def _save_lookup(entry: dict, owned_dir: Path, **index) -> tuple:
-    """(state, hits, manifest entry, why unknown) for a game's saves: Linux
-    looks in its prefix; Windows has no prefix, the Ludusavi manifest says
-    where (nexus.saves), and a game it doesn't know is 'unknown'. `index=`:
-    the save index, loaded once by the caller (manifest_save_entry)."""
-    if entry.get('platform') == 'windows':
-        save_entry, why = manifest_save_entry(entry, **index)
-        if save_entry is None:
-            return 'unknown', [], None, why
-        hits = [f for f, _root in saves.resolve(save_entry, owned_dir, noise=_is_save_noise)]
+    """(state, hits, save source, why unknown) for a game's saves, for every
+    kind of game (savedata.save_source): where the Ludusavi index says
+    (nexus.saves) for a Windows install, a native Linux game, or a Wine-prefix
+    game it knows (from the cached index only, never fetched); else the scan of the prefix. A game the index doesn't know,
+    and that has no prefix to scan, is 'unknown'. `index=`: the save index,
+    loaded once by the caller (manifest_save_entry)."""
+    if entry.get('platform') != 'windows':      # no fetch here: the cached index, else the scan
+        index = {'index': saves.cached_index()}
+    src = save_source(entry, owned_dir=owned_dir, **index)
+    if src is None:                         # nothing Nexus manages: the old look at the folder
+        hits = find_prefix_savedata(owned_dir)
+    elif src.kind is None:
+        return 'unknown', [], None, src.why
     else:
-        save_entry, hits = None, find_prefix_savedata(owned_dir)
-    return ('found' if hits else 'none'), hits, save_entry, None
+        hits = source_files(src)
+    return ('found' if hits else 'none'), hits, src, None
 
 
 def saves_state(entry: dict, owned_dir: Path, **index) -> tuple[str, list]:
@@ -245,10 +249,10 @@ def cmd_uninstall(install_base: Path, slug: str, yes: bool = False,
             sys.exit(2)
 
     windows = entry.get('platform') == 'windows'
-    save_entry, save_hits = None, []
+    save_src, save_hits = None, []
     # Windows looks only when it may back up (the manifest can be a download).
     if owned_dir and (not windows or save_backup or not yes):
-        save_hits, save_entry, why = _save_lookup(entry, owned_dir)[1:]
+        save_hits, save_src, why = _save_lookup(entry, owned_dir)[1:]
         if why:
             print(f"  {why}: nothing is backed up, and any saves in your user folder "
                   f"are left where they are.")
@@ -278,10 +282,14 @@ def cmd_uninstall(install_base: Path, slug: str, yes: bool = False,
     print("  (install logs are kept)")
 
     do_backup = save_backup
-    if save_hits and windows:
+    # Where the index says (Windows, native Linux): said so. A Wine prefix keeps its old wording.
+    if save_hits and (windows or (save_src is not None and save_src.kind == 'manifest'
+                                  and save_src.prefix is None)):
         print(f"  Found {len(save_hits)} save file(s) where this game keeps them.")
         if save_backup:
             print("  They will be backed up and offered back if you reinstall this game.")
+        elif yes:
+            print("  NOT backing them up (pass --save-backup to keep a copy).")
         else:
             try:
                 ans = input("  Back them up before removing? [y/N] ").strip().lower()
@@ -338,7 +346,7 @@ def cmd_uninstall(install_base: Path, slug: str, yes: bool = False,
             return
 
     if save_hits and do_backup:
-        result = (backup_manifest_saves(slug, owned_dir, save_entry) if windows
+        result = (backup_source(slug, save_src) if save_src is not None
                   else backup_prefix_saves(slug, owned_dir))
         if result and result[2]:
             _report_failed_copies(result[2], "save file(s)")
@@ -449,7 +457,7 @@ def make_room(install_base: Path, needs: list, keep: list = ()) -> dict:
         w['of'].append(i)
     keep = set(keep or ())
     steam_open = None
-    index: dict = {}                # Windows: the save manifest, loaded once a run
+    index: dict = {}                # the save index, loaded once a run
     games = []
     for g in managed_entries(install_base) if want else ():
         slug = g['slug']
@@ -474,7 +482,7 @@ def make_room(install_base: Path, needs: list, keep: list = ()) -> dict:
             size = dir_size_bytes(owned)
         windows = g.get('platform') == 'windows'
         saves_of = None
-        if not blocked:             # only what may be picked: the manifest can be a fetch
+        if not blocked:             # only what may be picked: the index can be a fetch
             if windows and 'index' not in index:
                 index['index'] = saves.load_index()
             saves_of = saves_state(g, owned, **index)[0]
@@ -533,8 +541,8 @@ from .heroic import remove_heroic_entry  # noqa: E402
 from .integrity import integrity_manifest_path  # noqa: E402
 from .manage import managed_entries  # noqa: E402
 from .registry import registry_get, unregister_game  # noqa: E402
-from .savedata import (_is_save_noise, _report_failed_copies, backup_manifest_saves,
-    backup_prefix_saves, find_prefix_savedata, manifest_save_entry)  # noqa: E402
+from .savedata import (_report_failed_copies, backup_prefix_saves, backup_source,
+    find_prefix_savedata, save_source, source_files)  # noqa: E402
 from .snapshots import remove_game_dir, snapshot_dirs  # noqa: E402
 from .steam import _wait_for_steam_closed, steam_is_running  # noqa: E402
 from .sunshine import game_has_steam_shortcut, game_processes, remove_steam_shortcut  # noqa: E402

@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import re
 import signal
 import sys
 import time
@@ -799,29 +800,65 @@ def _refuse_unavailable(parser, args) -> None:
             sys.exit(2)
 
 
+def _saves_source(slug: str):
+    """Where `slug`'s saves are (savedata.save_source): a managed game, or a
+    Steam library game by `steam-<appid>`. None: nothing Nexus can back up."""
+    entry = registry_get(slug)
+    if entry:
+        return save_source(entry)
+    m = re.fullmatch(r'steam-([0-9]+)', slug)
+    return steam_save_source(m.group(1)) if m and features.has('compatdata') else None
+
+
+def _no_saves_source(slug: str) -> None:
+    print(f"'{slug}' is not a game Nexus manages (or a Steam game) with saves to find",
+          file=sys.stderr)
+    sys.exit(1)
+
+
 def _cmd_restore_saves(args, install_base):
-    entry = registry_get(args.restore_saves)
-    if entry and entry.get('platform') == 'windows':
-        _restore_manifest_saves(args.restore_saves, entry)
-    if not entry or not entry.get('wine_prefix'):
-        print(f"'{args.restore_saves}' is not a managed game with a prefix",
-              file=sys.stderr)
-        sys.exit(1)
-    latest = latest_save_backup(args.restore_saves)
+    """--restore-saves SLUG: put the newest save backup back. What is there
+    now is kept first (PRE_RESTORE), so a restore never loses progress, and
+    if it can't be kept nothing is overwritten."""
+    slug = args.restore_saves
+    src = _saves_source(slug)
+    if src is None:
+        _no_saves_source(slug)
+    latest = latest_save_backup(slug)
     if latest is None:
-        print(f"No save backup found for '{args.restore_saves}'")
+        print(f"No save backup found for '{slug}'")
         sys.exit(1)
-    # What's there now is kept first: a restore never loses progress.
-    before = backup_prefix_saves(args.restore_saves, Path(entry['wine_prefix']),
-                                 suffix=PRE_RESTORE)
+    if is_manifest_backup(latest):
+        if src.entry is not None:
+            kept = set(source_files(src))
+            before = backup_manifest_saves(slug, src.base, src.entry, src.folders,
+                                           suffix=PRE_RESTORE, system=src.system,
+                                           scan_pfx=src.pfx if src.prefix is not None else None)
+        elif src.pfx is not None:          # a prefix game, index unavailable: the scan keeps them
+            kept = set(source_files(src._replace(kind='prefix')))
+            before = backup_prefix_saves(slug, src.prefix, suffix=PRE_RESTORE)
+        else:
+            print(f"{src.why or NO_SAVE_PATHS}, so it can't keep the current ones first. "
+                  f"Nothing was restored.", file=sys.stderr)
+            sys.exit(1)
+        restore = lambda: restore_manifest_saves(slug, src.folders, src.base, kept)   # noqa: E731
+        where = ''
+    elif src.pfx is not None:                      # copied out of a Wine prefix
+        before = backup_prefix_saves(slug, src.prefix, suffix=PRE_RESTORE)
+        restore = lambda: restore_prefix_saves(slug, src.pfx)                    # noqa: E731
+        where = f" into {src.pfx}"
+    else:
+        print(f"The latest save backup ({latest.name}) came from a Wine prefix; Nexus can't "
+              f"tell where those files go for this game.", file=sys.stderr)
+        sys.exit(1)
     if before and before[2]:
         _report_failed_copies(before[2], "current save file(s)")
         print("Nothing was restored, so nothing was overwritten.", file=sys.stderr)
         sys.exit(1)
     if before:
         print(f"Kept the current saves ({before[1]} file(s)) in {before[0]}")
-    n, failed = restore_prefix_saves(args.restore_saves, Path(entry['wine_prefix']))
-    print(f"Restored {n} save file(s) from {latest.name} into {entry['wine_prefix']}")
+    n, failed = restore() or (0, [])
+    print(f"Restored {n} save file(s) from {latest.name}{where}")
     if failed:
         _report_failed_copies(failed, "save file(s)")
         sys.exit(1)
@@ -830,33 +867,25 @@ def _cmd_restore_saves(args, install_base):
 
 def _cmd_backup_saves(args, install_base):
     """--backup-saves SLUG: a save backup now (w-194), as --uninstall
-    --save-backup takes one: from the Wine prefix, or on a native Windows
-    install where the Ludusavi manifest says."""
+    --save-backup takes one: where the Ludusavi index says (a Windows or
+    native install, a Wine prefix, a Steam game's compatdata), else from the
+    Wine prefix by scanning it."""
     slug = args.backup_saves
     auto = getattr(args, 'auto_backup', False)
     if auto and not load_config().get('auto_save_backup', True):
         print("Automatic save backups are off ([saves] auto_backup).")
         sys.exit(0)
-    entry = registry_get(slug)
-    save_entry = None
-    if entry and entry.get('platform') == 'windows':
-        save_entry, why = manifest_save_entry(entry)
-        if save_entry is None:
-            print(f"{why}. Nothing was backed up.", file=sys.stderr)
-            sys.exit(0 if auto else 1)
-        game_dir = Path(entry.get('install_dir') or Path(entry['exe']).parent)
-    elif entry and entry.get('wine_prefix'):
-        game_dir = Path(entry['wine_prefix'])
-    else:
-        print(f"'{slug}' is not a managed game with a prefix", file=sys.stderr)
-        sys.exit(1)
-    fingerprint = saves_fingerprint(save_files(game_dir, save_entry))
+    src = _saves_source(slug)
+    if src is None:
+        _no_saves_source(slug)
+    if src.kind is None:
+        print(f"{src.why or NO_SAVE_PATHS}. Nothing was backed up.", file=sys.stderr)
+        sys.exit(0 if auto else 1)
+    fingerprint = saves_fingerprint(source_files(src))
     if auto and fingerprint and fingerprint == last_fingerprint(slug):
         print(f"Saves unchanged since the last backup of '{slug}'. Nothing was backed up.")
         sys.exit(0)
-    suffix = AUTO if auto else ''
-    result = (backup_manifest_saves(slug, game_dir, save_entry, suffix=suffix)
-              if save_entry is not None else backup_prefix_saves(slug, game_dir, suffix=suffix))
+    result = backup_source(slug, src, suffix=AUTO if auto else '')
     if not result:
         print(f"No save files found for '{slug}'. Nothing was backed up.")
         sys.exit(0 if auto else 1)
@@ -869,39 +898,6 @@ def _cmd_backup_saves(args, install_base):
     if auto:
         for d in prune_auto_backups(slug):
             print(f"Removed an older automatic backup: {d.name}")
-    sys.exit(0)
-
-
-def _restore_manifest_saves(slug: str, entry: dict) -> None:
-    """--restore-saves for a native Windows install: its saves are where the
-    Ludusavi manifest says, and the backup's files.json says where each goes."""
-    latest = latest_save_backup(slug)
-    if latest is None:
-        print(f"No save backup found for '{slug}'")
-        sys.exit(1)
-    if not is_manifest_backup(latest):
-        print(f"The latest save backup ({latest.name}) came from a Wine prefix; Nexus can't "
-              f"tell where those files go on Windows.", file=sys.stderr)
-        sys.exit(1)
-    save_entry, why = manifest_save_entry(entry)
-    if save_entry is None:
-        print(f"{why}, so it can't keep the current ones first. Nothing was restored.",
-              file=sys.stderr)
-        sys.exit(1)
-    # What's there now is kept first: a restore never loses progress.
-    game_dir = Path(entry.get('install_dir') or Path(entry['exe']).parent)
-    before = backup_manifest_saves(slug, game_dir, save_entry, suffix=PRE_RESTORE)
-    if before and before[2]:
-        _report_failed_copies(before[2], "current save file(s)")
-        print("Nothing was restored, so nothing was overwritten.", file=sys.stderr)
-        sys.exit(1)
-    if before:
-        print(f"Kept the current saves ({before[1]} file(s)) in {before[0]}")
-    n, failed = restore_manifest_saves(slug) or (0, [])
-    print(f"Restored {n} save file(s) from {latest.name}")
-    if failed:
-        _report_failed_copies(failed, "save file(s)")
-        sys.exit(1)
     sys.exit(0)
 
 
@@ -1322,9 +1318,10 @@ from .stores import (cmd_store_sign_in, cmd_store_sign_in_url,
 from .storeinstall import cmd_store_install, cmd_store_update, cmd_store_verify  # noqa: E402
 from .integrity import cmd_check_integrity  # noqa: E402
 from .savedata import (_report_failed_copies, AUTO, backup_manifest_saves, backup_prefix_saves,
-    is_manifest_backup, last_fingerprint, latest_save_backup, manifest_save_entry, PRE_RESTORE,
-    prune_auto_backups, remember_fingerprint, restore_manifest_saves, restore_prefix_saves,
-    save_files, saves_fingerprint)  # noqa: E402
+    backup_source, is_manifest_backup, last_fingerprint, latest_save_backup, NO_SAVE_PATHS,
+    PRE_RESTORE, prune_auto_backups, remember_fingerprint, restore_manifest_saves,
+    restore_prefix_saves, save_source, saves_fingerprint, source_files,
+    steam_save_source)  # noqa: E402
 from .sunshine import (cmd_launch, cmd_launch_via, cmd_sunshine, cmd_track_session,
     remove_steam_shortcut)  # noqa: E402
 from .uninstall import cmd_make_room, cmd_uninstall  # noqa: E402

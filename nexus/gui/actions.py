@@ -212,7 +212,10 @@ def _game_actions(game: dict, theatre: bool) -> list[GameAction]:
         out += [A('steam-page', "Open in Steam", 'tools'),
                 A('steam-props', "Steam properties…", 'tools'),
                 A('steam-verify', "Verify game files", 'tools'),
-                A('protongen', "Tune in protongen", 'tools')]
+                A('protongen', "Tune in protongen", 'tools'),
+                # Its saves are in Steam's compatdata (Proton), found through the Ludusavi index (w-248)
+                *([A('backup-saves', "Back up saves now", 'tools'),
+                   A('restore-saves', "Restore save backup", 'tools')] if has('compatdata') else [])]
     if src != 'nexus':                    # a repack is renamed for real, in Game settings
         out.append(A('rename-local', "Rename in library…", 'tools'))
         if game.get('store_name'):

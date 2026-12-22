@@ -653,6 +653,20 @@ class SaveData(unittest.TestCase):
         self.assertEqual(len(failed), 1)
 
 
+class BackupNames(unittest.TestCase):
+    def test_a_pruned_name_is_never_reused_in_the_same_second(self):
+        """w-247: TS-auto pruned while TS-2..4-auto stay; the next one is TS-5-auto."""
+        from nexus.cli import savedata
+        with tempfile.TemporaryDirectory() as t:
+            p = Path(t)
+            for n in ('T-2-auto', 'T-3-auto', 'T-4-auto', 'T-before-restore'):
+                (p / n).mkdir()
+            self.assertEqual(savedata._unique_dir(p, 'T', savedata.AUTO).name, 'T-5-auto')
+            self.assertEqual(savedata._unique_dir(p, 'U', savedata.AUTO).name, 'U-auto')
+            (p / 'U').mkdir()
+            self.assertEqual(savedata._unique_dir(p, 'U', savedata.AUTO).name, 'U-2-auto')
+
+
 class MakeRoom(unittest.TestCase):
     """--make-room (w-192): the library's games on a short drive, each with
     its size, last played, saves state and why it can't go now, ranked by

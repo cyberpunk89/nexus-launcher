@@ -520,6 +520,16 @@ class Behaviour(unittest.TestCase):
         self.assertEqual(ran, [])
         self.assertIn("running", self.toasts[-1][0])
 
+    def test_a_steam_game_backs_up_its_saves_through_the_cli(self):
+        """w-248: a Steam library game's id goes to --backup-saves as it is."""
+        ran = []
+        g = {'slug': 'steam-1', 'display_name': 'Beta', 'source': 'steam', 'appid': 1,
+             'installed': True}
+        with mock.patch.object(self.win, 'run', lambda *a, **k: ran.append(a)):
+            self.win.on_game_action('backup-saves', g)
+        self.assertEqual(ran, [(['--backup-saves', 'steam-1'], "Backing up Beta's saves",
+                                'steam-1', 'task', False)])
+
     def test_set_proton_with_build_runs_cli(self):
         ran = []
         with mock.patch.object(self.win, 'run', lambda *a, **k: ran.append(a)):

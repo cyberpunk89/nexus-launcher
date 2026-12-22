@@ -556,9 +556,20 @@ class Actions(unittest.TestCase):
         busy = {a.key: a.enabled for a in nx.game_actions({**g, 'busy': True})}
         self.assertFalse(busy['backup-saves'])
         self.assertFalse(busy['set-proton'])
-        steam = [a.key for a in nx.game_actions({'slug': 's', 'source': 'steam', 'appid': 1,
-                                                 'launcher': 'steam://x'})]
-        self.assertFalse({'backup-saves', 'set-proton'} & set(steam))
+        s = {'slug': 'steam-1', 'source': 'steam', 'appid': 1, 'launcher': 'steam://x',
+             'installed': True}
+        steam = {a.key: a for a in nx.game_actions(s)}
+        self.assertNotIn('set-proton', steam)                   # Steam's own Proton choice
+        for key, label in (('backup-saves', "Back up saves now"),      # w-248: through its compatdata
+                           ('restore-saves', "Restore save backup")):
+            self.assertEqual((steam[key].label, steam[key].sub), (label, "Maintenance"))
+        for key in ('backup-saves', 'restore-saves'):
+            self.assertFalse({a.key: a.enabled for a in nx.game_actions(
+                {**s, 'playing': True})}[key])
+        couch = [a.key for a in nx.game_actions(s, theatre=True)]
+        self.assertNotIn('backup-saves', couch)
+        owned = [a.key for a in nx.game_actions({**s, 'installed': False})]
+        self.assertFalse({'backup-saves', 'restore-saves'} & set(owned))   # nothing on disk yet
 
     def test_menu_renders_every_action(self):
         g = {'slug': 's', 'source': 'steam', 'appid': 1, 'launcher': 'steam://x',

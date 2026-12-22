@@ -6,8 +6,9 @@ import shutil
 import sys
 from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
-from .common import atomic_write, SAVES_DIR
+from .common import atomic_write, SAVES_DIR, STEAM_ROOT
 
 
 # Where Windows games (and the Steam-emu shims FitGirl repacks ship) put saves.
@@ -66,6 +67,17 @@ def _is_save_noise(rel: Path) -> bool:
     return any('cache' in d or d in _SAVE_NOISE_ANY for d in dirs)
 
 
+def _scan_hits(base: Path):
+    """_iter_savedata as (file, the save folder it was found under)."""
+    for rel in _SAVE_DIRS:
+        root = base / rel
+        if not root.is_dir():
+            continue
+        for f in root.rglob('*'):
+            if f.is_file() and not f.is_symlink() and not _is_save_noise(f.relative_to(root)):
+                yield f, root
+
+
 def _iter_savedata(base: Path):
     """Save-looking files under a prefix's drive (`base` holds drive_c)."""
     for rel in _SAVE_DIRS:
@@ -108,11 +120,17 @@ PRE_RESTORE = '-before-restore'
 
 
 def _unique_dir(parent: Path, name: str, suffix: str = '') -> Path:
-    """parent/name+suffix, or name-2+suffix, -3… if that already exists (two
-    backups in the same second must not merge into one)."""
-    d, n = parent / (name + suffix), 2
-    while d.exists():
-        d, n = parent / f"{name}-{n}{suffix}", n + 1
+    """parent/name+suffix, or name-N+suffix past every backup already named
+    for this second (two backups in the same second must not merge into one,
+    and a pruned name is never reused: the new one has to sort newest)."""
+    taken = [backup_order(c)[1] for c in parent.iterdir()
+             if c.is_dir() and backup_order(c)[0] == name] if parent.is_dir() else []
+    d = parent / (name + suffix)
+    if not taken and not d.exists():
+        return d
+    n = max(taken, default=1) + 1
+    while (d := parent / f"{name}-{n}{suffix}").exists():
+        n += 1
     return d
 
 
@@ -152,13 +170,26 @@ AUTO_KEEP = 3
 AUTO_STATE = '.last-backup.json'      # beside the backup folders: never restored
 
 
-def save_files(game_dir: Path, entry: list | None = None) -> list[Path]:
+def _union_hits(entry: list, base: Path, folders, system: str,
+                scan_pfx: Path | None = None) -> list[tuple[Path, Path]]:
+    """(file, root) for what the index names plus, for a Wine-prefix game,
+    what the prefix scan finds: an index that knows the game never hides a
+    save the scan would have kept. Each file once, the index's first."""
+    from nexus import saves
+    hits = saves.resolve(entry, base, folders, noise=_is_save_noise, system=system)
+    if scan_pfx is not None and scan_pfx.is_dir():
+        seen = {f for f, _r in hits}
+        hits += [(f, r) for f, r in _scan_hits(scan_pfx) if f not in seen]
+    return hits
+
+
+def save_files(game_dir: Path, entry: list | None = None, folders: dict | None = None,
+               system: str = 'windows', scan_pfx: Path | None = None) -> list[Path]:
     """The save files a backup of this game would copy now: from the Wine
     prefix (backup_prefix_saves' scan), or where the Ludusavi `entry` says
     (backup_manifest_saves' resolve)."""
     if entry is not None:
-        from nexus import saves
-        return [f for f, _root in saves.resolve(entry, game_dir, None, noise=_is_save_noise)]
+        return [f for f, _root in _union_hits(entry, game_dir, folders, system, scan_pfx)]
     pfx = game_dir / 'pfx'
     base = pfx if pfx.is_dir() else game_dir
     return list(_iter_savedata(base)) if base.is_dir() else []
@@ -258,20 +289,48 @@ def restore_prefix_saves(slug: str, wine_prefix: Path) -> tuple[int, list[Path]]
 SAVE_FILES_MAP = 'files.json'
 
 
+def _places(folders: dict | None, base) -> dict | None:
+    """The placeholder -> folder map a backup records its files against (and a
+    restore expands them with): the game's folders plus <base>. None when the
+    caller gave no folders (a native Windows install: absolute paths)."""
+    if folders is None:
+        return None
+    return {**folders, **({'<base>': str(base)} if base else {})}
+
+
+def _relative_form(f: Path, places: dict) -> list | None:
+    """[placeholder, path below it] for the deepest folder in `places` that
+    holds `f`; None when none does."""
+    best = None
+    for ph, root in places.items():
+        try:
+            rel = f.relative_to(root)
+        except ValueError:
+            continue
+        if best is None or len(root) > len(best[1]):
+            best = (ph, root, rel)
+    return [best[0], best[2].as_posix()] if best else None
+
+
 def backup_manifest_saves(slug: str, game_dir: Path, entry: list,
                           folders: dict[str, str] | None = None,
-                          suffix: str = '') -> tuple[Path, int, list[Path]] | None:
-    """backup_prefix_saves for a game with no prefix (a native Windows
-    install): copy the files its Ludusavi manifest `entry` names (see
-    nexus.saves) into SAVES_DIR/<slug>/<timestamp>/, with files.json mapping
-    each copy to its original path so restore_manifest_saves can put it back.
+                          suffix: str = '', system: str = 'windows',
+                          scan_pfx: Path | None = None) -> tuple[Path, int, list[Path]] | None:
+    """backup_prefix_saves for a game found through its Ludusavi manifest
+    `entry` (see nexus.saves): a native Windows install, a Wine-prefix game
+    or a native Linux one. Copies the files into SAVES_DIR/<slug>/<timestamp>/
+    with files.json mapping each copy to its original path. Given `folders`
+    (placeholders -> this game's folders) the map also records each file as
+    placeholder + relative path, so a restore after the game moved or was
+    reinstalled lands in its new folders. `game_dir` is <base>, the install
+    folder. `scan_pfx`: a Wine prefix whose scan joins the index's files.
     Same return as backup_prefix_saves."""
-    from nexus import saves
-    hits = saves.resolve(entry, game_dir, folders, noise=_is_save_noise)
+    hits = _union_hits(entry, game_dir, folders, system, scan_pfx)
     if not hits:
         return None
     ts = datetime.now().strftime('%Y%m%d-%H%M%S')
     dest_root = _unique_dir(SAVES_DIR / slug, ts, suffix)
+    places = _places(folders, game_dir)
     # One numbered folder per save location keeps two locations' same-named files apart.
     roots = list(dict.fromkeys(root for _f, root in hits))
     mapping, failed = {}, []
@@ -281,7 +340,8 @@ def backup_manifest_saves(slug: str, game_dir: Path, entry: list,
             dest = dest_root / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(f, dest)
-            mapping[rel.as_posix()] = str(f)
+            where = _relative_form(f, places) if places else None
+            mapping[rel.as_posix()] = {'path': str(f), 'rel': where} if where else str(f)
         except OSError:
             failed.append(f)
     dest_root.mkdir(parents=True, exist_ok=True)
@@ -289,10 +349,18 @@ def backup_manifest_saves(slug: str, game_dir: Path, entry: list,
     return dest_root, len(mapping), failed
 
 
-def restore_manifest_saves(slug: str) -> tuple[int, list[Path]] | None:
-    """Put the latest backup_manifest_saves backup for `slug` back where its
-    files.json says each file came from. Same return as restore_prefix_saves;
-    None also when the latest backup isn't a manifest one."""
+def restore_manifest_saves(slug: str, folders: dict[str, str] | None = None,
+                           base=None, kept: set | None = None) -> tuple[int, list[Path]] | None:
+    """Put the latest backup_manifest_saves backup for `slug` back. Where the
+    backup recorded a file as placeholder + path and `folders` (and `base`,
+    the install folder) can fill the placeholder in, it goes to that place in
+    the game's folders now; otherwise to the absolute path files.json holds
+    (the only form older backups have). `kept`: the files the caller's own
+    PRE_RESTORE copy already holds; any other existing file about to be
+    overwritten with different content is copied to a PRE_RESTORE folder of
+    its own first, and left alone (as failed) if that copy fails. Same return
+    as restore_prefix_saves; None also when the latest backup isn't a
+    manifest one."""
     latest = latest_save_backup(slug)
     if not latest:
         return None
@@ -300,16 +368,48 @@ def restore_manifest_saves(slug: str) -> tuple[int, list[Path]] | None:
         mapping = json.loads((latest / SAVE_FILES_MAP).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return None
+    places = _places(folders, base)
+    kept = kept or set()
+    guard: Path | None = None
+    guarded: dict[str, str] = {}
     count, failed = 0, []
     for rel, original in mapping.items():
+        path, where = ((original, None) if isinstance(original, str)
+                       else (original.get('path'), original.get('rel')))
         try:
-            dest = Path(original)
+            dest = Path(path)
+            if places and isinstance(where, list) and len(where) == 2 and where[0] in places:
+                sub = Path(where[1])
+                if sub.is_absolute() or '..' in sub.parts:
+                    raise OSError("odd path in files.json")
+                dest = Path(places[where[0]]) / sub
+            if dest.is_file() and dest not in kept and not _same_bytes(dest, latest / rel):
+                if guard is None:
+                    guard = _unique_dir(SAVES_DIR / slug, datetime.now().strftime('%Y%m%d-%H%M%S'),
+                                        PRE_RESTORE)
+                keep_as = Path(str(len(guarded))) / dest.name
+                (guard / keep_as).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dest, guard / keep_as)
+                guarded[keep_as.as_posix()] = str(dest)
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(latest / rel, dest)
             count += 1
-        except OSError:
+        except (OSError, TypeError):
             failed.append(Path(rel))
+    if guard is not None and guarded:
+        try:
+            atomic_write(guard / SAVE_FILES_MAP, json.dumps(guarded, indent=1))
+        except OSError:
+            pass
     return count, failed
+
+
+def _same_bytes(a: Path, b: Path) -> bool:
+    import filecmp
+    try:
+        return filecmp.cmp(a, b, shallow=False)
+    except OSError:
+        return False
 
 
 # What a game outside the manifest gets, rather than a guess at its saves.
@@ -319,9 +419,11 @@ NO_SAVE_PATHS = "Nexus doesn't know where this game keeps its saves"
 _LOAD = object()
 
 
-def manifest_save_entry(entry: dict, index=_LOAD) -> tuple[list | None, str]:
+def manifest_save_entry(entry: dict, index=_LOAD,
+                        system: str = 'windows') -> tuple[list | None, str]:
     """The Ludusavi manifest's save paths for a registry entry (a native
-    Windows install), matched by store appid, else by name; (None, why) when
+    Windows or Linux install, or a Wine-prefix game), matched by store appid,
+    else by name; (None, why) when
     there are none to use. `index`: a save index already loaded (or None
     when it couldn't be), so a run over many games loads it once."""
     from nexus import compat, saves
@@ -334,7 +436,121 @@ def manifest_save_entry(entry: dict, index=_LOAD) -> tuple[list | None, str]:
         appid = int(sid)
     title = saves.find_game(idx, appid, entry.get('display_name') or entry.get('slug') or '')
     files = (idx.get('games') or {}).get(title) if title else None
+    files = [f for f in files or () if not f[1] or system in f[1]]   # only this system's paths
     return (files, '') if files else (None, NO_SAVE_PATHS)
+
+
+class SaveSource(NamedTuple):
+    """Where one game's saves are, whatever kind of game it is (save_source).
+    kind: 'manifest' (the Ludusavi index says where: base + folders + system),
+    'prefix' (the old scan of the Wine prefix `prefix`), None (unknown: `why`).
+    `entry` is the index's save paths even when kind is 'prefix', so a restore
+    of a manifest backup still knows the game's folders."""
+    kind: str | None
+    prefix: Path | None = None        # the registry's wine_prefix / compatdata dir (backup_prefix_saves)
+    pfx: Path | None = None           # the folder holding drive_c
+    base: Path | None = None          # <base>: the install folder
+    folders: dict | None = None       # placeholder -> folder (None: this Windows user's own)
+    system: str = 'windows'
+    entry: list | None = None
+    why: str = ''
+
+
+def _install_folder(entry: dict, pfx: Path | None = None) -> Path | None:
+    """The folder a game is installed in: inside a prefix its top folder under
+    drive_c (the exe may sit in bin/), else install_dir, else the exe's folder."""
+    if pfx is not None and entry.get('exe'):
+        from .repack import existing_install_root
+        root = existing_install_root(entry['exe'], pfx)
+        if root is not None:
+            return root
+    if entry.get('install_dir'):
+        return Path(entry['install_dir'])
+    return Path(entry['exe']).parent if entry.get('exe') else None
+
+
+def _prefix_source(entry: dict, prefix: Path, base: Path | None, index) -> SaveSource:
+    """A Wine-prefix game (Nexus's own or a Steam compatdata one): when the
+    index knows the game, its paths mapped into the prefix plus the scan of
+    the prefix's user folders (nothing the scan finds is dropped); when it
+    doesn't, the scan alone, as a plain mirror of the prefix."""
+    from nexus import saves
+    pfx = prefix / 'pfx' if (prefix / 'pfx').is_dir() else prefix
+    folders = saves.prefix_folders(pfx)
+    save_entry, why = manifest_save_entry(entry, index=index)
+    base = base or pfx                  # no known install folder: <base> matches nothing
+    return SaveSource('manifest' if save_entry is not None else 'prefix', prefix, pfx, base,
+                      folders, 'windows', save_entry, why)
+
+
+def save_source(entry: dict, index=_LOAD, owned_dir: Path | None = None) -> SaveSource | None:
+    """Where a registry game keeps its saves, for any kind of game; None for
+    one Nexus can't back up (no prefix, not native, not Windows). Windows:
+    the manifest says (kind None when it doesn't know the game). A Wine
+    prefix: the manifest mapped into the prefix, else the scan. A native
+    Linux game: the manifest's Linux paths on the real home, else unknown.
+    `index`: a save index already loaded; `owned_dir`: the folder Nexus made
+    for the game (uninstall's), which stands in for the prefix's or the
+    install folder."""
+    from nexus import saves
+    if entry.get('platform') == 'windows':
+        save_entry, why = manifest_save_entry(entry, index=index)
+        base = owned_dir or _install_folder(entry)
+        return SaveSource('manifest' if save_entry is not None else None, None, None,
+                          base, None, 'windows', save_entry, why)
+    if entry.get('wine_prefix'):
+        prefix = Path(owned_dir or entry['wine_prefix'])
+        pfx = prefix / 'pfx' if (prefix / 'pfx').is_dir() else prefix
+        return _prefix_source(entry, prefix, _install_folder(entry, pfx), index)
+    if entry.get('platform') == 'linux':                    # native (w-209)
+        save_entry, why = manifest_save_entry(entry, index=index, system='linux')
+        return SaveSource('manifest' if save_entry is not None else None, None, None,
+                          owned_dir or _install_folder(entry), saves.linux_folders(), 'linux',
+                          save_entry, why)
+    return None
+
+
+def steam_save_source(appid, index=_LOAD, steam_root: Path | None = None) -> SaveSource | None:
+    """save_source for an installed Steam game (`steam-<appid>`): a Proton
+    game's saves are in steamapps/compatdata/<appid>/pfx, a native one's in
+    the real home. None when Steam has no such game installed."""
+    from nexus import saves, steamlib
+    app = steamlib.installed_app(steam_root or STEAM_ROOT, int(appid))
+    if app is None:
+        return None
+    entry = {'steam_appid': app['appid'], 'display_name': app['name']}
+    base = Path(app['install_dir']) if app['install_dir'] else None
+    compat = Path(app['compatdata'])
+    if (compat / 'pfx').is_dir():
+        return _prefix_source(entry, compat, base, index)
+    save_entry, why = manifest_save_entry(entry, index=index, system='linux')
+    return SaveSource('manifest' if save_entry is not None else None, None, None, base,
+                      saves.linux_folders(), 'linux', save_entry, why)
+
+
+def _scan_of(src: SaveSource) -> Path | None:
+    """The Wine prefix whose scan joins the index's files (a prefix game)."""
+    return src.pfx if src.prefix is not None else None
+
+
+def source_files(src: SaveSource) -> list[Path]:
+    """The save files a backup of `src` would copy now."""
+    if src.kind == 'manifest':
+        return save_files(src.base, src.entry, src.folders, src.system, _scan_of(src))
+    if src.kind == 'prefix':
+        return save_files(src.prefix)
+    return []
+
+
+def backup_source(slug: str, src: SaveSource, suffix: str = ''):
+    """Back up `src`'s saves (backup_manifest_saves or backup_prefix_saves'
+    return); None when there is nothing to copy or the game is unknown."""
+    if src.kind == 'manifest':
+        return backup_manifest_saves(slug, src.base, src.entry, src.folders, suffix, src.system,
+                                     _scan_of(src))
+    if src.kind == 'prefix':
+        return backup_prefix_saves(slug, src.prefix, suffix=suffix)
+    return None
 
 
 def is_manifest_backup(backup: Path) -> bool:

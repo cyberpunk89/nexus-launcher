@@ -66,8 +66,19 @@ def steam_root(home):
     return Path(home) / '.local/share/Steam'
 
 
+def seed_save_index(home) -> None:
+    """An empty, fresh Ludusavi index in `home`'s cache, so a save lookup
+    (nexus.saves.load_index) never goes to the network from a test. The
+    version is nexus.saves.INDEX_VERSION (a test in test_saves_linux keeps
+    the two in step); not imported here, this module loads before nexus."""
+    d = cache_dir(home) / 'ludusavi'
+    d.mkdir(parents=True, exist_ok=True)
+    (d / 'index.json').write_text('{"version":2,"games":{},"steam":{},"titles":{}}')
+
+
 HOME = os.environ['NEXUS_TEST_HOME']
 os.environ.update(home_env(HOME))
+seed_save_index(HOME)
 # The first-run setup page would replace Home in every window test.
 os.environ.setdefault('NEXUS_NO_SETUP', '1')
 # Theatre's menu sounds (w-65) never open the audio device in a test. Forced,
