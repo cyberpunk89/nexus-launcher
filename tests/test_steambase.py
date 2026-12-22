@@ -18,9 +18,10 @@ from unittest import mock
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
-from tests.patching import patch_cli  # noqa: E402
+from tests.patching import linux_features, patch_cli  # noqa: E402
 from nexus import cli as fi  # noqa: E402,F401  (loads every CLI module for patch_cli)
 from nexus.cli import steam, steambase  # noqa: E402
+from nexus import compat, platform as nx_platform  # noqa: E402
 
 try:
     import vdf
@@ -58,6 +59,25 @@ def localconfig(apps: dict) -> str:
                '\t\t\t\t"LaunchOptions"\t\t"decoy %command%"\n\t\t\t}\n\t\t}\n\t}\n')
     out.append('}\n')
     return ''.join(out)
+
+
+def install(root: Path, appid, name: str, proton: bool = True, ac_dir: str | None = None,
+            installdir: str | None = None) -> Path:
+    """An installed Steam app in the fixture library: its appmanifest, its
+    game folder (with an anti-cheat folder when asked) and, for a game that
+    ran under Proton, its compatdata. The game folder."""
+    apps = root / 'steamapps'
+    idir = installdir or f'game{appid}'
+    game = apps / 'common' / idir
+    game.mkdir(parents=True, exist_ok=True)
+    (apps / f'appmanifest_{appid}.acf').write_text(
+        f'"AppState"\n{{\n\t"appid"\t\t"{appid}"\n\t"name"\t\t"{name}"\n'
+        f'\t"installdir"\t\t"{idir}"\n\t"StateFlags"\t\t"4"\n}}\n')
+    if proton:
+        (apps / 'compatdata' / str(appid)).mkdir(parents=True, exist_ok=True)
+    if ac_dir:
+        (game / ac_dir).mkdir()
+    return game
 
 
 # ---------------------------------------------------------------------------
@@ -336,6 +356,7 @@ class LocalConfig(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 @unittest.skipIf(vdf is None, "python-vdf not installed")
+@linux_features                  # launch_profiles: off in the Windows edition
 class Cli(unittest.TestCase):
     ACCOUNTS = ('111', '222')
 
@@ -351,6 +372,11 @@ class Cli(unittest.TestCase):
             cfg.mkdir(parents=True)
             self.texts[acc] = localconfig({'10': '-dx12', POE2: POE2_LINE})
             (cfg / 'localconfig.vdf').write_text(self.texts[acc])
+        for aid, name in (('10', 'Counter-Strike'), (POE2, 'Path of Exile 2'),
+                          ('99', 'Never Started')):
+            install(self.root, aid, name)
+        self.cache = Path(d) / 'cache'
+        self.mapping, self.protons = {}, {}
         self.running = False
         base = {'version': 1, 'rev': 4, 'profile': {
             'env': [['MANGOHUD', '1'], ['DXVK_FRAME_RATE', '141']],
@@ -359,7 +385,11 @@ class Cli(unittest.TestCase):
                   patch_cli('steam_is_running', lambda: self.running),
                   patch_cli('resolve_steam_account',
                             lambda: ({'accountid': 111}, 'pinned')),
-                  patch_cli('load_base', lambda: base)):
+                  patch_cli('load_base', lambda: base),
+                  patch_cli('_read_compat_mapping', lambda: self.mapping),
+                  patch_cli('list_protons', lambda: self.protons),
+                  mock.patch.object(compat, 'CACHE_DIR', self.cache),
+                  mock.patch.object(nx_platform, 'PROFILE', '')):
             p.start()
             self.addCleanup(p.stop)
 
@@ -589,10 +619,8 @@ class Cli(unittest.TestCase):
         self.assertEqual(list(self.data.iterdir()), [])
 
 
-if __name__ == '__main__':
-    unittest.main()
 
-
+@linux_features                  # launch_profiles: off in the Windows edition
 class Regen(unittest.TestCase):
     """w-240: a base edit reaches Steam followers through their <appid>.sh only."""
     ACCOUNTS, setUp, lc, raw, cli, hook = (Cli.ACCOUNTS, Cli.setUp, Cli.lc, Cli.raw, Cli.cli,
@@ -638,3 +666,359 @@ class Regen(unittest.TestCase):
                 launchbase.save_base({'env': [['A', '1']], 'wrappers': [], 'args': [],
                                       'proton': None})
         regen.assert_called_once()
+
+
+
+# ---------------------------------------------------------------------------
+# w-241: safety rails
+# ---------------------------------------------------------------------------
+
+def awacy(cache: Path, games: list[dict]) -> None:
+    """The Are We Anti-Cheat Yet list as Nexus caches it."""
+    (cache / 'http').mkdir(parents=True, exist_ok=True)
+    (cache / 'http' / compat.AWACY_FILE).write_text(json.dumps(games))
+
+
+@linux_features                  # launch_profiles: off in the Windows edition
+class Eligibility(unittest.TestCase):
+    ACCOUNTS, setUp, lc, raw, cli, hook = (Cli.ACCOUNTS, Cli.setUp, Cli.lc, Cli.raw, Cli.cli,
+                                           Cli.hook)
+
+    def add_block(self, appid, raw='-x'):
+        """Give `appid` a Steam settings block in account 111."""
+        text = self.lc().read_text().replace(
+            '\t\t\t\t\t"10"\n', f'\t\t\t\t\t"{appid}"\n\t\t\t\t\t{{\n'
+            f'\t\t\t\t\t\t"LaunchOptions"\t\t"{raw}"\n\t\t\t\t\t}}\n\t\t\t\t\t"10"\n', 1)
+        self.lc().write_text(text)
+        return self.lc().read_text()
+
+    def native(self, appid='20'):
+        game = install(self.root, appid, 'Native Game', proton=False)
+        (game / 'game.x86_64').write_bytes(b'\x7fELF\x02\x01\x01')
+        return game
+
+    def test_native_refused_with_reason(self):
+        self.native()
+        before = self.add_block('20')
+        el = steambase.eligibility('20')
+        self.assertEqual((el['ok'], el['reason']), (False, 'native'))
+        self.assertIn('native Linux', el['text'])
+        code, out = self.cli('--steam-base', '20', 'on')
+        self.assertEqual(code, 1)
+        self.assertIn('native Linux', out)
+        self.assertEqual(self.lc().read_text(), before)
+        self.assertNotIn('20', steambase.load_state()['apps'])
+        self.assertTrue(steambase.eligibility(POE2)['ok'])
+
+    def test_tool_refused(self):
+        install(self.root, '1493710', 'Proton Experimental')
+        install(self.root, '555', 'Steam Linux Runtime 3.0 (sniper)')
+        for aid in ('1493710', '555'):
+            before = self.add_block(aid)
+            el = steambase.eligibility(aid)
+            self.assertEqual((el['ok'], el['reason']), (False, 'tool'), aid)
+            code, out = self.cli('--steam-base', aid, 'on')
+            self.assertEqual(code, 1)
+            self.assertIn('Steam tool', out)
+            self.assertEqual(self.lc().read_text(), before)
+        el = steambase.eligibility('12345')
+        self.assertEqual((el['ok'], el['reason']), (False, 'not-installed'))
+
+    def test_global_default_mapping_is_not_proton(self):
+        self.native()
+        self.add_block('20')
+        self.mapping = {'0': 'proton_experimental', '20': ''}
+        self.assertEqual(steambase.eligibility('20')['reason'], 'native')
+        self.mapping = {'0': 'proton_experimental', '20': 'GE-Proton10-1'}
+        self.assertTrue(steambase.eligibility('20')['ok'])            # forced to Proton
+        self.assertEqual(self.cli('--steam-base', '20', 'on')[0], 0)
+
+    def test_anticheat_shows_proton_ge_suggestion(self):
+        install(self.root, '30', 'Listed Shooter')
+        install(self.root, '40', 'Folder Shooter', ac_dir='BattlEye')
+        for aid in ('30', '40'):
+            self.add_block(aid)
+        awacy(self.cache, [{'name': 'Listed Shooter', 'storeIds': {'steam': '30'},
+                            'anticheats': ['Easy Anti-Cheat'], 'status': 'Denied'},
+                           {'name': 'Fine', 'storeIds': {'steam': '10'}, 'anticheats': []}])
+        self.protons = {'GE-Proton9-20': '/p/a', 'GE-Proton10-3': '/p/b',
+                        'proton-cachyos': '/p/c'}
+        el = steambase.eligibility('30')
+        self.assertEqual((el['ok'], el['reason']), (False, 'anticheat'))
+        self.assertIn('Easy Anti-Cheat', el['text'])
+        self.assertIn('leaves it alone', el['text'])
+        self.assertIn('GE-Proton10-3', el['suggestion'])
+        self.assertIn('Compatibility', el['suggestion'])
+        el = steambase.eligibility('40')
+        self.assertEqual(el['reason'], 'anticheat')
+        self.assertIn('BattlEye', el['text'])
+        self.protons = {}
+        self.assertIn('Install GE-Proton', steambase.eligibility('40')['suggestion'])
+        self.assertTrue(steambase.eligibility('10')['ok'])           # listed without one
+        before = self.lc().read_text()
+        code, out = self.cli('--steam-base', '10,30', 'on')          # batch: skips with reason
+        self.assertEqual(code, 0, out)
+        self.assertIn('Easy Anti-Cheat', out)
+        self.assertIn('Install GE-Proton', out)
+        self.assertEqual(list(steambase.load_state()['apps']), ['10'])
+        self.assertNotIn('nexus-steam-hook', self.raw('30'))
+        self.assertNotEqual(self.lc().read_text(), before)          # 10 was written
+        self.assertEqual(self.cli('--steam-base', '30', 'on')[0], 1)   # nothing went through
+        st = json.loads(self.cli('--steam-base-status', '30', '--json')[1])
+        self.assertEqual(st['eligible']['reason'], 'anticheat')
+        code, out = self.cli('--steam-base', '30', 'on', '--force')
+        self.assertEqual(code, 0, out)
+        self.assertIn('nexus-steam-hook', self.raw('30'))
+
+    def test_anticheat_cached_never_fetches(self):
+        def no_net(*a, **k):
+            raise AssertionError('fetched')
+        with mock.patch.object(compat.net, 'cached', no_net), \
+                mock.patch.object(compat.net, 'cached_json', no_net):
+            self.assertIsNone(compat.anticheat_cached(30))           # no list yet
+            awacy(self.cache, [{'storeIds': {'steam': '30'}, 'anticheats': ['BattlEye']}])
+            self.assertEqual(compat.anticheat_cached(30)['anticheats'], ['BattlEye'])
+            self.assertIsNone(compat.anticheat_cached(31))
+            (self.cache / 'http' / compat.AWACY_FILE).write_text('{broken')
+            self.assertIsNone(compat.anticheat_cached(30))
+
+    def test_dev_profile_refused_without_force(self):
+        with mock.patch.object(nx_platform, 'PROFILE', 'dev'):
+            el = steambase.eligibility(POE2)
+            self.assertEqual((el['ok'], el['reason']), (False, 'dev'))
+            code, out = self.cli('--steam-base', POE2, 'on')
+            self.assertEqual(code, 1)
+            self.assertIn('--force', out)
+            self.assertEqual(self.lc().read_text(), self.texts['111'])
+            code, out = self.cli('--steam-base', POE2, 'on', '--force')
+            self.assertEqual(code, 0, out)
+            self.assertEqual(self.cli('--steam-base', POE2, 'off')[0], 0)    # off never checks
+        self.assertEqual(self.lc().read_text(), self.texts['111'])
+
+    def test_never_run_windows_game_is_not_called_native(self):
+        game = install(self.root, '77', 'Windows Game', proton=False)
+        (game / 'Game.exe').write_bytes(b'MZ')
+        self.mapping = {'0': 'proton_experimental'}
+        el = steambase.eligibility('77')
+        self.assertEqual((el['ok'], el['reason']), (False, 'no-prefix'))
+        self.assertIn("can't tell it runs through Proton yet", el['text'])
+        self.assertIn('start it from Steam once', el['text'])
+        self.assertNotIn('native', el['text'])
+        install(self.root, '78', 'Empty Folder', proton=False)        # nothing to go by
+        self.assertEqual(steambase.eligibility('78')['reason'], 'no-prefix')
+
+    def test_eac_eos_folder(self):
+        for aid, folder, ac in (('88', 'EasyAntiCheat_EOS', 'Easy Anti-Cheat'),
+                                ('89', 'battleye_x64', 'BattlEye')):
+            install(self.root, aid, 'Shooter', ac_dir=folder)
+            el = steambase.eligibility(aid)
+            self.assertEqual(el['reason'], 'anticheat', folder)
+            self.assertIn(ac, el['text'])
+
+    def test_force_skips_native_and_tool(self):
+        self.native()
+        self.add_block('20')
+        self.assertEqual(self.cli('--steam-base', '20', 'on', '--force')[0], 0)
+        self.assertIn('nexus-steam-hook', self.raw('20'))
+        code, out = self.cli('--steam-base', str(0x80000001), 'on', '--force')
+        self.assertEqual(code, 1)                                    # never a shortcut
+        self.assertIn('Nexus shortcut', out)
+
+
+@linux_features                  # launch_profiles: off in the Windows edition
+class Doctor(unittest.TestCase):
+    ACCOUNTS, setUp, lc, raw, cli, hook = (Cli.ACCOUNTS, Cli.setUp, Cli.lc, Cli.raw, Cli.cli,
+                                           Cli.hook)
+
+    def rows(self):
+        out = []
+        steambase.doctor_rows(lambda *a, **k: out.append((a, k)), 'Games')
+        return [dict(zip(('group', 'status', 'title', 'detail', 'fix'), a), **k)
+                for a, k in out]
+
+    def stray(self, appid, acc, hook):
+        """A hook token Nexus has no record of (state lost, another copy)."""
+        cur = self.raw(appid, acc)
+        new = steambase.insert_token(cur, steambase.token(hook, appid))
+        steam.set_launch_options_raw(self.lc(acc), appid, cur, new)
+
+    def test_dangling_token_flagged(self):
+        self.assertEqual(self.cli('--steam-base', POE2, 'on')[0], 0)
+        self.assertEqual(self.rows(), [])
+        self.hook().unlink()
+        from nexus.cli import doctor
+        with mock.patch.object(doctor, 'load_config', return_value={}):
+            checks = doctor.doctor_checks(self.root / 'Games')
+        row = next(c for c in checks if 'Path of Exile 2' in c['title'])
+        self.assertEqual((row['status'], row['title']),
+                         ('fail', "Path of Exile 2: won't start from Steam"))
+        self.assertEqual([(a['label'], a['args'], a['steam']) for a in row['actions']],
+                         [('Restore', ['--steam-base-flush'], False),
+                          ('Remove from Steam', ['--steam-base', POE2, 'off'], True)])
+        self.assertFalse(self.hook().exists())                       # the doctor reads only
+
+    def test_restore_rewrites_hook(self):
+        self.cli('--steam-base', POE2, 'on')
+        lc = self.lc().read_bytes()
+        self.hook().unlink()
+        self.assertEqual(self.cli('--steam-base-flush')[0], 0)
+        self.assertTrue(os.access(self.hook(), os.X_OK))
+        self.assertEqual(self.rows(), [])
+        self.assertEqual(self.lc().read_bytes(), lc)
+        steambase.state_path().unlink()                              # state lost too
+        self.hook().unlink()
+        row = self.rows()[0]
+        self.assertEqual(row['actions'][0]['label'], 'Restore')
+        self.assertEqual(self.cli('--steam-base-flush')[0], 0)
+        self.assertTrue(self.hook().exists())
+
+    def test_remove_token(self):
+        self.stray('10', '222', '/gone/nexus-steam-hook')
+        row = next(r for r in self.rows() if r['title'].startswith('Counter-Strike'))
+        self.assertEqual(row['status'], 'fail')
+        self.assertEqual([a['label'] for a in row['actions']], ['Remove from Steam'])
+        self.running = True
+        code, out = self.cli(*row['actions'][0]['args'])             # waits for Steam
+        self.assertEqual(code, 0, out)
+        self.assertIn('nexus-steam-hook', self.raw('10', '222'))
+        self.running = False
+        self.assertEqual(self.cli('--steam-base-flush')[0], 0)
+        self.assertEqual(self.raw('10', '222'), '%command% -dx12')
+        self.assertEqual(steambase.load_state()['apps'], {})
+        self.assertEqual(self.rows(), [])
+
+    def test_stray_token_with_a_hook_is_flagged(self):
+        self.stray('10', '111', steambase.ensure_hook())
+        row = self.rows()[0]
+        self.assertEqual(row['status'], 'warn')
+        self.assertEqual([a['label'] for a in row['actions']], ['Remove from Steam'])
+        self.assertEqual([h['appid'] for h in steambase.hooked_apps()], ['10'])
+        self.assertFalse(steambase.hooked_apps()[0]['known'])
+
+
+@linux_features                  # launch_profiles: off in the Windows edition
+class OffAll(unittest.TestCase):
+    ACCOUNTS, setUp, lc, raw, cli, hook = (Cli.ACCOUNTS, Cli.setUp, Cli.lc, Cli.raw, Cli.cli,
+                                           Cli.hook)
+    stray = Doctor.stray
+
+    def test_off_all_leaves_no_tokens(self):
+        self.assertEqual(self.cli('--steam-base', POE2, 'on')[0], 0)
+        self.stray('10', '222', steambase.hook_path())               # not in the state
+        self.stray(POE2, '222', '/old/copy/nexus-steam-hook')        # same game, other account
+        code, out = self.cli('--steam-base', 'all', 'off')
+        self.assertEqual(code, 0, out)
+        for acc in self.ACCOUNTS:
+            self.assertNotIn('nexus-steam-hook', self.lc(acc).read_text(), acc)
+        self.assertEqual(self.lc('111').read_text(), self.texts['111'])
+        self.assertEqual(steambase.load_state()['apps'], {})
+        self.assertEqual(steambase.hooked_apps(), [])
+
+    def put(self, appid, acc, raw):
+        cur = self.raw(appid, acc)
+        steam.set_launch_options_raw(self.lc(acc), appid, cur, raw)
+
+    def test_unreadable_account_reported(self):
+        self.put('10', '222', f"{steambase.hook_path()} 10 %command%")
+        self.lc('222').write_text(self.lc('222').read_text() + '\nbareword\n')
+        code, out = self.cli('--steam-base', 'all', 'off')
+        self.assertEqual(code, 1, out)
+        self.assertIn('Steam account 222', out)
+        self.assertNotIn('No Steam game follows', out)
+        rows = Doctor.rows(self)
+        self.assertEqual([(r['status'], r['title'].startswith('Steam account 222')) for r in rows],
+                         [('warn', True)])
+
+    def test_other_quoting_removed_by_its_own_text(self):
+        h = str(steambase.hook_path())
+        self.put('10', '222', f"'{h}' 10 %command% -dx12")
+        found = steambase.hooked_apps()
+        self.assertEqual([(f['appid'], f['text']) for f in found], [('10', f"'{h}' 10")])
+        s, e = found[0]['span']
+        self.assertEqual(self.raw('10', '222')[s:e], f"'{h}' 10")
+        code, out = self.cli('--steam-base', 'all', 'off')
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.raw('10', '222'), '%command% -dx12')
+
+    def test_escaped_quotes_around_the_token(self):
+        h = str(steambase.hook_path())
+        self.put('10', '222', f'FOO=\\"a b\\" {h} 10 %command% -x \\"y\\"')
+        self.assertEqual(self.cli('--steam-base', '10', 'off')[0], 0)
+        self.assertEqual(self.raw('10', '222'), 'FOO=\\"a b\\" %command% -x \\"y\\"')
+
+    def test_off_one_leaves_other_games(self):
+        h = str(steambase.hook_path())
+        self.put('10', '222', f"{h} 10 %command%")
+        self.put(POE2, '222', f"{h} {POE2} %command%")
+        self.assertEqual(self.cli('--steam-base', '10', 'off')[0], 0)
+        self.assertEqual(self.raw('10', '222'), '%command%')
+        self.assertEqual(self.raw(POE2, '222'), f"{h} {POE2} %command%")
+
+    def test_dev_copy_leaves_release_tokens(self):
+        release = '/release/data/steam-hook/nexus-steam-hook'
+        self.stray('10', '222', release)
+        with mock.patch.object(nx_platform, 'PROFILE', 'dev'):
+            self.assertEqual(self.cli('--steam-base', POE2, 'on', '--force')[0], 0)
+            self.assertEqual([r['title'] for r in Doctor.rows(self)], [])
+            code, out = self.cli('--steam-base', 'all', 'off')
+            self.assertEqual(code, 0, out)
+            self.assertIn('another copy of Nexus', out)
+            code, out = self.cli('--steam-base', '10', 'off')
+            self.assertIn('another copy of Nexus', out)
+        self.assertEqual(self.lc('111').read_text(), self.texts['111'])
+        self.assertIn(release, self.raw('10', '222'))
+
+    def test_docs_say_to_turn_it_off_before_removing(self):
+        self.assertIn('nexus-cli --steam-base all off', (REPO / 'docs' / 'LINUX.md').read_text())
+
+
+@linux_features                  # launch_profiles: off in the Windows edition
+class Flatpak(unittest.TestCase):
+    ACCOUNTS, lc, raw, cli = Cli.ACCOUNTS, Cli.lc, Cli.raw, Cli.cli
+
+    def setUp(self):
+        self.var = Path.home() / '.var/app/com.valvesoftware.Steam'
+        self.addCleanup(shutil.rmtree, Path.home() / '.var', True)
+        Cli.setUp(self)
+        root = self.var / '.local/share/Steam'
+        root.parent.mkdir(parents=True)
+        shutil.copytree(self.root, root, symlinks=True)
+        self.root = root
+        p = patch_cli('STEAM_ROOT', root)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_hook_under_var_app(self):
+        with mock.patch.object(nx_platform, 'SUFFIX', ''):
+            self.assertEqual(steambase.hook_dir(), self.var / 'data' / 'nexus' / 'steam-hook')
+            code, out = self.cli('--steam-base', POE2, 'on')
+            self.assertEqual(code, 0, out)
+            self.assertEqual([h for h, _a in steambase.find_tokens(self.raw())],
+                             [str(self.var / 'data' / 'nexus' / 'steam-hook' /
+                                  steambase.HOOK_NAME)])
+            self.assertTrue(os.access(steambase.hook_path(), os.X_OK))
+            self.assertFalse((self.data / 'steam-hook').exists())
+        with mock.patch.object(nx_platform, 'SUFFIX', '-dev'):
+            self.assertEqual(steambase.hook_dir().parent.name, 'nexus-dev')
+
+    def test_wrappers_dropped_with_reason(self):
+        user = steambase.user_profile('A=1 %command%')
+        prof, skipped = steambase.merge(user, BASE, flatpak=True)
+        self.assertEqual(prof['wrappers'], [])
+        self.assertIn(['DXVK_FRAME_RATE', '141'], prof['env'])
+        self.assertIn('flatpak:gamemoderun', skipped)
+        self.assertIn('flatpak:mangohud', skipped)
+        self.assertEqual(steambase.merge(user, BASE)[0]['wrappers'], ['gamemoderun', 'mangohud'])
+        self.assertTrue(steambase.is_flatpak())
+        self.assertEqual(self.cli('--steam-base', '10', 'on')[0], 0)
+        sh = steambase.app_file('10').read_text()
+        self.assertNotIn('gamemoderun', sh)
+        self.assertIn('DXVK_FRAME_RATE=141', sh)
+        st = json.loads(self.cli('--steam-base-status', '10', '--json')[1])
+        self.assertIn('flatpak:gamemoderun', st['skipped'])
+        code, out = self.cli('--steam-base-status', '10')
+        self.assertIn("Flatpak Steam can't run", out)
+
+
+if __name__ == '__main__':
+    unittest.main()

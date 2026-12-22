@@ -570,6 +570,10 @@ def doctor_checks(install_base: Path) -> list[dict]:
                         actions=[{'label': 'Pull from protongen',
                                   'args': ['--from-protongen', slug],
                                   'steam': bool(entry.get('steam_appid'))}])
+    try:
+        steam_base_doctor(add, G)         # Steam games that follow the base profile (w-241)
+    except Exception:
+        pass                              # a Steam file Nexus can't read never breaks the doctor
 
     try:
         from nexus import tips
@@ -844,3 +848,4 @@ from .integrity import INTEGRITY_DIR  # noqa: E402
 from .savedata import find_prefix_savedata, savedata_owners  # noqa: E402
 from .sunshine import game_has_steam_shortcut, remove_steam_shortcut  # noqa: E402
 from .snapshots import list_snapshots, SNAP_DIR, snapshot_doctor  # noqa: E402
+from .steambase import doctor_rows as steam_base_doctor  # noqa: E402

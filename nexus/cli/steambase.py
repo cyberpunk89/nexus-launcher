@@ -37,8 +37,9 @@ from .common import atomic_write, DATA_DIR, STEAM_ROOT
 from .launchbase import load_base
 from .launchprofile import (LaunchParseError, PERF_MODES, format_launch_options,
     parse_launch_options, split_wrappers)
-from .steam import (_vdf_escape, _vdf_unescape, launch_options_raw, LocalConfigError,
-    localconfig_path, resolve_steam_account, set_launch_options_raw, steam_is_running)
+from .steam import (_read_compat_mapping, _VDF_UNESCAPE, _vdf_escape, _vdf_unescape,
+    launch_options_containing, launch_options_raw, LocalConfigError, localconfig_path,
+    resolve_steam_account, set_launch_options_raw, steam_is_running)
 
 STATE_FILE = 'steam_base.json'
 HOOK_NAME = 'nexus-steam-hook'
@@ -85,16 +86,22 @@ def _save_state(state: dict) -> None:
     atomic_write(state_path(), json.dumps(state, indent=2))
 
 
+def is_flatpak() -> bool:
+    """Steam is the Flatpak (its root under ~/.var/app/com.valvesoftware.Steam)."""
+    try:
+        Path(STEAM_ROOT).relative_to(Path.home() / _FLATPAK)
+    except ValueError:
+        return False
+    return True
+
+
 def hook_dir() -> Path:
     """DATA_DIR/steam-hook; for Flatpak Steam a folder under its own
     ~/.var/app home, which is the same path inside its sandbox."""
     from nexus import platform
-    home = Path.home()
-    try:
-        Path(STEAM_ROOT).relative_to(home / _FLATPAK)
-    except ValueError:
+    if not is_flatpak():
         return DATA_DIR / 'steam-hook'
-    return home / _FLATPAK / 'data' / f'nexus{platform.SUFFIX}' / 'steam-hook'
+    return Path.home() / _FLATPAK / 'data' / f'nexus{platform.SUFFIX}' / 'steam-hook'
 
 
 def hook_path() -> Path:
@@ -130,18 +137,24 @@ def _is_id(s) -> bool:
 
 
 def _token_at(raw: str | None, tok: str) -> list[int]:
-    """Where `tok + ' '` starts in `raw` as whole words: at the start or
-    after whitespace, so a longer hook path that ends the same never counts."""
-    raw, needle, out, i = raw or '', tok + ' ', [], 0
-    while (i := raw.find(needle, i)) >= 0:
-        if i == 0 or raw[i - 1].isspace():
+    """Where `tok` starts in `raw` as whole words: at the start or after
+    whitespace, and followed by whitespace or the end, so a longer hook path
+    that ends the same, or a longer appid, never counts."""
+    raw, out, i = raw or '', [], 0
+    while (i := raw.find(tok, i)) >= 0:
+        j = i + len(tok)
+        if (i == 0 or raw[i - 1].isspace()) and (j == len(raw) or raw[j].isspace()):
             out.append(i)
         i += 1
     return out
 
 
 def _drop_token(raw: str, tok: str, at: int) -> str:
-    return raw[:at] + raw[at + len(tok) + 1:]
+    """`raw` without the token at `at` and one whitespace next to it."""
+    j = at + len(tok)
+    if j < len(raw):
+        return raw[:at] + raw[j + 1:]
+    return raw[:max(at - 1, 0)]
 
 
 def token(hook, appid) -> str:
@@ -149,15 +162,70 @@ def token(hook, appid) -> str:
     return f'{_vdf_escape(shlex.quote(str(hook)))} {appid}'
 
 
+def _words(raw: str) -> list[tuple[str, int, int]]:
+    """The shell words of a raw (VDF-escaped) value as (word, start, end),
+    start/end in `raw`: VDF escapes undone, then POSIX quoting as shlex.split
+    reads it. [] when a quote isn't closed."""
+    chars, pos, i = [], [], 0
+    while i < len(raw):
+        if raw[i] == '\\' and i + 1 < len(raw) and raw[i + 1] in _VDF_UNESCAPE:
+            chars.append(_VDF_UNESCAPE[raw[i + 1]])
+            pos.append(i)
+            i += 2
+            continue
+        chars.append(raw[i])
+        pos.append(i)
+        i += 1
+    pos.append(len(raw))
+    words, k, n = [], 0, len(chars)
+    while k < n:
+        if chars[k].isspace():
+            k += 1
+            continue
+        start, w, q = k, [], None
+        while k < n:
+            c = chars[k]
+            if q is None:
+                if c.isspace():
+                    break
+                if c in '\'"':
+                    q = c
+                elif c == '\\' and k + 1 < n:
+                    w.append(chars[k + 1])
+                    k += 1
+                else:
+                    w.append(c)
+            elif q == "'":
+                if c == "'":
+                    q = None
+                else:
+                    w.append(c)
+            elif c == '"':
+                q = None
+            elif c == '\\' and k + 1 < n and chars[k + 1] in '"\\':
+                w.append(chars[k + 1])
+                k += 1
+            else:
+                w.append(c)
+            k += 1
+        if q is not None:
+            return []
+        words.append((''.join(w), pos[start], pos[k]))
+    return words
+
+
+def token_spans(raw: str | None) -> list[tuple[str, str, int, int]]:
+    """(hook path, appid, start, end) of every hook token in a raw value,
+    whatever the hook's folder or quoting: a word named nexus-steam-hook
+    followed by a number. raw[start:end] is the token's exact text."""
+    ws = _words(raw or '')
+    return [(w, ws[i + 1][0], s, ws[i + 1][2]) for i, (w, s, _e) in enumerate(ws[:-1])
+            if os.path.basename(w) == HOOK_NAME and _is_id(ws[i + 1][0])]
+
+
 def find_tokens(raw: str | None) -> list[tuple[str, str]]:
-    """(hook path, appid) of every hook token in a raw value, whatever the
-    hook's folder: a word named nexus-steam-hook followed by a number."""
-    try:
-        toks = shlex.split(_vdf_unescape(raw or ''))
-    except ValueError:
-        return []
-    return [(t, toks[i + 1]) for i, t in enumerate(toks[:-1])
-            if os.path.basename(t) == HOOK_NAME and _is_id(toks[i + 1])]
+    """(hook path, appid) of every hook token in a raw value."""
+    return [(h, a) for h, a, _s, _e in token_spans(raw)]
 
 
 def insert_token(raw: str | None, tok: str) -> str:
@@ -192,7 +260,7 @@ def remove_token(raw: str | None, tok: str, orig: str | None,
     at = _token_at(raw, tok)
     if len(at) == 1:
         return 'removed', _drop_token(raw, tok, at[0])
-    if not at and not any(a == tok.rsplit(' ', 1)[-1] for _h, a in find_tokens(raw)):
+    if not at and not any(a == tok.split()[-1] for _h, a in find_tokens(raw)):
         return 'gone', raw
     return 'hand-edited', raw
 
@@ -225,12 +293,13 @@ def _programs(wrappers: list[str]) -> set[str]:
     return names | {os.path.basename(t) for t in wrappers if os.path.basename(t) in WRAPPER_RANK}
 
 
-def merge(user: dict, base: dict) -> tuple[dict, list[str]]:
+def merge(user: dict, base: dict, flatpak: bool = False) -> tuple[dict, list[str]]:
     """What the per-app file adds to the user's Steam line: the base without
     the env keys, wrapper programs (a power mode counts as one family) and
     args the user already has; the base's Proton never (Steam's choice
-    stays). Returns (profile, skipped) with skipped as 'env:KEY',
-    'wrapper:prog', 'arg:x'."""
+    stays). Flatpak Steam gets no base wrapper at all: the host's programs
+    aren't in its sandbox. Returns (profile, skipped) with skipped as
+    'env:KEY', 'wrapper:prog', 'arg:x', 'flatpak:prog'."""
     skipped: list[str] = []
     mine_env = {k for k, _v in user.get('env') or []}
     env = []
@@ -244,7 +313,9 @@ def merge(user: dict, base: dict) -> tuple[dict, list[str]]:
     wrappers: list[str] = []
     for seg in split_wrappers(list(base.get('wrappers') or [])):
         prog = os.path.basename(seg[0])
-        if prog in progs or (perf and prog in PERF_MODES):
+        if flatpak:
+            skipped.append(f'flatpak:{prog}')
+        elif prog in progs or (perf and prog in PERF_MODES):
             skipped.append(f'wrapper:{prog}')
         else:
             wrappers += seg
@@ -276,7 +347,7 @@ def render_sh(appid, prof: dict, rev: int) -> str:
 
 def _plan(appid, raw: str | None) -> tuple[dict, list[str], int]:
     base = load_base()                      # never ensure_base: reading creates nothing
-    prof, skipped = merge(user_profile(raw), base.get('profile') or {})
+    prof, skipped = merge(user_profile(raw), base.get('profile') or {}, is_flatpak())
     return prof, skipped, int(base.get('rev') or 0)
 
 
@@ -339,6 +410,125 @@ def drop_app_file(appid) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Which games may follow (w-241)
+# ---------------------------------------------------------------------------
+
+_AC_DIRS = (('easyanticheat', 'Easy Anti-Cheat'), ('battleye', 'BattlEye'))
+_LINUX_EXT = ('', '.x86_64', '.x86', '.bin', '.sh')
+
+
+def _manifest_name(appid: int) -> str | None:
+    """An app's name from its appmanifest in any library, tools included
+    (steamlib.installed_app leaves tools out). None when none has it."""
+    from nexus import steamlib
+    for lib in steamlib.library_folders(Path(STEAM_ROOT)):
+        acf = lib / 'steamapps' / f'appmanifest_{appid}.acf'
+        if acf.is_file():
+            return steamlib._ci(steamlib._ci(steamlib._load_vdf(acf), 'AppState'), 'name') or ''
+    return None
+
+
+def _anticheats(appid: int, install_dir: str | None) -> list[str]:
+    """The anti-cheats a game uses: from the cached Are We Anti-Cheat Yet
+    list (never fetched), else an EasyAntiCheat/ or BattlEye/ folder in it."""
+    from nexus import compat
+    listed = [str(a) for a in ((compat.anticheat_cached(appid) or {}).get('anticheats') or [])
+              if a]
+    if listed:
+        return listed
+    try:
+        names = os.listdir(install_dir) if install_dir else []
+    except OSError:
+        names = []
+    return sorted({label for n in names for pre, label in _AC_DIRS
+                   if n.lower().startswith(pre)})          # EasyAntiCheat_EOS, BattlEye_x64
+
+
+def _linux_build(install_dir: str | None) -> bool:
+    """The game folder holds a Linux program at its top (an ELF file or a
+    .sh) and no .exe: the game Steam runs there is native."""
+    try:
+        entries = list(os.scandir(install_dir)) if install_dir else []
+    except OSError:
+        return False
+    names = [e.name.lower() for e in entries]
+    if any(n.endswith(('.exe', '.dll')) for n in names):
+        return False
+    for ent in entries[:200]:
+        ext = os.path.splitext(ent.name)[1].lower()
+        if ext not in _LINUX_EXT:
+            continue
+        try:
+            if not ent.is_file():
+                continue
+            if ext == '.sh':
+                return True
+            with open(ent.path, 'rb') as f:
+                if f.read(4) == b'\x7fELF':
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def _ge_suggestion() -> str:
+    """Where to switch a game to Proton GE, naming the newest installed build."""
+    from nexus import protons as PR
+    from .runner import list_protons
+    try:
+        have = [n for n in list_protons() if PR.family_of(n) == 'ge']
+    except OSError:
+        have = []
+    if have:
+        return (f"Try Proton GE for it: Steam › Properties › Compatibility › "
+                f"{max(have, key=PR.version_key)}")
+    return ("Install GE-Proton (Settings › Proton), then pick it in Steam › Properties › "
+            "Compatibility")
+
+
+def eligibility(appid) -> dict:
+    """Whether a Steam game may follow the base profile: {ok, reason, text,
+    suggestion}. reason: None, 'shortcut', 'tool', 'not-installed', 'native'
+    (no Proton prefix, no per-game Proton in Steam (the global default
+    doesn't count) and a Linux program in its folder), 'no-prefix' (the
+    same without that program: maybe a game never run yet), 'anticheat'
+    (with a Proton GE suggestion, nothing is
+    written), 'dev' (a NEXUS_PROFILE copy: the hook would point at its own
+    data). `--force` passes all but 'shortcut'. Read-only, no network."""
+    from nexus import platform, steamlib
+
+    def no(reason, text, suggestion=None):
+        return {'ok': False, 'reason': reason, 'text': text, 'suggestion': suggestion}
+    aid = int(appid)
+    if aid >= SHORTCUT_MIN:
+        return no('shortcut', "is a Nexus shortcut, use its own launch settings")
+    app = steamlib.installed_app(Path(STEAM_ROOT), aid)
+    if steamlib.is_tool(aid, (app or {}).get('name') or _manifest_name(aid) or ''):
+        return no('tool', "is a Steam tool, not a game")
+    if app is None:
+        return no('not-installed', "isn't installed in Steam")
+    mapped = (_read_compat_mapping().get(str(aid)) or '').strip()
+    if not mapped and not Path(app['compatdata']).is_dir():
+        if _linux_build(app.get('install_dir')):
+            return no('native', "is a native Linux game: the base profile is for games that "
+                                "run with Proton")
+        return no('no-prefix', "Nexus can't tell it runs through Proton yet: start it from "
+                               "Steam once")
+    ac = _anticheats(aid, app.get('install_dir'))
+    if ac:
+        return no('anticheat', f"uses {' and '.join(ac)}: Nexus leaves it alone",
+                  _ge_suggestion())
+    if platform.PROFILE:
+        return no('dev', f"this is the {platform.PROFILE} copy of Nexus, so the hook would "
+                         f"point at its own data. Use --force to opt in anyway")
+    return {'ok': True, 'reason': None, 'text': '', 'suggestion': None}
+
+
+def _refusal(el: dict) -> str:
+    return el['text'] + (f". {el['suggestion']}" if el.get('suggestion') else '')
+
+
+# ---------------------------------------------------------------------------
 # Opt in and out
 # ---------------------------------------------------------------------------
 
@@ -393,7 +583,7 @@ def _write_off(appid: str, e: dict) -> tuple[bool, str]:
     the line and marks the app hand-edited."""
     path = localconfig_path(e['account'])
     raw, _span, has_block = launch_options_raw(path, appid)
-    tok = token(e.get('hook') or hook_path(), appid)
+    tok = e.get('token') or token(e.get('hook') or hook_path(), appid)
     how, new = remove_token(raw, tok, e.get('orig'), e.get('written'))
     if how == 'hand-edited':
         e['state'] = 'hand-edited'
@@ -425,11 +615,14 @@ def _parse_ids(appids) -> list[str]:
     return list(dict.fromkeys(str(int(a)) for a in ids))
 
 
-def set_follow(appids, on: bool, force: bool = False) -> list[tuple[str, bool, str]]:
+def set_follow(appids, on: bool, force: bool = False) -> list[tuple[str, bool | None, str]]:
     """Opt Steam games in or out. `appids`: ids, a comma list, or 'all' (off
-    only: every game Nexus hooked). With Steam running the change waits as
-    pending (written by flush()). (appid, ok, message) per game. `force`
-    passes the eligibility checks (w-241)."""
+    only: every game Nexus hooked, and every hook token found in Steam). With
+    Steam running the change waits as pending (written by flush()).
+    (appid, ok, message) per game: ok None = refused (not offered, see
+    eligibility(); `force` passes those checks), False = it failed. 'all'
+    adds ('Steam account N', False, why) for an account Nexus can't read.
+    A dev copy (NEXUS_PROFILE) only removes tokens that run its own hook."""
     state = load_state()
     apps = state['apps']
     if appids == 'all':
@@ -438,13 +631,24 @@ def set_follow(appids, on: bool, force: bool = False) -> list[tuple[str, bool, s
         ids = list(apps)
     else:
         ids = _parse_ids(appids)
+    scanned, bad = ([], []) if on else _scan()    # off also clears tokens Nexus lost track of
+    from nexus import platform
+    foreign = [h for h in scanned if platform.PROFILE and not _own(h)]
+    scanned = [h for h in scanned if h not in foreign]
+    if appids == 'all':
+        ids += list(dict.fromkeys(h['appid'] for h in scanned + foreign if h['appid'] not in apps))
     running = steam_is_running()
     out = []
     for aid in ids:
         if int(aid) >= SHORTCUT_MIN:
-            out.append((aid, False, "is a Nexus shortcut, use its own launch settings"))
+            out.append((aid, None, "is a Nexus shortcut, use its own launch settings"))
             continue
         e = apps.get(aid)
+        if on and not force:
+            el = eligibility(aid)
+            if not el['ok']:
+                out.append((aid, None, _refusal(el)))
+                continue
         if on:
             if e is None:
                 acc = _account()
@@ -467,9 +671,19 @@ def set_follow(appids, on: bool, force: bool = False) -> list[tuple[str, bool, s
             if ok and running:
                 ok, msg = _commit(state, lambda aid=aid, e=e: apps.__setitem__(aid, e), msg)
         else:
+            mine = (str((e or {}).get('account')), str((e or {}).get('hook') or hook_path()))
+            strays = [h for h in scanned if h['appid'] == aid
+                      and (e is None or (h['account'], h['hook']) != mine)]
+            others = [(aid, True, f"its Steam hook in account {h['account']} belongs to "
+                                  f"another copy of Nexus ({h['hook']}): left alone")
+                      for h in foreign if h['appid'] == aid]
             if e is None:
-                out.append((aid, True, "doesn't follow the base profile"))
-                continue
+                if not strays:
+                    out += others or [(aid, True, "doesn't follow the base profile")]
+                    continue
+                h = strays.pop(0)                    # a token with no entry: off by its text
+                e = {'follow': False, 'account': h['account'], 'hook': h['hook'],
+                     'token': h['text']}
             e = dict(e)
             if e.get('state') == 'pending-on' and 'written' not in e:    # never written
                 ok, msg = _commit(state, lambda aid=aid: apps.pop(aid, None),
@@ -489,8 +703,35 @@ def set_follow(appids, on: bool, force: bool = False) -> list[tuple[str, bool, s
                         drop_app_file(aid)
                 elif e.get('state') == 'hand-edited':
                     _commit(state, lambda aid=aid, e=e: apps.__setitem__(aid, e), msg)
+            if strays and ok:
+                ok, msg = _strip_strays(aid, strays, running, msg)
+            out.append((aid, ok, msg))
+            out += others
+            continue
         out.append((aid, ok, msg))
+    if appids == 'all':
+        out += [(f'Steam account {acc}', False, f"Nexus can't read its launch options ({why}), "
+                 "so hooks in it were left") for acc, why in bad]
     return out
+
+
+def _own(h: dict) -> bool:
+    """The token runs this copy's own hook folder."""
+    return Path(h['hook']).parent == hook_dir()
+
+
+def _strip_strays(aid: str, strays: list[dict], running: bool, msg: str) -> tuple[bool, str]:
+    """Take this game's other hook tokens (other accounts, other folders)
+    out of Steam by their exact text, Steam closed. (ok, message)."""
+    if running:
+        return False, (f"{msg}. Steam is running: turn it off again once Steam has closed "
+                       f"to clear its other Steam accounts")
+    for h in strays:
+        ok, why = _apply(aid, {'account': h['account'], 'hook': h['hook'], 'token': h['text']},
+                         False, None)
+        if not ok:
+            return False, f"{msg}, but not for Steam account {h['account']}: {why}"
+    return True, msg
 
 
 def _commit(state: dict, change, msg: str) -> tuple[bool, str]:
@@ -526,8 +767,9 @@ def flush() -> dict:
     state = load_state()
     apps = state['apps']
     out = {'written': 0, 'pending': 0, 'failed': []}
-    if apps:
-        ensure_hook()
+    if apps or (not hook_path().is_file()
+                and any(h['hook'] == str(hook_path()) for h in hooked_apps())):
+        ensure_hook()                             # Doctor's Restore for a hook that went missing
     todo = [a for a, e in apps.items() if e.get('state') in ('pending-on', 'pending-off')]
     if not todo:
         return out
@@ -568,7 +810,9 @@ def _effective(user: dict, prof: dict) -> str:
 
 def status(appid=None) -> dict:
     """--steam-base-status. One game: {appid, name, follow, state, pending,
-    steam_running, rev, skipped, line, account, at}; state 'off' when it
+    steam_running, rev, skipped, line, account, at, eligible}; eligible is
+    eligibility() plus reason 'no-block' (never started from Steam), and
+    skipped may hold 'flatpak:prog' (dropped for Flatpak Steam); state 'off' when it
     doesn't follow, line = what it runs with (the user's Steam line plus what
     the per-app file adds, without the hook). No appid: {steam_running, hook,
     apps: {appid: state entry}}. Reads only; creates nothing."""
@@ -579,18 +823,94 @@ def status(appid=None) -> dict:
     aid = str(int(appid))
     e = state['apps'].get(aid) or {}
     acc = e.get('account') or _account()
-    raw = None
+    raw, has_block = None, True
     if acc:
         try:
-            raw = launch_options_raw(localconfig_path(acc), aid)[0]
+            raw, _span, has_block = launch_options_raw(localconfig_path(acc), aid)
         except LocalConfigError:
             raw = None
     prof, skipped, rev = _plan(aid, raw)
     st = e.get('state') or 'off'
+    el = eligibility(aid)
+    if el['ok'] and not has_block and not e:
+        el = {'ok': False, 'reason': 'no-block', 'suggestion': None,
+              'text': "Steam has no settings for it yet. Start it from Steam once first"}
     return {'appid': aid, 'name': _name(aid), 'follow': bool(e.get('follow')), 'state': st,
             'pending': st.startswith('pending'), 'steam_running': running,
             'rev': e.get('rev', rev), 'skipped': skipped,
-            'line': _effective(user_profile(raw), prof), 'account': acc, 'at': e.get('at')}
+            'line': _effective(user_profile(raw), prof), 'account': acc, 'at': e.get('at'),
+            'eligible': el}
+
+
+def _scan() -> tuple[list[dict], list[tuple[str, str]]]:
+    """(hooked_apps(), [(account, why)] for each account whose
+    localconfig.vdf Nexus can't read: hooks in it can't be seen)."""
+    apps = load_state()['apps']
+    out, bad = [], []
+    for path in sorted((Path(STEAM_ROOT) / 'userdata').glob('*/config/localconfig.vdf')):
+        acc = path.parent.parent.name
+        try:
+            found = launch_options_containing(path, HOOK_NAME)
+        except LocalConfigError as err:
+            bad.append((acc, str(err)))
+            continue
+        for aid, raw in sorted(found.items(), key=lambda kv: int(kv[0]) if _is_id(kv[0]) else 0):
+            for hook, a, s, e in token_spans(raw):
+                if a != aid:
+                    continue
+                ent = apps.get(aid) or {}
+                out.append({'account': acc, 'appid': aid, 'hook': hook, 'text': raw[s:e],
+                            'span': (s, e), 'known': str(ent.get('account')) == acc,
+                            'missing': not os.path.isfile(hook)})
+    return out, bad
+
+
+def hooked_apps() -> list[dict]:
+    """Every hook token in every account's Steam launch options, whether
+    Nexus has a record of it or not: [{account, appid, hook, text, span,
+    known, missing}]. text = the token as written in the raw value, at
+    span; known = the state has the game on that account; missing = the
+    hook file the token runs is gone (Steam can't start the game). Reads
+    only; a file without the hook's name costs one read."""
+    return _scan()[0]
+
+
+def doctor_rows(add, group: str) -> None:
+    """Doctor: a Steam line whose hook is gone (the game won't start from
+    Steam) fails, with Restore (put our hook back) and Remove from Steam; a
+    token Nexus has no record of warns, with Remove from Steam; so does an
+    account whose launch options Nexus can't read. A dev copy only looks at
+    tokens that run its own hook."""
+    from nexus import features, platform
+    if not features.has('launch_profiles'):
+        return
+    ours = str(hook_path())
+    hooks, bad = _scan()
+    for acc, why in bad:
+        add(group, 'warn', f"Steam account {acc}: Nexus can't read its launch options",
+            why.capitalize() + '.', "Hooks there can't be checked or removed until it reads "
+            "again (Steam rewrites the file when it closes)")
+    for h in hooks:
+        if platform.PROFILE and not _own(h):
+            continue                              # the release copy's hook: its own Doctor's
+        aid, name = h['appid'], _name(h['appid'])
+        remove = {'label': 'Remove from Steam', 'args': ['--steam-base', aid, 'off'],
+                  'steam': True}
+        if h['missing']:
+            restore = h['hook'] == ours
+            add(group, 'fail', f"{name}: won't start from Steam",
+                f"Its Steam launch options run {h['hook']}, which is gone.",
+                ("Restore puts the Nexus hook back; Remove from Steam takes it out of the "
+                 "game's launch options" if restore else
+                 "Remove from Steam takes it out of the game's launch options"),
+                actions=([{'label': 'Restore', 'args': ['--steam-base-flush'],
+                           'steam': False}] if restore else []) + [remove])
+        elif not h['known']:
+            add(group, 'warn', f"{name}: Steam launch options have a Nexus hook Nexus "
+                               f"doesn't track",
+                f"Steam account {h['account']} runs {h['hook']} for it.",
+                "Remove from Steam takes it out, or turn it on again to track it",
+                actions=[remove])
 
 
 # ---------------------------------------------------------------------------
@@ -598,7 +918,8 @@ def status(appid=None) -> dict:
 # ---------------------------------------------------------------------------
 
 def cmd_steam_base(appids: str, value: str, force: bool = False) -> None:
-    """--steam-base APPIDS on|off. Exit 1 when a game was refused or left."""
+    """--steam-base APPIDS on|off. Refused games are skipped with the reason;
+    exit 1 when one failed or none went through."""
     v = (value or '').strip().lower()
     if v not in ('on', 'off'):
         print("--steam-base takes on or off.", file=sys.stderr)
@@ -617,8 +938,10 @@ def cmd_steam_base(appids: str, value: str, force: bool = False) -> None:
     if not results:
         print("No Steam game follows the base profile.")
     for aid, ok, msg in results:
-        print(f"{'' if ok else '[!] '}{_name(aid)}: {msg}.", file=sys.stdout if ok else sys.stderr)
-    if not all(ok for _a, ok, _m in results):
+        print(f"{'' if ok else '[!] '}{_name(aid) if _is_id(aid) else aid}: {msg}.",
+              file=sys.stdout if ok else sys.stderr)
+    if any(ok is False for _a, ok, _m in results) or \
+            (results and not any(ok for _a, ok, _m in results)):
         sys.exit(1)
 
 
@@ -632,9 +955,15 @@ def cmd_steam_base_status(appid: str | None, as_json: bool = False) -> None:
         return
     if appid:
         print(f"{info['name']}: {info['state']}")
+        if not info['eligible']['ok']:
+            print(f"  Not offered: {_refusal(info['eligible'])}")
         print(f"  Runs with: {info['line'] or '(no options)'}")
-        if info['skipped']:
-            print(f"  Its own Steam options win over: {', '.join(info['skipped'])}")
+        own = [k for k in info['skipped'] if not k.startswith('flatpak:')]
+        flat = [k.split(':', 1)[1] for k in info['skipped'] if k.startswith('flatpak:')]
+        if own:
+            print(f"  Its own Steam options win over: {', '.join(own)}")
+        if flat:
+            print(f"  Flatpak Steam can't run: {', '.join(flat)}")
         return
     if not info['apps']:
         print("No Steam game follows the base profile.")

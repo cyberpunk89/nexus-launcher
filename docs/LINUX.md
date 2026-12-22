@@ -93,6 +93,16 @@ git fetch --tags && git checkout vX.Y.Z      # or, on main: git pull --ff-only
 systemctl --user restart nexus-agent.service  # if the background agent is on
 ```
 
+### Removing Nexus
+
+Steam games that follow the base profile carry a Nexus hook in their Steam launch options,
+and a game whose hook is gone won't start from Steam. Before removing Nexus, close Steam and
+take the hooks out (each game gets its own launch options back):
+
+```bash
+nexus-cli --steam-base all off
+```
+
 ### Requirements
 
 | | What | Needed for |

@@ -21,6 +21,7 @@ from .paths import CACHE_DIR
 AWACY_URL = ("https://raw.githubusercontent.com/AreWeAntiCheatYet/AreWeAntiCheatYet/"
              "HEAD/games.json")
 AWACY_PAGE = "https://areweanticheatyet.com/game/{slug}"
+AWACY_FILE = 'awacy-games.json'
 DECK_URL = ("https://store.steampowered.com/saleaction/ajaxgetdeckappcompatibilityreport"
             "?nAppID={appid}&l=english")
 PCGW_APPID = "https://www.pcgamingwiki.com/api/appid.php?appid={appid}"
@@ -54,15 +55,11 @@ def store_appid(game: dict) -> int | None:
 
 # -- Are We Anti-Cheat Yet --------------------------------------------------
 
-def anticheat_index(refresh: bool = False) -> dict[int, dict]:
-    """{appid: {status, anticheats, name, url, note}} for every listed game."""
-    try:
-        data, _at, _stale = net.cached(AWACY_URL, 'awacy-games.json', DAY, refresh,
-                                       timeout=20)
-    except net.NetError:
-        return {}
+def _awacy_index(data) -> dict[int, dict]:
     out = {}
     for g in data if isinstance(data, list) else []:
+        if not isinstance(g, dict):
+            continue
         sid = str(((g.get('storeIds') or {}).get('steam')) or '')
         if not sid.isdigit():
             continue
@@ -73,6 +70,34 @@ def anticheat_index(refresh: bool = False) -> dict[int, dict]:
                          'note': notes[0] if notes else None,
                          'url': AWACY_PAGE.format(slug=quote(g.get('slug') or ''))}
     return out
+
+
+def anticheat_index(refresh: bool = False) -> dict[int, dict]:
+    """{appid: {status, anticheats, name, url, note}} for every listed game."""
+    try:
+        data, _at, _stale = net.cached(AWACY_URL, AWACY_FILE, DAY, refresh, timeout=20)
+    except net.NetError:
+        return {}
+    return _awacy_index(data)
+
+
+_awacy_memo: dict = {}
+
+
+def anticheat_cached(appid) -> dict | None:
+    """One game's Are We Anti-Cheat Yet entry from the last list Nexus
+    fetched, never fetched (Steam base-profile checks run offline and per
+    game). None when it isn't listed or there is no list yet."""
+    path = CACHE_DIR / 'http' / AWACY_FILE
+    try:
+        st = path.stat()
+        key = (str(path), st.st_mtime_ns, st.st_size)
+        if _awacy_memo.get('key') != key:
+            _awacy_memo.update(key=key, idx=_awacy_index(
+                json.loads(path.read_text(encoding='utf-8'))))
+        return _awacy_memo['idx'].get(int(appid))
+    except (OSError, ValueError, TypeError):
+        return None
 
 
 def anticheat(appids, refresh: bool = False) -> dict[int, dict]:

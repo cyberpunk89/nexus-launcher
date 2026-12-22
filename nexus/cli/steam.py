@@ -506,6 +506,40 @@ def launch_options_raw(path: Path, appid) -> tuple[str | None, tuple | None, boo
     return text[s:e], (s, e), True
 
 
+def launch_options_containing(path: Path, needle: str) -> dict[str, str]:
+    """{appid: raw LaunchOptions} for every app whose (VDF-escaped) value
+    holds `needle`, without python-vdf: a missing file, or one without the
+    needle anywhere, costs a read only. Read-only; LocalConfigError when the
+    file can't be read or isn't laid out as Steam writes it (w-241)."""
+    text = _read_localconfig(path)
+    if needle not in text:
+        return {}
+    out: dict[str, str] = {}
+    stack: list[str] = []
+    key = None
+    for kind, s, e in _vdf_tokens(text):
+        if kind == 'str':
+            if key is None:
+                key = (s, e)
+                continue
+            ks, ke = key
+            key = None
+            if (len(stack) == len(_APPS_PATH) + 1 and tuple(stack[:-1]) == _APPS_PATH
+                    and _vdf_unescape(text[ks + 1:ke - 1]).lower() == 'launchoptions'
+                    and needle in text[s + 1:e - 1]):
+                out[stack[-1]] = text[s + 1:e - 1]
+        elif kind == '{':
+            if key is None:
+                raise LocalConfigError(f"a block without a name at offset {s}")
+            stack.append(_vdf_unescape(text[key[0] + 1:key[1] - 1]).lower())
+            key = None
+        else:
+            if key is not None or not stack:
+                raise LocalConfigError(f"unexpected }} at offset {s}")
+            stack.pop()
+    return out
+
+
 def _vdf_parse(text: str, what: str) -> dict:
     try:
         import vdf
