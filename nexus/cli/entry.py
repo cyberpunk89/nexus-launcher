@@ -411,6 +411,18 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument('--prefix-tool', nargs=2, metavar=('SLUG', 'TOOL'), dest='prefix_tool',
                    help="Run a tool in a game's prefix: winecfg, regedit, winetricks, or "
                         "kill (stop everything running in it)")
+    g.add_argument('--steam-base', nargs=2, metavar=('APPIDS', 'on|off'), dest='steam_base',
+                   help="Internal (used by the app): make Steam games follow the base profile "
+                        "through a hook before %%command%% in their Steam launch options, or "
+                        "stop ('all off' removes every hook). APPIDS: an appid or a comma "
+                        "list. Waits for Steam to close; --force skips the safety checks")
+    g.add_argument('--steam-base-status', nargs='?', const='', metavar='APPID',
+                   dest='steam_base_status',
+                   help="Internal (used by the app): which Steam games follow the base "
+                        "profile, or one game's state and effective launch line (--json)")
+    g.add_argument('--steam-base-flush', action='store_true', dest='steam_base_flush',
+                   help="Internal (used by the app): write Steam launch option changes that "
+                        "waited for Steam to close, and put the hook back if it is missing")
     parser.add_argument('--track-session', nargs=2, metavar=('SLUG', 'LAUNCHER'),
                         dest='track_session', help=argparse.SUPPRESS)
     parser.add_argument('--send-store-playtime', action='store_true', dest='send_store_playtime',
@@ -773,7 +785,8 @@ GATED = {
                         'keep_try', 'base_profile', 'set_base', 'base_perf', 'base_edit',
                         'base_new_games', 'follow_base', 'reset_to_base', 'apply_base_all',
                         'use_base_profile', 'protongen_default', 'use_protongen_default',
-                        'this_pc', 'this_pc_set', 'base_seen'),
+                        'this_pc', 'this_pc_set', 'base_seen',
+                        'steam_base', 'steam_base_status', 'steam_base_flush'),
     'perf': ('perf', 'benchmark', 'bench_results'),
     'protongen': ('from_protongen', 'apply_recipe'),
     'compatdata': ('clean_orphan', 'orphans'),
@@ -1237,6 +1250,10 @@ COMMANDS = (
     ('reset_to_base',
      lambda a, base: cmd_reset_to_base(a.reset_to_base[0], a.reset_to_base[1:], load_config())),
     ('apply_base_all', lambda a, base: cmd_apply_base_all(load_config(), a.json)),
+    ('steam_base', lambda a, base: cmd_steam_base(*a.steam_base, force=a.force)),
+    (lambda a: a.steam_base_status is not None,
+     lambda a, base: cmd_steam_base_status(a.steam_base_status, a.json)),
+    ('steam_base_flush', lambda a, base: cmd_steam_base_flush(a.json)),
     ('this_pc', lambda a, base: cmd_this_pc(a.json)),
     ('this_pc_set', lambda a, base: cmd_this_pc_set(a.this_pc_set)),
     ('apply_launch', _cmd_apply_launch),
@@ -1302,6 +1319,7 @@ from .config import load_config, resolve_install_base, resolve_scan_dirs  # noqa
 from .launchbase import (cmd_apply_base_all, cmd_base_edit, cmd_base_new_games, cmd_base_perf,
     cmd_base_profile, cmd_base_seen, cmd_follow_base, cmd_reset_to_base, cmd_set_base,
     cmd_this_pc, cmd_this_pc_set)  # noqa: E402
+from .steambase import cmd_steam_base, cmd_steam_base_flush, cmd_steam_base_status  # noqa: E402
 from .setupfacts import cmd_setup_facts  # noqa: E402
 from .selfupdate import cmd_update_apply, cmd_update_prepare  # noqa: E402
 from .doctor import (cmd_clean_orphan_compatdata, cmd_cleanup, cmd_cleanup_scan, cmd_doctor,

@@ -390,6 +390,206 @@ def _read_compat_mapping() -> dict[str, str]:
     return {aid: e.get('name', '') for aid, e in mapping.items() if isinstance(e, dict)}
 
 
+# ---------------------------------------------------------------------------
+# One LaunchOptions value in localconfig.vdf (w-239)
+# ---------------------------------------------------------------------------
+#
+# A per-account file of megabytes (play time, cloud state, friends) that
+# Steam owns. Nexus changes one value in it, as a text splice: the rest of
+# the file stays byte for byte, and python-vdf only checks the result (both
+# files parse, and the parses differ in that value alone).
+
+class LocalConfigError(ValueError):
+    """localconfig.vdf can't be read or changed safely; the text says why."""
+
+
+_VDF_TOKEN_RE = re.compile(r'"(?:[^"\\]|\\.)*"|[{}]|//[^\n]*|\s+')
+_APPS_PATH = ('userlocalconfigstore', 'software', 'valve', 'steam', 'apps')
+_VDF_UNESCAPE = {'n': '\n', 't': '\t', 'v': '\v', 'b': '\b', 'r': '\r', 'f': '\f',
+                 'a': '\a', '\\': '\\', '?': '?', '"': '"', "'": "'"}
+
+
+def _vdf_tokens(text: str) -> list[tuple[str, int, int]]:
+    """(kind, start, end) for each quoted string ('str'), '{' and '}', with
+    whitespace and // comments skipped. Anything else (an unquoted word, a
+    stray quote) raises: then Nexus doesn't know the file well enough."""
+    out, pos = [], 0
+    while pos < len(text):
+        m = _VDF_TOKEN_RE.match(text, pos)
+        if not m:
+            raise LocalConfigError(f"unexpected text at offset {pos}")
+        tok = m.group()
+        if tok.startswith('"'):
+            out.append(('str', m.start(), m.end()))
+        elif tok in '{}':
+            out.append((tok, m.start(), m.end()))
+        pos = m.end()
+    return out
+
+
+def _vdf_escape(s: str) -> str:
+    """Text as it is stored inside a VDF string (Steam's escapes)."""
+    return (s.replace('\\', '\\\\').replace('"', '\\"').replace('\n', '\\n')
+            .replace('\t', '\\t').replace('\r', '\\r'))
+
+
+def _vdf_unescape(s: str) -> str:
+    """A stored VDF string's text (python-vdf's rules)."""
+    return re.sub(r'\\(.)', lambda m: _VDF_UNESCAPE.get(m.group(1), m.group()), s or '')
+
+
+def localconfig_path(account) -> Path:
+    """userdata/<accountid>/config/localconfig.vdf for an account id or dict."""
+    aid = account.get('accountid') if isinstance(account, dict) else account
+    return STEAM_ROOT / 'userdata' / str(aid) / 'config' / 'localconfig.vdf'
+
+
+def _locate_launch_options(text: str, appid) -> dict:
+    """Where apps/<appid> and its LaunchOptions value sit in the text:
+    {block: (open, close) | None, key: (start, end) | None,
+     value: (start, end) of the raw value inside its quotes | None}."""
+    want = (*_APPS_PATH, str(appid))
+    stack: list[str] = []
+    key = None
+    found = {'block': None, 'key': None, 'value': None}
+    open_at = None
+    for kind, s, e in _vdf_tokens(text):
+        if kind == 'str':
+            if key is None:
+                key = (s, e)
+                continue
+            ks, ke = key
+            key = None
+            if (tuple(stack) == want
+                    and _vdf_unescape(text[ks + 1:ke - 1]).lower() == 'launchoptions'):
+                if found['key'] is not None:
+                    raise LocalConfigError(f"LaunchOptions appears twice for app {appid}")
+                found['key'], found['value'] = (ks, ke), (s + 1, e - 1)
+        elif kind == '{':
+            if key is None:
+                raise LocalConfigError(f"a block without a name at offset {s}")
+            stack.append(_vdf_unescape(text[key[0] + 1:key[1] - 1]).lower())
+            key = None
+            if tuple(stack) == want:
+                if found['block'] is not None:
+                    raise LocalConfigError(f"app {appid} appears twice")
+                open_at = s
+        else:
+            if key is not None or not stack:
+                raise LocalConfigError(f"unexpected }} at offset {s}")
+            if tuple(stack) == want:
+                found['block'] = (open_at, s)
+            stack.pop()
+    if stack or key is not None:
+        raise LocalConfigError("the file ends inside a block")
+    return found
+
+
+def _read_localconfig(path: Path) -> str:
+    try:
+        # surrogateescape: any byte that isn't UTF-8 goes back out unchanged.
+        return path.read_bytes().decode('utf-8', 'surrogateescape')
+    except OSError as e:
+        raise LocalConfigError(f"can't read {path.name} ({e.strerror or e})") from None
+
+
+def launch_options_raw(path: Path, appid) -> tuple[str | None, tuple | None, bool]:
+    """(raw value still VDF-escaped or None, its (start, end) in the text or
+    None, whether apps/<appid> exists). Keys match case-insensitively.
+    Read-only; raises LocalConfigError when the file can't be read or isn't
+    laid out as Steam writes it."""
+    text = _read_localconfig(path)
+    at = _locate_launch_options(text, appid)
+    if at['value'] is None:
+        return None, None, at['block'] is not None
+    s, e = at['value']
+    return text[s:e], (s, e), True
+
+
+def _vdf_parse(text: str, what: str) -> dict:
+    try:
+        import vdf
+        return vdf.loads(text)
+    except VDF_ERRORS as e:
+        raise LocalConfigError(f"{what} doesn't parse ({e})") from None
+
+
+def _app_node(data: dict, appid):
+    node = data
+    for key in (*_APPS_PATH, str(appid)):
+        k = _ci_key(node, key)
+        if k is None:
+            return None
+        node = node[k]
+    return node if isinstance(node, dict) else None
+
+
+def _newline(text: str, at: int) -> str:
+    return '\r\n' if text[max(0, at - 2):at] == '\r\n' else '\n'
+
+
+def set_launch_options_raw(path: Path, appid, expect_raw: str | None,
+                           new_raw: str | None) -> bool:
+    """Replace apps/<appid>/LaunchOptions in localconfig.vdf with `new_raw`
+    (VDF-escaped text; None removes the key line). Re-reads the file and
+    refuses when the value isn't `expect_raw` (None: no key) any more. Only
+    that value changes; everything else stays byte for byte. A file that
+    doesn't parse is never written, and the new text must parse to the old
+    data with that one value changed. Backs the file up first. True when
+    written, False when it already held `new_raw`; LocalConfigError says why
+    it refused. Steam must be closed (the caller checks)."""
+    if new_raw is not None and not re.fullmatch(r'(?:[^"\\\n\r]|\\.)*', new_raw):
+        raise LocalConfigError("the new launch options aren't VDF-escaped text")
+    text = _read_localconfig(path)
+    at = _locate_launch_options(text, appid)
+    if at['block'] is None:
+        raise LocalConfigError(f"Steam has no settings for app {appid} yet")
+    cur = text[at['value'][0]:at['value'][1]] if at['value'] else None
+    if cur != expect_raw:
+        raise LocalConfigError("its launch options changed since Nexus read them")
+    if cur == new_raw:
+        return False
+    old = _vdf_parse(text, path.name)
+    if at['value'] and new_raw is not None:
+        s, e = at['value']
+        new_text = text[:s] + new_raw + text[e:]
+    elif new_raw is not None:                         # add the key, indented like its siblings
+        close = at['block'][1]
+        ls = text.rfind('\n', 0, close) + 1
+        indent = text[ls:close]
+        line = f'"LaunchOptions"\t\t"{new_raw}"'
+        if indent.strip(' \t') or ls <= at['block'][0]:
+            new_text = text[:close] + line + ' ' + text[close:]
+        else:
+            new_text = text[:ls] + f'{indent}\t{line}{_newline(text, ls)}' + text[ls:]
+    else:                                             # drop the key line
+        ks, ve = at['key'][0], at['value'][1] + 1
+        ls = text.rfind('\n', 0, ks) + 1
+        le = text.find('\n', ve)
+        le = len(text) if le < 0 else le + 1
+        if text[ls:ks].strip(' \t') or text[ve:le].strip():
+            new_text = text[:ks] + text[ve:]
+        else:
+            new_text = text[:ls] + text[le:]
+    want = old
+    node = _app_node(want, appid)
+    if node is None:
+        raise LocalConfigError(f"python-vdf doesn't see app {appid}")
+    k = _ci_key(node, 'LaunchOptions') or 'LaunchOptions'
+    if new_raw is None:
+        node.pop(k, None)
+    else:
+        node[k] = _vdf_unescape(new_raw)
+    if _vdf_parse(new_text, "the changed file") != want:
+        raise LocalConfigError("the change would touch more than the launch options")
+    try:
+        backup_file(path)
+        atomic_write(path, new_text.encode('utf-8', 'surrogateescape'))
+    except OSError as e:
+        raise LocalConfigError(f"can't write {path.name} ({e.strerror or e})") from None
+    return True
+
+
 def _ensure_tracked_files(game_dir: Path) -> None:
     """Create an empty <game_dir>/tracked_files if it doesn't exist.
 

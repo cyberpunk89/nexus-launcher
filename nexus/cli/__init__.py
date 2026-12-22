@@ -75,6 +75,9 @@ from .steam import (
     save_shortcuts, set_steam_account_pin, set_steam_compat_tool, shortcut_appid,
     split_game_shortcuts, steam_account_label, STEAM_ACCOUNT_PIN, steam_accounts,
     steam_is_running)  # noqa: F401
+from .steam import (
+    _vdf_escape, _vdf_tokens, _vdf_unescape, launch_options_raw, LocalConfigError,
+    localconfig_path, set_launch_options_raw)  # noqa: F401
 from .integrity import (
     _integrity_files, _INTEGRITY_SKIP_TOPLEVEL, cmd_check_integrity, INTEGRITY_DIR,
     integrity_manifest_path, load_integrity_manifest, save_integrity_manifest)  # noqa: F401
@@ -120,6 +123,11 @@ from .launchbase import (
     ensure_base, ensure_launchers_current, follow, following, game_state, game_tiles,
     load_base, mark_applied, materialize, offer_base_on_install, reset_to_base, save_base,
     stale as base_stale, store_profile, this_pc_facts)  # noqa: F401
+from .steambase import (
+    cmd_steam_base, cmd_steam_base_flush, cmd_steam_base_status, drop_app_file, ensure_hook,
+    find_tokens, flush as steam_base_flush, hook_dir, insert_token, load_state as steam_base_state,
+    remove_token, render_sh, set_follow, status as steam_base_status, TokenError,
+    write_app_file)  # noqa: F401
 from .protoncmds import (
     _heroic_proton_bins, _pacman_version, _valve_protons, cmd_list_protons,
     cmd_proton_install, cmd_proton_migrate, cmd_proton_releases, cmd_proton_remove,
