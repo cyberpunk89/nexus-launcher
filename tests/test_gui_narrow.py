@@ -53,7 +53,7 @@ class ManageTabFits(unittest.TestCase):
                      'exe': '/games/Hollow Knight Silksong/Hollow Knight Silksong.exe'})
         p._apply_info(info, None)
         for sec in (p.sec_launch, p.sec_files, p.sec_trouble):
-            sec.set_open(True)
+            sec.set_open(True, remember=False)       # Disclosure.OPEN is shared: no leak
         for _ in range(5):
             QApplication.processEvents()
         self.assertTrue(p.perf.proton_row.isVisible())

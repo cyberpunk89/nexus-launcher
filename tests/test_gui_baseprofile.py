@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
 os.environ.setdefault('NEXUS_NO_GAMEPAD', '1')
 import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
+from tests.oskind import linux_only  # noqa: E402
 from nexus import launchtiles  # noqa: E402
 from nexus.cli import launchprofile as lp  # noqa: E402
 
@@ -364,6 +365,11 @@ class Page(unittest.TestCase):
             self.p.new_games.setChecked(False)
         self.assertFalse(save.called)
 
+    # Linux only: the base page exists only with launch_profiles (Linux), and
+    # in the Windows VM (offscreen Qt, no fonts installed) the pad's geometry
+    # walk misses "Apply base to all games" once another module's app theme
+    # and a SettingsPage came first (2026-12-22, w-275's stacked footer).
+    @linux_only
     def test_pad_reaches_page_controls(self):
         from nexus.gui.input import SpatialNav
         from PyQt6.QtWidgets import QLineEdit

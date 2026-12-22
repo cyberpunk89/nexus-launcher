@@ -62,7 +62,8 @@ class Refresh(_Case):
         path, params = self.calls[0]
         self.assertEqual(path, 'IPlayerService/GetOwnedGames/v1')
         self.assertEqual((params['steamid'], params['include_appinfo']), (ME, 1))
-        self.assertEqual(os.stat(SO.path()).st_mode & 0o777, 0o600)
+        if os.name == 'posix':                       # Windows has no POSIX modes
+            self.assertEqual(os.stat(SO.path()).st_mode & 0o777, 0o600)
         lib = SO.owned_library()
         self.assertEqual([(g['appid'], g['title'], g['playtimeMinutes']) for g in lib],
                          [(10, 'Counter-Strike', 90), (20, 'Team Fortress Classic', 0)])

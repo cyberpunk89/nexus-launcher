@@ -20,6 +20,7 @@ import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus i
 from nexus import saves, steamlib  # noqa: E402
 from nexus.cli import entry, savedata  # noqa: E402
 from tests.patching import linux_features  # noqa: E402
+from tests.oskind import linux_only  # noqa: E402
 
 MANIFEST = '''---
 Prefix Quest:
@@ -147,6 +148,7 @@ class Index(unittest.TestCase):
             self.assertEqual([f.name for f, _ in lin], ['b.sav'])
 
 
+@linux_only                     # POSIX paths, XDG folders, a real home
 class Folders(unittest.TestCase):
     def test_prefix_folders_sit_inside_the_prefix(self):
         f = saves.prefix_folders(Path('/g/pfx'))
@@ -261,6 +263,7 @@ class PrefixGame(Fixture):
         self.assertFalse((dest / 'drive_c').exists())
 
 
+@linux_only                     # POSIX paths, XDG folders, a real home
 class NativeGame(Fixture):
     def native(self):
         base = self.home / 'Games' / 'nq'
@@ -309,6 +312,7 @@ class NativeGame(Fixture):
         self.assertIsNone(savedata.save_source({'slug': 'x'}))
 
 
+@linux_only                     # POSIX paths, XDG folders, a real home
 class SteamGame(Fixture):
     def test_a_steam_game_is_found_by_its_appid(self):
         root, _ = self.steam()
@@ -408,6 +412,7 @@ class Cli(Fixture):
         self.assertEqual(code, 0, out)
         self.assertEqual(s.read_text(), 'v1')
 
+    @linux_only                 # a native Linux game: XDG folders on a POSIX home
     def test_native_game_backup_restore_and_auto(self):
         base = self.home / 'Games' / 'nq'
         base.mkdir(parents=True)
@@ -454,6 +459,7 @@ class Cli(Fixture):
         self.assertEqual(code, 1)
 
 
+@linux_only                     # POSIX paths, XDG folders, a real home
 class Uninstall(Fixture):
     def test_state_for_a_prefix_game_and_a_native_game(self):
         from nexus.cli import uninstall
