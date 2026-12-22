@@ -16,8 +16,7 @@ from .widgets import clear_layout, icon_button, icon_label, label, set_glyph_ico
 KIND_WORDS = {'smart': "Smart shelf", 'genre': "Genre", 'fav': "Yours",
               'collection': "Collection", 'shelf': "Your shelf", 'store': "Store",
               'developer': "Studio", 'publisher': "Studio"}
-SORT_NAMES = (("Recently played", 'played'), ("Name", 'name'), ("Most played", 'most'),
-              ("Recently added", 'added'), ("Size on disk", 'size'))
+SORT_NAMES = categories.SORT_MENU          # one list for every sort menu (w-265)
 COVER_MAX = 6
 WALL_COVERS = 12               # the wall header cycles this many covers
 # The palette role a category tints its mosaic, glyph and tile with when it

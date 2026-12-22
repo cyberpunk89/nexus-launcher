@@ -699,7 +699,7 @@ class CategoryPage(QWidget, _TileSignals):
             return
         sort = 'played' if self._studio_mode else self.sort.currentData() or self.DEFAULT_SORT
         pool = self._cut_games.get(self.cut, self.cat.games) if self.cut else self.cat.games
-        self._shown = categories.sort_games(pool, sort)
+        self._shown = categories.sort_games(pool, sort, self._facts)
         empty = self._empty or NO_GAMES
         if self.view == 'grid':
             self.grid.set_games(self._shown, empty)
@@ -729,7 +729,7 @@ class CategoryPage(QWidget, _TileSignals):
             self._row_list.removeWidget(row)
         self._row_tiles = {}
         for key, title, games in plan:
-            items = categories.sort_games(games, sort)[:categories.ROW_CAP]
+            items = categories.sort_games(games, sort, self._facts)[:categories.ROW_CAP]
             row = old.pop(key, None)
             if row is not None and row.title == title:
                 row.set_games(items, lambda g, r=row: self._tile(g, r.tile_w))

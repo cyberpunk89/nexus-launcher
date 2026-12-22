@@ -2338,7 +2338,8 @@ class TheatreAB(_Theatre):
         rows = [b.text() for b in sheet.findChildren(QPushButton)
                 if b.objectName() == 'SheetRow' and b.isVisibleTo(sheet)]
         self.assertEqual(rows, ["Recently played", "Name", "Most played", "Recently added",
-                                "Size on disk"])
+                                "Size on disk", "Release date", "Critic score",
+                                "Story length"])                          # w-265
         next(b for b in sheet.findChildren(QPushButton) if b.text() == "Name").click()
         self.pump()
         self.assertTrue(sheet.isVisible())                       # stays up

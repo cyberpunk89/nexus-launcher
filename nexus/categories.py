@@ -45,7 +45,8 @@ STORE_KEYS = tuple(k for k, _t in smart.STORES)
 # The groups, in the order every place shows them.
 GROUPS = (('for_you', "For you"), ('yours', "Yours"), ('genres', "Genres"),
           ('studios', "Studios"), ('stores', "Stores"))
-SORTS = ('played', 'name', 'most', 'added', 'size')       # the Library's sort keys
+# The Library's sort keys (SORT_MENU gives their words); w-265 added the facts ones.
+SORTS = ('played', 'name', 'most', 'added', 'size', 'release', 'score', 'length')
 VIEWS = ('rows', 'grid', 'list')
 ROW_CAP = 20                 # tiles in one row of a page's Rows view (and of Browse)
 # Browse shows at most this many rows of a group (the rest: the hub).
@@ -702,10 +703,49 @@ def credit_line(fact) -> str:
     return str(year) if year else ''
 
 
-def sort_games(games, sort: str) -> list[dict]:
+# Every sort menu's words and keys, in menu order (the Library, category
+# pages, Theatre's category sheet).
+SORT_MENU = (("Recently played", 'played'), ("Name", 'name'), ("Most played", 'most'),
+         ("Recently added", 'added'), ("Size on disk", 'size'),
+         ("Release date", 'release'), ("Critic score", 'score'), ("Story length", 'length'))
+
+
+def _release(rec: dict):
+    """'2020-09-17', '2026-10' or '2027': newest first as text."""
+    return rec.get('release') or (str(rec['year']) if rec.get('year') else None)
+
+
+def _score(rec: dict):
+    """Metacritic, else IGDB's critics (both out of 100)."""
+    for k in ('metacritic', 'igdbRating'):
+        v = rec.get(k)
+        if isinstance(v, (int, float)) and v > 0:
+            return v
+    return None
+
+
+def _story(rec: dict):
+    """Hours to finish the main story (shortest first)."""
+    v = (rec.get('length') or {}).get('main')
+    return v if isinstance(v, (int, float)) and v > 0 else None
+
+
+# Sorts read from the facts index: (value, newest/highest first?).
+_FACT_SORTS = {'release': (_release, True), 'score': (_score, True), 'length': (_story, False)}
+
+
+def sort_games(games, sort: str, facts=None) -> list[dict]:
     """The Library's sorts (a new list): by name, then recently played,
-    most played, recently added or size on disk; anything else is by name."""
+    most played, recently added, size on disk, or from the facts index
+    (`facts`: slug -> record) release date, critic score or story length,
+    where a game with no value goes last; anything else is by name."""
     out = sorted(games, key=_name)
+    if sort in _FACT_SORTS:
+        value, newest = _FACT_SORTS[sort]
+        vals = {id(g): value((facts or {}).get(g.get('slug')) or {}) for g in out}
+        known = [g for g in out if vals[id(g)] is not None]
+        known.sort(key=lambda g: vals[id(g)], reverse=newest)
+        return known + [g for g in out if vals[id(g)] is None]
     key = {'played': lambda g: g.get('last_played') or '',
            'most': lambda g: g.get('playtime_minutes') or 0,
            'added': lambda g: g.get('added_at') or '',

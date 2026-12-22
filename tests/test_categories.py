@@ -233,6 +233,29 @@ class Page(unittest.TestCase):
                          [g['slug'] for g in C.sort_games(gs, 'name')])
         self.assertEqual([g['slug'] for g in gs][0], 'rpg1')            # a copy: input kept
 
+    def test_release_score_and_length_sorts_put_unknown_last(self):
+        """w-265: newest release, highest critic score (Metacritic, else
+        IGDB's critics), shortest story first; a game with no value goes
+        last in each, A to Z among themselves."""
+        gs = [game('zed'), game('alpha'), game('mid'), game('old'), game('nofacts')]
+        facts = {'zed': {'release': '2024-03-01', 'metacritic': 70, 'length': {'main': 30}},
+                 'alpha': {'release': None, 'year': None, 'igdbRating': 88, 'length': None},
+                 'mid': {'release': '2025', 'metacritic': None, 'igdbRating': None,
+                         'length': {'main': 8.5}},
+                 'old': {'release': '1998-11-19', 'metacritic': 93, 'length': {'main': 0}}}
+        order = lambda s: [g['slug'] for g in C.sort_games(gs, s, facts)]    # noqa: E731
+        self.assertEqual(order('release'), ['mid', 'zed', 'old', 'alpha', 'nofacts'])
+        self.assertEqual(order('score'), ['old', 'alpha', 'zed', 'mid', 'nofacts'])
+        self.assertEqual(order('length'), ['mid', 'zed', 'alpha', 'nofacts', 'old'])
+        self.assertEqual(order('release')[-2:], ['alpha', 'nofacts'])
+        # Without the facts index every game is "unknown": A to Z.
+        self.assertEqual([g['slug'] for g in C.sort_games(gs, 'score')],
+                         [g['slug'] for g in C.sort_games(gs, 'name')])
+
+    def test_one_sort_list_for_every_menu(self):
+        self.assertEqual(tuple(k for _t, k in C.SORT_MENU), C.SORTS)     # same keys, same order
+        self.assertEqual(C.SORTS[-3:], ('release', 'score', 'length'))
+
 
 class CoverTag(unittest.TestCase):
     """w-113: the line on a cover in a smart row (cover_tag)."""

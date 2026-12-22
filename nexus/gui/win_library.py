@@ -121,9 +121,7 @@ class LibraryMixin:
         self.btn_edit_shelf.clicked.connect(self._edit_current_filter)
         self.btn_edit_shelf.setVisible(False)
         self.sort = QComboBox()
-        for text, key in (("Recently played", 'played'), ("Name", 'name'),
-                          ("Most played", 'most'), ("Recently added", 'added'),
-                          ("Size on disk", 'size')):
+        for text, key in categories.SORT_MENU:
             self.sort.addItem(text, key)
         self.sort.currentIndexChanged.connect(self._sort_changed)
         self.size_slider = QSlider(Qt.Orientation.Horizontal)
@@ -1038,7 +1036,7 @@ class LibraryMixin:
             self.views.setCurrentWidget(self.view)
             target = self.view
         self.sort.setVisible(target is not self._views['home'])
-        games[:] = categories.sort_games(games, self.sort.currentData())
+        games[:] = categories.sort_games(games, self.sort.currentData(), self._smart_facts())
         if self._load_error and not self._games:
             empty = f"Couldn't load the library — {self._load_error}"
         elif not self._loaded:

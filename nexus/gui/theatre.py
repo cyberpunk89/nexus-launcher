@@ -1483,7 +1483,7 @@ class TheatreView(QWidget):
             self.close_category()
             return
         self.catpage.set_category(cat, categories.stats(cat, self.facts), categories.lead(cat),
-                                  empty=CAT_NO_GAMES)
+                                  empty=CAT_NO_GAMES, facts=self.facts)    # w-265's sorts read it
         self.catpage.set_pin_state(self._pin_state(cat.key))
 
     def close_category(self) -> bool:
