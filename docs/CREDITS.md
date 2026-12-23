@@ -14,6 +14,12 @@ texts sit beside the files in `assets/fonts/`.
 | `noto-sans-jp-subset.ttf` | Noto Sans CJK JP (subset). © 2014-2021 Adobe (http://www.adobe.com/). Noto is a trademark of Google Inc. | SIL Open Font License 1.1 (`OFL-noto-sans-jp.txt`) | Theme events only: ネクサス and the Japanese text in the event files. Renamed "Noto Sans JP Subset"; built by `tools/subset_event_fonts.py` from Noto Sans CJK. Loaded only while an event that draws Japanese is worn. |
 | `grenze-gotisch.ttf` | Grenze Gotisch, The Grenze Gotisch Project Authors (https://github.com/Omnibus-Type/Grenze-Gotisch). Grenze Gotisch is a trademark of Omnibus-Type. | SIL Open Font License 1.1 (`OFL-grenze-gotisch.txt`) | Theme events only: the Vespers event's display face (the wordmark, the countdown numeral). Latin subset, the Bold weight only, built by `tools/subset_event_fonts.py` from the google/fonts copy. Loaded only while Vespers is worn. |
 
+## Theme event pictures
+
+`assets/events/<event>/` holds pictures of original 3D models, rendered with
+Blender by `tools/event_art.py` (part of Nexus, MIT). No game art. The words on
+them are set in Oswald, listed above.
+
 ## Theme event masks
 
 `assets/masks/` holds small grey masks a theme event fills with its own

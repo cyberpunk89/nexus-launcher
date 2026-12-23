@@ -3,19 +3,22 @@
 One widget, several layouts. A Layout draws the card's body and says when the
 card has anything to show; the EventWidget picks the layout from the worn
 event's `home_widget` knob ('advent' → the Advent doors, 'countdown' → the
-record sleeve, or with `widget_art` 'plaque' the stone plaque, w-238). AdventWidget (advent.py) is the same widget with the advent
+record sleeve, or with `widget_art` 'plaque' the stone plaque, w-238, and
+'player' the rendered record player, w-283). AdventWidget (advent.py) is the same widget with the advent
 layout pinned, so a saved Home with kind `advent` keeps loading."""
 
+import math
 from datetime import date
 
-from PyQt6.QtCore import QPointF, QRectF, QSize, Qt
-from PyQt6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QRadialGradient
+from PyQt6.QtCore import QElapsedTimer, QEvent, QPointF, QRectF, QSize, Qt, QTimer
+from PyQt6.QtGui import (QBrush, QColor, QConicalGradient, QFont, QPainter, QPainterPath, QPen,
+    QPolygonF, QRadialGradient, QTransform)
 from PyQt6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from nexus import gamedb
 from nexus.events import MONTHS
 
-from . import effects, home_feed
+from . import effects, home_feed, motion
 from .dashboard import _visible_games
 from .gameinfo import is_installed
 from .insight_widgets import _day, InsightWidget
@@ -68,8 +71,8 @@ class EventWidget(InsightWidget):
         if self.LAYOUT:
             return self.LAYOUT
         key = KNOB_LAYOUT.get(EVENT['knobs'].get('home_widget'))
-        if key == 'sleeve' and EVENT['knobs'].get('widget_art') in ('plaque', 'crown'):
-            return EVENT['knobs']['widget_art']  # the countdown on stone or in thorns (w-238)
+        if key == 'sleeve' and EVENT['knobs'].get('widget_art') in ('plaque', 'crown', 'player'):
+            return EVENT['knobs']['widget_art']  # on stone, in thorns (w-238), a record player
         return key
 
     def lay(self, hub) -> Layout | None:
@@ -272,11 +275,29 @@ class SleeveLayout(Layout):
             return
         ev, st = s['ev'], s['state']
         days = (ev.release - s['today']).days if ev.release is not None else None
-        wide = self.w.size_ == 'wide'
+        self._arrange(self._picture(record_out(days if st == 'countdown' else 0), ev.game),
+                      self._words(hub, s))
+
+    def _picture(self, out: float, name: str) -> QWidget:
         sleeve = RecordSleeve()
-        sleeve.setFixedHeight(scaled(132 if wide else 104))
+        sleeve.setFixedHeight(scaled(132 if self.w.size_ == 'wide' else 104))
         sleeve.setFixedWidth(int(sleeve.height() * 1.55))
-        sleeve.set_state(record_out(days if st == 'countdown' else 0), ev.game)
+        sleeve.set_state(out, name)
+        return sleeve
+
+    def _arrange(self, art: QWidget, col: QVBoxLayout):
+        if self.w.size_ == 'wide':
+            row = QHBoxLayout()
+            row.setSpacing(SP['4'])
+            row.addWidget(art, 0, Qt.AlignmentFlag.AlignTop)
+            row.addLayout(col, 1)
+            self.w.body.addLayout(row)
+        else:
+            self.w.body.addWidget(art, 0, Qt.AlignmentFlag.AlignLeft)
+            self.w.body.addLayout(col)
+
+    def _words(self, hub, s) -> QVBoxLayout:
+        ev, st = s['ev'], s['state']
         col = QVBoxLayout()
         col.setSpacing(SP['1_5'])
         jp = jp_text('kicker')
@@ -294,15 +315,7 @@ class SleeveLayout(Layout):
         col.addSpacing(SP['1'])
         col.addWidget(self._cta(hub, s))
         col.addStretch()
-        if wide:
-            row = QHBoxLayout()
-            row.setSpacing(SP['4'])
-            row.addWidget(sleeve, 0, Qt.AlignmentFlag.AlignTop)
-            row.addLayout(col, 1)
-            self.w.body.addLayout(row)
-        else:
-            self.w.body.addWidget(sleeve, 0, Qt.AlignmentFlag.AlignLeft)
-            self.w.body.addLayout(col)
+        return col
 
     def _cta(self, hub, s) -> TicketButton:
         g = s['g']
@@ -325,6 +338,167 @@ class SleeveLayout(Layout):
         page = getattr(hub, 'dealspage', None)
         if url and page is not None:
             page._open(url)
+
+
+# ---- the record player (Showtime, w-283) ----
+TURN_S = 4.0                       # one turn of the record: slower than the real 1.8
+SPIN_UP, SPIN_DOWN = 0.9, 1.6      # seconds to full speed, and to a stop
+
+
+def spin_step(speed: float, on: bool, dt: float) -> float:
+    """The record's speed (0 to 1) `dt` seconds later: a motor, not a switch."""
+    return min(1.0, speed + dt / SPIN_UP) if on else max(0.0, speed - dt / SPIN_DOWN)
+
+
+class RecordPlayer(QWidget):
+    """The event's rendered record player, with its sleeve beside it when there
+    is room. The record turns while the pointer is on the card `host`. Only the
+    label and a sheen on the vinyl are turned: the player is a still picture,
+    and what stands in front of the record (arm, spindle) is laid on top."""
+    SLEEVE = 0.80                  # the sleeve's height, as a share of the player's
+    LAP = 0.14                     # how far the player stands in front of it
+
+    def __init__(self, host: QWidget, event: str, height: int, sleeve: bool):
+        super().__init__()
+        self.host, self.event, self.sleeve = host, event, sleeve
+        self.angle, self.speed = 0.0, 0.0
+        self.setAccessibleName("Record player")
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self._w = self._width('record-player', height)
+        self._sw = self._width('record-sleeve', round(height * self.SLEEVE)) if sleeve else 0
+        self.setFixedSize(self._w + (self._sw - round(self._w * self.LAP) if self._sw else 0), height)
+        self._clock = QElapsedTimer()
+        self._timer = QTimer(self)
+        self._timer.setInterval(16)
+        self._timer.timeout.connect(self._tick)
+        host.installEventFilter(self)
+
+    @staticmethod
+    def ready(event: str) -> bool:
+        """Whether every picture it needs can be read."""
+        return effects.art_place(event, 'record-player') is not None and all(
+            effects.art_image(event, n, 64) is not None
+            for n in ('record-player', 'record-player-front', 'record-label'))
+
+    def _width(self, name: str, height: int) -> int:
+        img = effects.art_image(self.event, name, height)
+        return round(height * img.width() / img.height()) if img is not None else 0
+
+    def _player(self) -> QRectF:
+        return QRectF(self.width() - self._w, 0, self._w, self.height())
+
+    def _square(self) -> QPolygonF:
+        """The corners of the square around the record, in this widget."""
+        r = self._player()
+        return QPolygonF([QPointF(r.x() + x * r.width(), r.y() + y * r.height())
+                          for x, y in effects.art_place(self.event, 'record-player')['square']])
+
+    # -- the motor --
+    def eventFilter(self, obj, ev):
+        if obj is self.host and ev.type() == QEvent.Type.Enter and motion.level() == 'full' \
+                and not self._timer.isActive():
+            self._clock.start()
+            self._timer.start()
+        return super().eventFilter(obj, ev)
+
+    def _wanted(self) -> bool:
+        return self.host.underMouse() and self.isVisible() and motion.level() == 'full'
+
+    def _tick(self):
+        self.advance(min(0.05, self._clock.restart() / 1000), self._wanted())
+
+    def advance(self, dt: float, on: bool):
+        self.speed = spin_step(self.speed, on, dt)
+        if self.speed <= 0.0 and not on:
+            self._timer.stop()                     # at rest: no timer, no repaints
+            return
+        self.angle = (self.angle + 360.0 / TURN_S * self.speed * dt) % 360.0
+        self.update(self._square().boundingRect().toAlignedRect())
+
+    def hideEvent(self, ev):
+        super().hideEvent(ev)
+        self._timer.stop()
+        self.speed = 0.0
+
+    # -- the picture --
+    def paintEvent(self, _ev):
+        pt = QPainter(self)
+        pt.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
+        dpr, h, r = max(1.0, self.devicePixelRatioF()), self.height(), self._player()
+
+        def picture(name, height):
+            return effects.art_image(self.event, name, math.ceil(height * dpr))
+        if self._sw:
+            sh = round(h * self.SLEEVE)
+            pt.drawImage(QRectF(0, h - sh, self._sw, sh), picture('record-sleeve', sh))
+        pt.drawImage(r, picture('record-player', h))
+        square = self._square()
+        flat = QTransform()
+        if QTransform.squareToQuad(square, flat):
+            pt.save()
+            pt.setTransform(flat, True)
+            pt.translate(0.5, 0.5)
+            pt.rotate(self.angle)
+            pt.setPen(Qt.PenStyle.NoPen)
+            pt.setBrush(self._sheen())
+            pt.drawEllipse(QPointF(0, 0), 0.47, 0.47)
+            share = effects.art_place(self.event, 'record-player')['label'] / 2
+            across = math.hypot(square[1].x() - square[0].x(), square[1].y() - square[0].y())
+            pt.drawImage(QRectF(-share, -share, 2 * share, 2 * share),
+                         picture('record-label', max(16, across * share * 3)))
+            pt.restore()
+        pt.setClipRect(square.boundingRect())
+        pt.drawImage(r, picture('record-player-front', h))
+        pt.end()
+
+    @staticmethod
+    def _sheen() -> QBrush:
+        """Two soft streaks on the vinyl: what shows a black record turning."""
+        g = QConicalGradient(0, 0, 0)
+        for at, alpha in ((0, 0), (0.06, 26), (0.12, 0), (0.5, 0), (0.56, 16), (0.62, 0), (1, 0)):
+            g.setColorAt(at, QColor(255, 255, 255, alpha))
+        return QBrush(g)
+
+
+@layout('player')
+class PlayerLayout(SleeveLayout):
+    """The countdown beside the event's record player (widget_art 'player'); the
+    drawn sleeve when the pictures can't be shown (Glow off, High contrast, no
+    WebP plugin)."""
+
+    @staticmethod
+    def rendered() -> bool:
+        return event_piece('widget_art', 'player') and RecordPlayer.ready(EVENT['key'])
+
+    def signature(self, hub):
+        s = super().signature(hub)
+        return s and (*s, self.rendered())
+
+    def _picture(self, out: float, name: str) -> QWidget:
+        if not self.rendered():
+            return super()._picture(out, name)
+        wide = self.w.size_ == 'wide'
+        return RecordPlayer(self.w, EVENT['key'], scaled(204 if wide else 150), wide)
+
+    def _words(self, hub, s) -> QVBoxLayout:
+        col = super()._words(hub, s)
+        if self.w.size_ == 'wide' and self.rendered():
+            for i in range(col.count()):
+                b = col.itemAt(i).widget()
+                if isinstance(b, TicketButton):
+                    b.setFixedWidth(scaled(260))
+                    col.setAlignment(b, Qt.AlignmentFlag.AlignLeft)
+        return col
+
+    def _arrange(self, art: QWidget, col: QVBoxLayout):
+        if self.w.size_ != 'wide' or not isinstance(art, RecordPlayer):
+            return super()._arrange(art, col)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, SP['4'], 0)
+        row.setSpacing(SP['4'])
+        row.addLayout(col, 1)
+        row.addWidget(art, 0, Qt.AlignmentFlag.AlignBottom)
+        self.w.body.addLayout(row)
 
 
 # ---- the stone plaque (Vespers, w-238): free-to-play rules (no Qt, no clock) ----

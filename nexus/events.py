@@ -66,7 +66,7 @@ KNOBS = {
     'background_strength': ('subtle', ('off', 'subtle', 'full')),
     'cover_screen': ('off', ('off', 'subtle', 'crack')),
     'home_widget':  ('none', ('none', 'advent', 'countdown')),
-    'widget_art':   ('sleeve', ('sleeve', 'plaque', 'crown')),   # the countdown's art (w-238)
+    'widget_art':   ('sleeve', ('sleeve', 'plaque', 'crown', 'player')),   # the countdown's art
     'theatre_bg':   ('none', ('none', 'record', 'nave')),
     'play_ticket':  (False, (False, True)),
     'play_style':   ('plain', ('plain', 'drip')),         # Play's own look (w-238)

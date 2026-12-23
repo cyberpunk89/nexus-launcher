@@ -17,19 +17,32 @@ import math
 import sys
 from pathlib import Path
 
+import bmesh
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
 MM = 0.001
+LABEL = ('player.label', 'player.label_sun', 'player.label_ink')
 # name: (parts by prefix, None for all; camera yaw and height in degrees;
-#        longest side in px; stage lights: on, off or None for a lone prop)
+#        longest side in px; stage lights: on, off or None for a lone prop;
+#        and maybe: without = parts left out, cut = parts that only punch a hole,
+#        spins = the disc whose place in the picture goes to NAME.json,
+#        flat = seen from straight above in its own colours)
 SCENES = {
     'stage-lit': (None, 0, 9, 1600, 'on'),
     'stage-dark': (None, 0, 9, 1600, 'off'),
     'sleeve': (('sleeve', 'crate'), -24, 12, 720, None),
     'player': (('player', 'radio'), -24, 22, 720, None),
-    'record-player': (('player',), -34, 30, 720, None),
+    # The player in layers, so the app can turn the record: everything but its label;
+    # what stands in front of the record (arm, spindle); the label to turn; an empty sleeve
+    'record-player': (('player',), -34, 30, 720, None,
+                      {'without': LABEL, 'spins': 'player.disc'}),
+    'record-player-front': (('player',), -34, 30, 720, None,
+                            {'cut': ('player.disc', 'player.mat', 'player.platter', *LABEL)}),
+    'record-label': (('player',), 0, 89.9, 256, None, {'only': LABEL, 'flat': True}),
+    'record-sleeve': (('sleeve',), -26, 14, 560, None,
+                      {'without': ('sleeve.stand', 'sleeve.disc', 'sleeve.label')}),
     'mic': (('mic',), -18, 8, 720, None),
     'ticket': (('ticket', 'lacquer'), -20, 12, 720, None),
     'gramophone': (('gramophone', 'tansu'), -28, 16, 720, None),
@@ -58,6 +71,17 @@ LETTERING = [
     ('radio_dial', 'B', 10, (0.5, 0.315), '#f5ead6'),
     ('radio_dial', 'C', 10, (0.765, 0.315), '#f5ead6'),
 ]
+
+# The model's own words are in a typeface we have no licence note for: these parts
+# lose their letters and get Oswald instead (assets/fonts, credited).
+#   part: (reading direction, words cut out of its band, words beside it), words as
+#   (text, height in mm, colour)
+WORDS = {
+    'sleeve.ink': (None, ('SHOWTIME', 38, '#f5ead6'),
+                   ('AN EVENING ON STAGE   VOL. 1', 10, '#2e3f6e')),
+    'player.label_ink': (20, ('SIDE A', 13, '#f5ead6'), ('STAGE 45', 7, '#2e3f6e')),
+}
+LETTER = 25                     # mm: a loose piece narrower than this is a letter
 
 
 def linear(hex_color: str) -> tuple:
@@ -190,21 +214,88 @@ def face(part: dict) -> tuple:
     return normal, right, up, lo, hi, at
 
 
+def add_text(text: str, height: float, color: str, at, right, up, normal, bold=0.0) -> None:
+    curve = bpy.data.curves.new(text, 'FONT')
+    curve.body, curve.font = text, bpy.data.fonts.load(str(FONT), check_existing=True)
+    curve.align_x, curve.align_y = 'CENTER', 'CENTER'
+    curve.size, curve.extrude = height * MM * 1.25, 0.0002
+    curve.offset, curve.space_character = bold * height * MM, 1 + 4 * bold
+    curve.materials.append(material({'name': text, 'material': 'Paint', 'color': color}, None))
+    obj = bpy.data.objects.new(text, curve)
+    obj.matrix_world = (Matrix.Translation(at)
+                        @ Matrix(np.column_stack((right, up, normal)).tolist()).to_4x4())
+    bpy.context.collection.objects.link(obj)
+
+
+def reword(parts: list) -> None:
+    """WORDS: the bands stay, filled in where letters were cut out of them; the
+    letters go; the same words are set again in Oswald, centred where they were."""
+    for part in parts:
+        if part['name'] not in WORDS:
+            continue
+        turn, band_words, loose_words = WORDS[part['name']]
+        if turn is None:
+            normal, right, up, *_ = face(part)
+        else:                                       # lies flat, read at `turn` degrees
+            a = math.radians(turn)
+            normal, right = np.array((0.0, 0, 1)), np.array((math.cos(a), math.sin(a), 0))
+            up = np.cross(normal, right)
+        mesh = bmesh.new()
+        verts = [mesh.verts.new(p) for p in part['v']]
+        for tri in part['f']:
+            if len(set(tri.tolist())) == 3 and mesh.faces.get([verts[i] for i in tri]) is None:
+                mesh.faces.new([verts[i] for i in tri])
+        bmesh.ops.remove_doubles(mesh, verts=mesh.verts, dist=1e-6)
+        pieces, seen = [], set()
+        for v in mesh.verts:
+            if v in seen:
+                continue
+            piece, todo = [], [v]
+            seen.add(v)
+            while todo:
+                one = todo.pop()
+                piece.append(one.co[:])
+                for e in one.link_edges:
+                    other = e.other_vert(one)
+                    if other not in seen:
+                        seen.add(other)
+                        todo.append(other)
+            pieces.append(np.array(piece))
+        mesh.free()
+        frame = np.column_stack((right, up, normal))
+        bars = [p for p in pieces if np.ptp(p @ right) >= LETTER * MM]
+        band = max(bars, key=lambda p: np.ptp(p @ up))
+        lo, hi = (band @ frame).min(0), (band @ frame).max(0)
+        letters = np.concatenate([
+            p for p in pieces if np.ptp(p @ right) < LETTER * MM
+            and not lo[1] < (p @ up).mean() < hi[1]]) @ frame
+        lift = 0.04 * (hi[1] - lo[1])          # the old letters stand up through the band
+        solid = bmesh.new()
+        for p in bars:
+            over = normal * lift if p is band else 0
+            hull = [solid.verts.new(c) for c in p + over]
+            bmesh.ops.convex_hull(solid, input=hull)
+        bmesh.ops.delete(solid, geom=[v for v in solid.verts if not v.link_faces], context='VERTS')
+        bmesh.ops.triangulate(solid, faces=solid.faces)
+        solid.verts.index_update()
+        part['v'] = np.array([v.co[:] for v in solid.verts])
+        part['f'] = np.array([[v.index for v in f.verts] for f in solid.faces])
+        solid.free()
+        for (text, height, color), box, out in (
+                (band_words, (lo, hi), lift + 0.0003),
+                (loose_words, (letters.min(0), letters.max(0)), 0.0)):
+            mid = (box[0] + box[1]) / 2
+            mid[2] = box[1][2] + out
+            add_text(text, height, color, Vector(frame @ mid), right, up, normal, bold=0.03)
+
+
 def add_lettering(parts: list) -> None:
     for name, text, height, place, color in LETTERING:
         part = next((p for p in parts if p['name'] == name), None)
         if part is None:
             continue
         normal, right, up, lo, hi, at = face(part)
-        curve = bpy.data.curves.new(text, 'FONT')
-        curve.body, curve.font = text, bpy.data.fonts.load(str(FONT), check_existing=True)
-        curve.align_x, curve.align_y = 'CENTER', 'CENTER'
-        curve.size, curve.extrude = height * MM * 1.25, 0.0002
-        curve.materials.append(material({'name': text, 'material': 'Paint', 'color': color}, None))
-        obj = bpy.data.objects.new(text, curve)
-        obj.matrix_world = (Matrix.Translation(at(*place))
-                            @ Matrix(np.column_stack((right, up, normal)).tolist()).to_4x4())
-        bpy.context.collection.objects.link(obj)
+        add_text(text, height, color, at(*place), right, up, normal)
 
 
 def use_graphics_card(scene) -> str:
@@ -317,20 +408,42 @@ def add_camera(points, mid: Vector, r: float, yaw: float, height: float, px: int
     bpy.context.scene.camera = obj
 
 
+def spin_place(scene, disc, label) -> dict:
+    """Where the record lies in the picture: the corners of the square around it
+    (far left, far right, near right, near left) as shares of the width and
+    height, and how much of the record the label covers."""
+    from bpy_extras.object_utils import world_to_camera_view
+    lo, hi = disc.min(0), disc.max(0)
+    x, y, r = (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (hi[0] - lo[0]) / 2
+    bpy.context.view_layer.update()
+    corners = []
+    for dx, dy in ((-r, r), (r, r), (r, -r), (-r, -r)):
+        p = world_to_camera_view(scene, scene.camera, Vector((x + dx, y + dy, label[:, 2].max())))
+        corners.append([round(p.x, 5), round(1 - p.y, 5)])
+    return {'square': corners, 'label': round(float(np.ptp(label[:, 0]) / 2 / r), 4)}
+
+
 def render(name: str, parts: list, out: Path, draft: bool, cpu: bool) -> None:
-    prefixes, yaw, height, px, lights = SCENES[name]
+    prefixes, yaw, height, px, lights, *more = SCENES[name]
+    more = more[0] if more else {}
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.preferences.addon_enable(module='cycles')
     scene = bpy.context.scene
     used = [p for p in parts if prefixes is None
             or p['name'].split('.')[0].split('_')[0] in prefixes]
+    used = [p for p in used if p['name'] not in more.get('without', ())
+            and p['name'] in more.get('only', (p['name'],))]
+    used = [dict(p) for p in used]                  # reword changes them
+    reword(used)
     for part in used:
         add_part(part, lights)
+        bpy.data.objects[part['name']].is_holdout = part['name'] in more.get('cut', ())
     add_lettering(used)
     points = np.concatenate([p['v'] for p in used])
     lo, hi = points.min(0), points.max(0)
     mid, r = Vector((lo + hi) / 2), float(np.linalg.norm(hi - lo)) / 2
-    add_lights(used, mid, r, lights)
+    if not more.get('flat'):
+        add_lights(used, mid, r, lights)
     add_camera(points, mid, r, yaw, height, px // 2 if draft else px)
 
     world = scene.world = bpy.data.worlds.new('world')
@@ -338,6 +451,9 @@ def render(name: str, parts: list, out: Path, draft: bool, cpu: bool) -> None:
     back = next(n for n in world.node_tree.nodes if n.type == 'BACKGROUND')
     back.inputs['Color'].default_value = (0.35, 0.45, 0.9, 1) if lights == 'off' else (1, 0.96, 0.9, 1)
     back.inputs['Strength'].default_value = 0.05 if lights == 'off' else 0.22
+    if more.get('flat'):
+        back.inputs['Color'].default_value = (1, 1, 1, 1)
+        back.inputs['Strength'].default_value = 1.0
     scene.render.engine = 'CYCLES'
     scene.cycles.device = 'CPU'
     device = '' if cpu else use_graphics_card(scene)
@@ -349,6 +465,11 @@ def render(name: str, parts: list, out: Path, draft: bool, cpu: bool) -> None:
     image.file_format, image.color_mode, image.quality = 'WEBP', 'RGBA', 86
     scene.render.filepath = str(out / f'{name}.webp')
     bpy.ops.render.render(write_still=True)
+    if 'spins' in more:
+        disc = next(p for p in used if p['name'] == more['spins'])['v']
+        label = np.concatenate([p['v'] for p in parts if p['name'] in LABEL])
+        (out / f'{name}.json').write_text(json.dumps(spin_place(scene, disc, label)) + '\n',
+                                          encoding='utf-8')
     size = (out / f'{name}.webp').stat().st_size
     print(f'ART {name}: {scene.render.resolution_x}x{scene.render.resolution_y}, '
           f'{size / 1000:.0f} kB on {device or "the processor"}')

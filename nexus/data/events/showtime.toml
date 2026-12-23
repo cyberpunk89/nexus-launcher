@@ -67,6 +67,7 @@ background = "grain"
 background_strength = "subtle"
 cover_screen = "subtle"
 home_widget = "countdown"
+widget_art = "player"
 theatre_bg = "record"
 play_ticket = true
 jp_accents = true

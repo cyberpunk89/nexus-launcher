@@ -557,7 +557,8 @@ class NewKnobs(unittest.TestCase):
         self.assertEqual(events.KNOBS['background'][1][:5], ('none', 'snow', 'grain', 'dots', 'tint'))
 
     def test_new_knobs(self):
-        self.assertEqual(events.KNOBS['widget_art'], ('sleeve', ('sleeve', 'plaque', 'crown')))
+        self.assertEqual(events.KNOBS['widget_art'],
+                         ('sleeve', ('sleeve', 'plaque', 'crown', 'player')))
         self.assertEqual(events.KNOBS['play_style'], ('plain', ('plain', 'drip')))
         self.assertEqual(events.KNOBS['play_ticket'], (False, (False, True)))   # unchanged
 

@@ -3,6 +3,7 @@ helpers (state, record, price) and the sleeve on Home. Every date is injected.""
 
 import os
 import unittest
+from pathlib import Path
 from datetime import date
 from types import SimpleNamespace
 from unittest import mock
@@ -291,3 +292,118 @@ class OnHome(Case):
         hub.dashboard.feed.data = {'today': '2027-02-05'}
         w.fill(hub)
         self.assertIn("7 days to go", self.texts(w))
+
+
+class Player(Case):
+    """widget_art 'player' (w-283): the rendered record player."""
+    make, texts, cta = OnHome.make, staticmethod(OnHome.texts), staticmethod(OnHome.cta)
+
+    def setUp(self):
+        if not EW.RecordPlayer.ready('showtime'):
+            self.skipTest("Qt here can't read WebP")
+        OnHome.setUp(self)
+        for patch in (mock.patch.dict(EVENT, {'key': 'showtime'}),
+                      mock.patch.dict(EVENT['knobs'], {'widget_art': 'player'})):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def hub(self, **kw):
+        import dataclasses
+        hub = Hub(summary=SUMMARY, **kw)
+        hub._events_cat = [dataclasses.replace(hub._events_cat[0], key='showtime')]
+        return hub
+
+    def art(self, w):
+        return w.findChild(EW.RecordPlayer)
+
+    def test_the_words_and_button_are_the_countdowns(self):
+        for size in ('small', 'wide'):
+            w = self.make(self.hub(), size)
+            self.assertIsNotNone(self.art(w), size)
+            self.assertIn("12 days to go", self.texts(w))
+            self.assertEqual(self.cta(w).face().label, "Pre-order")
+
+    def test_the_sleeve_stands_beside_it_only_on_a_wide_card(self):
+        self.assertGreater(self.art(self.make(self.hub(), 'wide'))._sw, 0)
+        self.assertEqual(self.art(self.make(self.hub(), 'small'))._sw, 0)
+
+    def test_without_the_pictures_it_is_the_drawn_sleeve(self):
+        with mock.patch.object(EW.RecordPlayer, 'ready', staticmethod(lambda _e: False)):
+            w = self.make(self.hub())
+        self.assertIsNone(self.art(w))
+        self.assertIsNotNone(w.findChild(EW.RecordSleeve))
+
+    def test_high_contrast_and_glow_off_draw_the_sleeve(self):
+        from nexus.gui.theme import LOOK
+        for look in ({'contrast': True}, {'glow': 0}):
+            with mock.patch.dict(LOOK, look):
+                hub = self.hub()
+                w = self.make(hub)
+                self.assertIsNone(self.art(w), look)
+                plain = w.signature(hub)
+            self.assertNotEqual(plain, w.signature(hub))          # so the card is drawn again
+
+    def test_it_turns_only_while_wanted_and_runs_down(self):
+        a = self.art(self.make(self.hub()))
+        self.assertFalse(a._timer.isActive())
+        a._timer.start()
+        for _ in range(40):
+            a.advance(0.05, True)
+        self.assertEqual(a.speed, 1.0)
+        self.assertGreater(a.angle, 0)
+        for _ in range(40):
+            a.advance(0.05, False)
+        self.assertEqual(a.speed, 0.0)
+        self.assertFalse(a._timer.isActive())
+        at = a.angle
+        a.advance(0.05, False)
+        self.assertEqual(a.angle, at)
+
+    def test_the_pointer_on_the_card_starts_it_at_full_motion_only(self):
+        from PyQt6.QtCore import QEvent
+        from nexus.gui import motion
+        for level, runs in (('full', True), ('reduced', False), ('off', False)):
+            w = self.make(self.hub())
+            with mock.patch.object(motion, 'level', return_value=level):
+                self.art(w).eventFilter(w, QEvent(QEvent.Type.Enter))
+            self.assertEqual(self.art(w)._timer.isActive(), runs, level)
+            self.art(w)._timer.stop()
+
+    def test_it_wants_to_turn_only_under_the_pointer(self):
+        from nexus.gui import motion
+        w = self.make(self.hub())
+        w.show()
+        for under in (True, False):
+            w.setAttribute(Qt.WidgetAttribute.WA_UnderMouse, under)
+            with mock.patch.object(motion, 'level', return_value='full'):
+                self.assertEqual(self.art(w)._wanted(), under)
+        w.hide()
+
+    def test_leaving_home_stops_the_motor(self):
+        w = self.make(self.hub())
+        w.show()
+        a = self.art(w)
+        a._timer.start()
+        a.speed = 1.0
+        w.hide()
+        self.assertFalse(a._timer.isActive())
+        self.assertEqual(a.speed, 0.0)
+
+    def test_turning_repaints_the_label(self):
+        a = self.art(self.make(self.hub(), 'wide'))
+        before = a.grab().toImage()
+        a.angle = 90.0
+        self.assertNotEqual(before, a.grab().toImage())
+
+
+class Pictures(unittest.TestCase):
+    def test_an_events_pictures_stay_under_a_megabyte(self):
+        root = Path(__file__).resolve().parents[1] / 'assets' / 'events'
+        for folder in root.iterdir():
+            size = sum(f.stat().st_size for f in folder.rglob('*') if f.is_file())
+            self.assertLess(size, 1_000_000, folder.name)
+
+    def test_a_missing_picture_is_none(self):
+        from nexus.gui import effects
+        self.assertIsNone(effects.art_image('nope', 'nothing', 100))
+        self.assertIsNone(effects.art_place('nope', 'nothing'))

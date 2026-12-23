@@ -21,6 +21,8 @@ safe on a worker thread (Pitfalls - Qt and PyQt).
 
 from __future__ import annotations
 
+import functools
+import json
 import math
 import random
 import threading
@@ -315,6 +317,35 @@ def _mask(name: str) -> QImage | None:
             return m
         name = FALLBACK.get(name)
     return None
+
+
+# --- event pictures (w-283) ------------------------------------------------------
+# Finished colour renders in assets/events/<event>/<name>.webp (tools/event_art.py
+# makes them). WebP needs Qt's image-formats plugin, which a Linux distro may not
+# have installed: None then, and the caller draws its plain piece.
+
+ART_DIR = Path(__file__).resolve().parents[2] / 'assets' / 'events'
+
+
+@functools.lru_cache(maxsize=16)
+def art_image(event: str, name: str, height: int) -> QImage | None:
+    """An event's picture, `height` device px high (never enlarged), or None
+    when the file or the plugin is missing."""
+    img = QImage(str(ART_DIR / event / f'{name}.webp'))
+    if img.isNull() or height <= 0:
+        return None
+    if height < img.height():
+        img = img.scaledToHeight(height, Qt.TransformationMode.SmoothTransformation)
+    return img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+
+
+@functools.lru_cache(maxsize=8)
+def art_place(event: str, name: str) -> dict | None:
+    """What the render tool wrote beside a picture (where its record lies)."""
+    try:
+        return json.loads((ART_DIR / event / f'{name}.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
 
 
 def blood(accent) -> QColor:

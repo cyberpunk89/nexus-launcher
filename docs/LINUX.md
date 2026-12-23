@@ -114,6 +114,7 @@ nexus-cli --steam-base all off
 | Optional | `vdf` (python-vdf) | Steam shortcuts, Steam library details |
 | | SDL2 | game controllers |
 | | PyQt6 QtMultimedia | trailers in Theatre mode |
+| | `qt6-imageformats` | WebP pictures: a theme event's record player on Home (a drawn sleeve shows without it) |
 | | Steam, Heroic | showing and launching their games |
 | | `winetricks`, `gamescope`, `mangohud`, `gamemoderun`, `lsfg-vk` | per-game tuning |
 | | `clamav` | *Scan with ClamAV* on the Install page |
