@@ -67,6 +67,7 @@ class _Tall(QVBoxLayout):
 class FacetPanel(QWidget):
     toggled = pyqtSignal(str, str)               # group, value
     reset = pyqtSignal()
+    save_asked = pyqtSignal()                    # keep this filter as a shelf
     close_asked = pyqtSignal()
     MORE_AT = 6                                  # genres shown before "More"
 
@@ -121,6 +122,11 @@ class FacetPanel(QWidget):
         self.btn_reset.clicked.connect(self.reset)
         self.foot_row.addWidget(self.btn_reset)
         self.foot_row.addStretch()
+        self.btn_save = QPushButton("Save as shelf…")
+        self.btn_save.setObjectName("Ghost")
+        self.btn_save.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_save.clicked.connect(self.save_asked)
+        self.foot_row.addWidget(self.btn_save)
         lay.addWidget(self.foot)
         self.btn_more = QPushButton(self.body)
         self.btn_more.setObjectName("Ghost")
@@ -138,6 +144,12 @@ class FacetPanel(QWidget):
     def chip(self, group: str, value: str) -> QPushButton | None:
         """The value's chip in its own group."""
         return self._chips.get((group, group, value))
+
+    def set_save(self, why_not: str = ''):
+        """Whether this filter can be kept as a shelf, or why it can't."""
+        self.btn_save.setEnabled(not why_not)
+        self.btn_save.setToolTip(why_not or "A shelf that fills itself with the games "
+                                 "this filter finds")
 
     def refresh_looks(self):
         """A collection got another colour or icon."""

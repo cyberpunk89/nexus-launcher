@@ -270,13 +270,14 @@ window (or at a big Size) the page tabs fold into **More** first, then the label
   week, This month, Not played yet; decades, scores or letters in the others), with a jump
   strip on the right and a tile-size slider, or as a dense **List**. PgUp and PgDn go from
   heading to heading. A few categories sit under the games; the **Categories** tab has them
-  all, as rows. One header row: the count and what
+  as rows, then every one as a tile. One header row: the count and what
   the filter shows as soft tags, then **Installed / Everything**, sort, **Filter** (View on a
   controller), the view switch and ⋮ (Pick for me, New shelf, hidden rows, Refresh). Filter
   opens a panel of everything your games have, each value with a live count: played,
   progress, store, mode, genre, length, release decade, score, ProtonDB rating, your
   collections, and hidden games or copies in other stores. Pick several in a group for any
-  of them; every group has to match. Typing in the top-bar search jumps here. Rows page sideways with
+  of them; every group has to match. *Save as shelf…* in the panel keeps the filter as a shelf
+  that fills itself, which you can pin as a tab. Typing in the top-bar search jumps here. Rows page sideways with
   ‹ › buttons instead of scrollbars.
   - **Collections** — your own groups of games (*Couch co-op*, *Short sessions*…). Add a
     game from its ⋮ menu (*Collections ▸*, or the controller sheet) — *New collection…*

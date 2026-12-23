@@ -157,6 +157,56 @@ class UserShelves(unittest.TestCase):
         self.assertEqual(w._smart_label(f"user:{data[0]['id']}"), "Steam games")
         self.assertIs(w.views.currentWidget(), w.home)
 
+    def test_save_the_filter_as_a_shelf(self):
+        """w-272: the panel's Save as shelf fills in the shelf modal; the
+        shelf holds the games the filter showed, pins and edits as any."""
+        w, m = self.win, self.win.modal
+        btn = w.facet_panel.btn_save
+        w.set_view('grid', save=False)
+        w._toggle_filter()
+        self.assertFalse(btn.isEnabled())                        # nothing chosen
+        self.assertIn("first", btn.toolTip())
+        w._facet_toggled('genre', 'RPG')
+        w._facet_toggled('store', 'steam')
+        self.assertTrue(btn.isEnabled())
+        shown = sorted(g['slug'] for g in w._shown_games)
+        self.assertTrue(shown)
+        btn.click()
+        self.assertFalse(w.filter_pop.isVisible())
+        f = self.form()
+        self.assertEqual((m.title.text(), f.name.text()), ("New shelf", "Steam · RPG"))
+        self.assertEqual(f.templates, {})                        # it has its rules already
+        self.assertEqual(sorted(g['slug'] for g in f.matches()), shown)
+        self.assertEqual(w.prefs.smart_shelves, [])
+        m.primary.click()
+        shelf = w.prefs.smart_shelves[0]
+        key = f"user:{shelf['id']}"
+        self.assertEqual(sorted(g['slug'] for g in w._shown_games), shown)     # the filter stays
+        self.assertTrue(w.open_category(key))
+        self.assertEqual(sorted(g['slug'] for g in w.catpage.cat.games), shown)
+        w.catpage.header.btn_pin.click()
+        self.assertEqual(w.prefs.category_pins, [key])
+        self.assertIn(key, w.cat_tabs.keys())
+        w._edit_shelf(shelf['id'])
+        self.assertEqual((m.title.text(), self.form().draft()['rules']),
+                         ("Edit shelf", shelf['rules']))
+
+    def test_a_filter_no_shelf_can_hold_says_so(self):
+        w = self.win
+        w.set_view('grid', save=False)
+        w._facet_toggled('genre', 'RPG')
+        self.assertEqual(w._unsavable(), '')
+        w._facet_toggled('show', 'hidden')
+        self.assertIn("Show", w._unsavable())
+        w._save_filter()                                         # nothing happens
+        self.assertFalse(w.modal.isVisible())
+        w._facet_toggled('show', 'hidden')
+        w.set_filter(w._facets, 'smart:continue')
+        self.assertIn("Continue playing", w._unsavable())
+        w.set_filter(w._facets, None)
+        w.search.setText("play")
+        self.assertIn("search", w._unsavable())
+
     def test_cancel_new_shelf_creates_nothing(self):
         w, m = self.win, self.win.modal
         before = self.on_disk()

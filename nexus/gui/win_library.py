@@ -167,12 +167,13 @@ class LibraryMixin:
         self.facet_panel.toggled.connect(self._facet_toggled)
         self.facet_panel.reset.connect(self._clear_filter)
         self.facet_panel.close_asked.connect(self.filter_pop.close_popover)
+        self.facet_panel.save_asked.connect(self._save_filter)
         self.btn_together = QPushButton("Play together…")      # w-83
         self.btn_together.setObjectName("Ghost")
         self.btn_together.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_together.setToolTip("Pick friends to see the games you all own")
         self.btn_together.clicked.connect(self._together_from_panel)
-        self.facet_panel.foot_row.addWidget(self.btn_together)
+        self.facet_panel.foot_row.insertWidget(1, self.btn_together)
         self.filter_pop.body.addWidget(self.facet_panel)
         FRIENDS.changed.connect(self._friends_changed)
         # The Library's tabs: Ready · Categories │ the pinned categories
@@ -345,6 +346,7 @@ class LibraryMixin:
     def _feed_filter(self):
         """The panel's counts, over what the scope, the search and the lens leave."""
         self.btn_together.setVisible(bool(FRIENDS.public_ids()))
+        self.facet_panel.set_save(self._unsavable())
         self.facet_panel.set_payload(
             facets.panel(self._facet_pool, self._smart_facts(), self._facets,
                          linux=has('proton'), collections=self.prefs.collections), self._facets)

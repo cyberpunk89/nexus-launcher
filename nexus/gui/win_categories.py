@@ -715,15 +715,16 @@ class CategoriesMixin:
         """What the builder offers fields and values from: the library."""
         return [g for g in self._games if not g.get('hidden') and not g.get('dup_of')]
 
-    def _new_shelf(self):
+    def _new_shelf(self, draft: dict | None = None):
         """New shelf (the divider's button): the shelf modal on a blank
-        draft. Nothing is made until Create shelf."""
+        draft, or on `draft`. Nothing is made until Create shelf."""
         if len(self.prefs.smart_shelves) >= smart.MAX_USER_SHELVES:
             self.toast(f"That's {smart.MAX_USER_SHELVES} shelves, the most Nexus keeps. "
                        "Edit one instead.", 'warn', None, 5000)
             return
         fields = self._shelf_fields()
-        self._shelf_modal(smart.from_template(smart.BLANK, fields), fields, new=True)
+        self._shelf_modal(draft or smart.from_template(smart.BLANK, fields), fields, new=True,
+                          templates=draft is None)
 
     def _edit_shelf(self, sid: str):
         """Edit shelf (the pencil by the filter, the ⋮ menu): the shelf
@@ -737,12 +738,32 @@ class CategoriesMixin:
         return smart.fields_offered(self._shelf_pool(), self._smart_facts(),
                                     linux=has('proton'))
 
-    def _shelf_modal(self, shelf: dict, fields: list[str], new: bool):
+    def _unsavable(self) -> str:
+        """Why the filter as it stands can't be a shelf ('' when it can): a
+        shelf holds rules, and these have none, so it would find others."""
+        if self._facets.get('show'):
+            return "A shelf can't keep what is chosen under Show"
+        if self._lens:
+            return f"A shelf can't keep “{self._smart_label(self._lens)}”"
+        if self.search.text().strip():
+            return "A shelf can't keep the words you search for"
+        return '' if facets.to_rules(self._facets) else "Choose something to filter by first"
+
+    def _save_filter(self):
+        """Save as shelf (w-272): the shelf modal, filled in with the filter
+        and named after it. Its page has Pin, and Edit shelf as any other."""
+        if self._unsavable():
+            return
+        self.filter_pop.close_popover()
+        self._new_shelf({'name': smart.clean_name(" · ".join(facets.words(self._facets))),
+                         'match': 'all', 'rules': facets.to_rules(self._facets)})
+
+    def _shelf_modal(self, shelf: dict, fields: list[str], new: bool, templates: bool = False):
         m = self._modal()
         in_own = self._in_own()
         pool = self._shelf_pool()
         form = ShelfForm(shelf, pool, [g for g in pool if in_own(g)], self._smart_facts(),
-                         fields, new=new, scale=m.scale, friends=FRIENDS.public_ids(),
+                         fields, new=templates, scale=m.scale, friends=FRIENDS.public_ids(),
                          names=FRIENDS.names())
         sid = shelf.get('id')
         self.open_modal(
