@@ -279,7 +279,7 @@ class Pin(unittest.TestCase):
         from PyQt6.QtWidgets import QApplication
         h = cls()
         self.addCleanup(h.deleteLater)
-        h.resize(900, h.height())
+        h.resize(1400, h.height())
         h.set_category(a_category(lib_games(4)))
         h.show()
         QApplication.processEvents()
@@ -393,7 +393,6 @@ class CoverWall(unittest.TestCase):
             h = self.header(width, lib_games(14))
             self.assertEqual(len(h._slugs), 12)
             self.assertFalse(h.grab().isNull())
-            self.assertGreaterEqual(h.height(), __import__('nexus.gui.theme', fromlist=['scaled']).scaled(280))
 
     def test_compact_title_at_900(self):
         wide = self.header(1388, lib_games(4))
@@ -401,13 +400,52 @@ class CoverWall(unittest.TestCase):
         self.assertEqual(wide.title.property('compact'), 'false')
         self.assertEqual(narrow.title.property('compact'), 'true')
         self.assertLess(narrow.title.fontMetrics().height(), wide.title.fontMetrics().height())
-        self.assertLessEqual(narrow.col.width(), narrow.width() * 0.60)
-        self.assertGreater(wide.height(), narrow.height() - 1)
+        self.assertEqual(wide.height(), 372)
+
+    def test_slim_band(self):
+        """w-271: a small window's header is a band of 120 px at most: the
+        numbers a sentence, the buttons at the right, two without words."""
+        from PyQt6.QtCore import QPoint
+        h = self.header(870, lib_games(4), 'col:Couch', 'collection')
+        h.set_pin_state('on')
+        self.assertLessEqual(h.height(), 120)
+        self.assertTrue(h.stats.isHidden())
+        self.assertFalse(h.line.isHidden())
+        self.assertTrue(h.line.text().startswith("4 games"), h.line.text())
+        self.assertEqual([b.text() for b in (h.btn_pick, h.btn_pin)], ["", ""])
+        self.assertEqual([b.accessibleName() for b in (h.btn_pick, h.btn_pin)],
+                         ["Pick for me", "Pinned"])
+        x = h.acts.mapTo(h, QPoint(0, 0)).x()
+        self.assertGreater(x, h._col_w)                        # beside the text, never over it
+        self.assertLessEqual(x + h.acts.width(), h.width())
+        self.assertFalse(h.grab().isNull())
+
+    def test_slim_and_back_keeps_the_focus(self):
+        from PyQt6.QtWidgets import QApplication
+        h = self.header(1388, lib_games(4))
+        h.window().activateWindow()
+        h.btn_pick.setFocus()
+        for width in (870, 1388):
+            h.parentWidget().resize(width, 600)
+            QApplication.processEvents()
+            self.assertIs(QApplication.focusWidget(), h.btn_pick)
+        self.assertEqual((h.height(), h.btn_pick.text()), (372, "Pick for me"))
+        self.assertFalse(h.stats.isHidden())
+        self.assertTrue(h.line.isHidden())
+
+    def test_slim_sentence_drops_whole_numbers(self):
+        h = self.header(870, lib_games(4))
+        h.stats.set_items([("40", "games"), ("228 h", "played"), ("426 GB", "on disk")])
+        fm = h.line.fontMetrics()
+        whole = "40 games  ·  228 h played  ·  426 GB on disk"
+        self.assertEqual(h._sentence(fm, 5000), whole)
+        self.assertEqual(h._sentence(fm, fm.horizontalAdvance(whole) - 1),
+                         "40 games  ·  228 h played")
 
     def test_long_title_elided(self):
         h = self.header(900, lib_games(4))
         from nexus import categories
-        long = "A really long collection name that goes on and on and on forever"
+        long = "A really long collection name that goes on and on and on forever, " * 2 + "still"
         h.set_category(categories.Category('col:x', 'collection', long, "t", nx.G['grid'], None,
                                            tuple(lib_games(4))))
         self.assertTrue(h.title.text().endswith("…"))
@@ -1041,6 +1079,16 @@ class Routing(_Window):
         self.assertTrue(self.on_page('smart:coop'))
         self.assertEqual(self.slugs(), ['r3', 's1'])
         self.assertEqual(w._facets, {})                         # the filter is left alone
+
+    def test_the_back_button_names_its_tab(self):
+        w = self.win
+        for view, name in (('grid', "Ready"), ('home', "Categories")):
+            w.set_view(view, save=False)
+            w.open_category('col:Couch')
+            self.assertEqual(w.catpage.header.btn_back.text(), name)
+            w.catpage.header.btn_back.click()
+            self.assertFalse(w._category_open())
+            self.assertEqual(w._view, view)
 
     def test_unknown_or_empty_key_does_not_crash(self):
         w = self.win
@@ -2656,7 +2704,7 @@ class StudioHeaderTest(unittest.TestCase):
     def _half(h, cw):
         return h.FAN_HALF * cw
 
-    def test_size15_compact_no_blank(self):
+    def test_size15_slim_fits(self):
         from nexus.gui import theme
         from PyQt6.QtCore import QPoint
         with mock.patch.dict(theme.LOOK, {'scale': 1.5}):
@@ -2674,17 +2722,17 @@ class StudioHeaderTest(unittest.TestCase):
             host.show()
             _pump()
             self.assertEqual(h.title.property('compact'), 'true')
-            bottom = h.btn_pick.mapTo(h, QPoint(0, h.btn_pick.height())).y()
-            self.assertLessEqual(h.height() - bottom, theme.scaled(64))   # no big blank
-            self.assertGreaterEqual(h.height(), theme.scaled(h.COMPACT_H))
+            self.assertLessEqual(h.height(), theme.scaled(120))
+            self.assertLessEqual(h.minimumSizeHint().width(), h.width())
+            for w in (h.btn_back, h.title, h.line, h.acts):              # nothing clipped
+                at = w.mapTo(h, QPoint(0, 0))
+                self.assertTrue(0 <= at.y() and at.y() + w.height() <= h.height(), w)
+                self.assertGreaterEqual(w.height(), w.sizeHint().height() - 1)
+            self.assertEqual(h.title.text(), "SQUARE ENIX")
+            cw, _ch, cx, _cy = h.fan_geometry(h.width(), h.height())
+            x = h.acts.mapTo(h, QPoint(0, 0)).x()
+            self.assertTrue(h._col_w < cx - self._half(h, cw) < cx + self._half(h, cw) <= x + 1)
             self.assertFalse(h.grab().isNull())
-            # the numbers never clip: two rows when one would be cut
-            st = h.stats
-            for box in st._boxes:
-                self.assertGreaterEqual(box.width(), box.sizeHint().width() - 1)
-                self.assertLessEqual(box.geometry().right(), st.width())
-            if st._one_row_width() > h.col.maximumWidth():
-                self.assertGreaterEqual(st.rows(), 2)
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")

@@ -312,12 +312,24 @@ class _HeaderActions(QWidget):
         self._lead: dict | None = None
         self._lead_name = ''                     # Continue's game, before _fit cuts it
         self._pin_state: str | None = None
+        self._icon_only = False
+
+    def set_crumb(self, name: str):
+        """Where the back button goes: the tab the page was opened from."""
+        self.btn_back.setText(name)
+        self.btn_back.setToolTip(f"Back to {name} (Esc)")
+
+    def _set_icon_only(self, on: bool):
+        """Pick for me and Pin without their words (the slim band)."""
+        self._icon_only = on
+        self.btn_pick.setText("" if on else "Pick for me")
+        self.btn_pin.setText("" if on else self.btn_pin.accessibleName())
 
     def _build_back(self) -> QPushButton:
-        self.btn_back = QPushButton("Library")
+        self.btn_back = QPushButton()
+        self.set_crumb("Ready")
         self.btn_back.setObjectName("Ghost")
         self.btn_back.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_back.setToolTip("Back to the Library (Esc)")
         set_glyph_icon(self.btn_back, G['chevron_left'], 15, 'subtext')
         self.btn_back.clicked.connect(self.back)
         return self.btn_back
@@ -334,6 +346,7 @@ class _HeaderActions(QWidget):
         acts.addWidget(self.btn_continue)
         self.btn_pick = QPushButton("Pick for me")
         self.btn_pick.setObjectName("Ghost")
+        self.btn_pick.setAccessibleName("Pick for me")
         self.btn_pick.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_pick.setToolTip("A game from this category, picked for you")
         set_glyph_icon(self.btn_pick, G['dice'], px(15), 'subtext')
@@ -342,6 +355,7 @@ class _HeaderActions(QWidget):
         # Pin (w-100): this category as a tab in the Library.
         self.btn_pin = QPushButton("Pin")
         self.btn_pin.setObjectName("Ghost")
+        self.btn_pin.setAccessibleName("Pin")
         self.btn_pin.setCheckable(True)
         self.btn_pin.setCursor(Qt.CursorShape.PointingHandCursor)
         set_glyph_icon(self.btn_pin, G['pin'], px(15), 'subtext', on_role='accent')
@@ -378,7 +392,8 @@ class _HeaderActions(QWidget):
         self.btn_pin.show()
         on = state == 'on'
         self.btn_pin.setChecked(on)
-        self.btn_pin.setText("Pinned" if on else "Pin")
+        self.btn_pin.setAccessibleName("Pinned" if on else "Pin")
+        self._set_icon_only(self._icon_only)
         self.btn_pin.setEnabled(state != 'full')
         self.btn_pin.setToolTip(
             "Unpin this category from the Library's tabs" if on else
@@ -665,11 +680,14 @@ class CoverWallHeader(_CachedLayer, _HeaderActions, _Mosaic):
     ROWS = 4
     ROW_OFFSETS = (0, -70, -20)     # each row's shift, at the 372 px design height
     DESIGN_H = 372
-    COMPACT_H = 280                      # a floor: at Size 1.5 the content decides
-    TEXT_SHARES = (0.56, 0.60)      # of the width: wide, compact
+    TEXT_SHARE = 0.56               # of the width, for the text
+    SLIM_AT = 1100                  # narrower (x Size): the slim band
+    SLIM_LINE = 260                 # the slim band's text keeps this much, whatever Continue wants
+    ART_ROOM = 0                    # slim: kept free between the text and the buttons
     # The page colour over the wall, left to right: (where, alpha), where 0
     # is just right of the text (_solid_stop), 1 the right edge, -1 the left.
     FADE_STOPS = ((-1, 1.0), (0.0, 1.0), (0.27, 0.72), (0.70, 0.15), (1.0, 0.35))
+    SLIM_STOPS = ((-1, 1.0), (0.0, 1.0), (0.30, 0.55), (0.60, 0.80), (1.0, 0.80))   # dim under the buttons
     LOW_FADE = 0.65                 # the page colour rises from the bottom to this height
 
     def __init__(self):
@@ -678,44 +696,75 @@ class CoverWallHeader(_CachedLayer, _HeaderActions, _Mosaic):
         self._actions_init()
         self.theatre = False
         self._title = ''
-        self._compact: bool | None = None
-        self._col_w = 0
+        self._slim: bool | None = None
+        self._col_w = 0                 # the text's right edge
+        self._acts_w = 0                # slim: the buttons' width, at the right
         self._kind_css = ''
         self._layer_init()
         self.wall_builds = 0
         self.setObjectName("CoverWall")
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         self.setFixedHeight(scaled(self.DESIGN_H))
-        px = lambda n: n                          # noqa: E731
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(SP['6'], SP['4'], SP['6'], SP['5'])
         lay.setSpacing(0)
         self.col = QWidget()
-        col = QVBoxLayout(self.col)
-        col.setContentsMargins(0, 0, 0, 0)
-        col.setSpacing(0)
-        col.addWidget(self._build_back(), 0, Qt.AlignmentFlag.AlignLeft)
-        col.addSpacing(SP['6'])
-        kind = QHBoxLayout()
+        self._grid = QGridLayout(self.col)
+        self._grid.setContentsMargins(0, 0, 0, 0)
+        self._grid.setSpacing(0)
+        self._build_back()
+        self.kind_box = QWidget()
+        kind = QHBoxLayout(self.kind_box)
+        kind.setContentsMargins(0, 0, 0, 0)
         kind.setSpacing(SP['2'])
         self.kind_icon = icon_label('', 16, P['subtext'])
         kind.addWidget(self.kind_icon)
         self.kind = label("", "CatKind")
         kind.addWidget(self.kind)
         kind.addStretch()
-        col.addLayout(kind)
         self.title = label("", "CatWallTitle")
-        self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        col.addWidget(self.title)
-        col.addSpacing(SP['4'])
         self.stats = StatBlock()
-        col.addWidget(self.stats)
-        col.addSpacing(SP['5'])
-        col.addLayout(self._build_actions(px))
-        col.addStretch(1)                  # spare height under the actions, as in the mock
+        self.line = label("", "CatStory")          # the slim band's numbers, one sentence
+        for lab in (self.title, self.line):        # elided to fit (_fit): no minimum width
+            lab.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.acts = QWidget()
+        acts = self._build_actions(lambda n: n)
+        acts.setContentsMargins(0, 0, 0, 0)
+        self.acts.setLayout(acts)
         self.col.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         lay.addWidget(self.col, 1)
         lay.addStretch(1)
+        self._place(False)
+
+    def _place(self, slim: bool):
+        """The same parts in one of two arrangements (never another parent:
+        the focus stays where it is). Tall: a column, the numbers big. Slim
+        (w-271): the crumb beside the kind, the title, the numbers as a
+        sentence, and the buttons at the right."""
+        g, left = self._grid, Qt.AlignmentFlag.AlignLeft
+        for w in (self.btn_back, self.kind_box, self.title, self.stats, self.line, self.acts):
+            g.removeWidget(w)
+        gaps = {} if slim else {1: SP['6'], 4: SP['4'], 6: SP['5']}
+        for row in (1, 4, 6):
+            g.setRowMinimumHeight(row, gaps.get(row, 0))
+        g.setRowStretch(8, 0 if slim else 1)       # spare height under the buttons
+        g.setColumnStretch(1, 1)
+        g.addWidget(self.btn_back, 0, 0, left)
+        if slim:
+            g.addWidget(self.kind_box, 0, 1)
+            g.addWidget(self.title, 3, 0, 1, 2)
+            g.addWidget(self.line, 5, 0, 1, 2)
+            g.addWidget(self.acts, 0, 2, 8, 1, Qt.AlignmentFlag.AlignVCenter)
+        else:
+            g.addWidget(self.kind_box, 2, 0, 1, 3)
+            g.addWidget(self.title, 3, 0, 1, 3)
+            g.addWidget(self.stats, 5, 0, 1, 3)
+            g.addWidget(self.acts, 7, 0, 1, 3)
+        self.stats.setVisible(not slim)
+        self.line.setVisible(slim)
+        self.layout().setStretch(1, 0 if slim else 1)      # slim: the parts take the whole width
+        self.layout().setContentsMargins(*((SP['4'], SP['2'], SP['4'], SP['3']) if slim else
+                                           (SP['6'], SP['4'], SP['6'], SP['5'])))
+        self._set_icon_only(slim)
 
     def set_category(self, cat: categories.Category, stats: categories.Stats | None = None,
                      lead: dict | None = None):
@@ -728,6 +777,7 @@ class CoverWallHeader(_CachedLayer, _HeaderActions, _Mosaic):
         self.title.setToolTip(cat.title)
         self.stats.set_items(self._items(cat, stats or categories.stats(cat, {})))
         self.stats.setToolTip(cat.tip)
+        self.line.setToolTip(cat.tip)
         self._set_lead(lead)
         self.btn_more.setVisible(cat.kind not in NO_MENU)
         self._fit()
@@ -740,6 +790,17 @@ class CoverWallHeader(_CachedLayer, _HeaderActions, _Mosaic):
 
     def _items(self, cat: categories.Category, st: categories.Stats) -> list[tuple[str, str]]:
         return stat_items(st)
+
+    def _part(self, value: str, lab: str) -> str:
+        return f"{value} {lab}"
+
+    def _sentence(self, fm, width: int) -> str:
+        """The numbers in one line, '14 games · 228 h played · 5 finished':
+        as many as fit in `width` px, never half of one."""
+        parts = [self._part(v, lab) for v, lab in self.stats.items()]
+        while len(parts) > 1 and fm.horizontalAdvance("  ·  ".join(parts)) > width:
+            parts.pop()
+        return fm.elidedText("  ·  ".join(parts), Qt.TextElideMode.ElideRight, width)
 
     # ---- fitting ----
     TITLE_MIN = 0.6                  # the smallest a long title shrinks to, of its size
@@ -761,34 +822,51 @@ class CoverWallHeader(_CachedLayer, _HeaderActions, _Mosaic):
             self.title.setStyleSheet(css)
 
     def _fit(self):
-        """Compact below ~1100 px (a smaller title, the text a little
-        wider); the title on one line; Continue's name cut; the header as
-        tall as its text needs (never under the design height)."""
-        compact = self.width() < scaled(1100)
-        if compact != self._compact:
-            self._compact = compact
-            self.title.setProperty('compact', 'true' if compact else 'false')
-            self.stats.layout().setHorizontalSpacing(SP['3'] if compact else SP['5'])
+        """Slim below ~1100 px (a small window, or the game panel beside
+        it); the title on one line; Continue's name cut; the header as tall
+        as its text needs (the tall one never under the design height)."""
+        slim = self.width() < scaled(self.SLIM_AT)
+        if slim != self._slim:
+            self._slim = slim
+            self.title.setProperty('compact', 'true' if slim else 'false')
             st = self.title.style()
             st.unpolish(self.title)
             st.polish(self.title)
+            self._place(slim)
         m = self.layout().contentsMargins()
-        w = max(120, int(self.width() * self.TEXT_SHARES[1 if compact else 0]) - m.left())
-        self._col_w = w + m.left()
-        self.col.setMaximumWidth(w)
+        inner = max(120, self.width() - m.left() - m.right())
+        if slim:
+            least = min(scaled(self.SLIM_LINE), inner // 2) + scaled(self.ART_ROOM)
+            self._fit_continue(inner - least)
+            self._acts_w = self.acts.layout().sizeHint().width()
+            w = inner - self._acts_w - scaled(self.ART_ROOM) - SP['4']
+            self.col.setMaximumWidth(inner)
+        else:
+            self._acts_w = 0
+            w = max(120, int(self.width() * self.TEXT_SHARE) - m.left())
+            self.col.setMaximumWidth(w)
+            self._fit_continue(w)
         self._shrink_title(w)
         self.title.setText(self.title.fontMetrics().elidedText(
             self._title, Qt.TextElideMode.ElideRight, w))
+        self.line.ensurePolished()
+        self.line.setText(self._sentence(self.line.fontMetrics(), w))
         role = self._tint_role()
         css = f"color: {P[role]};"
         if css != self._kind_css:
             self._kind_css = css
             self.kind.setStyleSheet(css)
+        # Where the text ends: the wall starts to show there.
+        used = w
+        if slim:
+            used = max(self.btn_back.sizeHint().width() + self.kind_box.sizeHint().width(),
+                       *(lab.fontMetrics().horizontalAdvance(lab.text())
+                         for lab in (self.title, self.line)))
+        self._col_w = used + m.left()
         self.stats.fit(w)
-        self._fit_continue(w)
-        self.col.layout().invalidate()
+        self._grid.invalidate()
         need = self.col.sizeHint().height() + m.top() + m.bottom()
-        h = max(scaled(self.COMPACT_H if compact else self.DESIGN_H), need)
+        h = need if slim else max(scaled(self.DESIGN_H), need)
         if h != self.height():
             self.setFixedHeight(h)
 
@@ -818,7 +896,7 @@ class CoverWallHeader(_CachedLayer, _HeaderActions, _Mosaic):
         stop = round(self._solid_stop(), 3)
         contrast = bool(LOOK.get('contrast'))
         key = (self._cat.key, tuple(self._slugs), w, h, dpr, P['bg'], P['surface'],
-               is_light(), contrast, stop, self._tint().name())
+               is_light(), contrast, stop, self._acts_w, self._tint().name())
         return self._layer(key, lambda: self._build_wall(w, h, dpr, stop, contrast))
 
     def _build_wall(self, w: int, h: int, dpr: float, stop: float, contrast: bool) -> QPixmap:
@@ -842,7 +920,7 @@ class CoverWallHeader(_CachedLayer, _HeaderActions, _Mosaic):
         if self._slugs:
             self._paint_wall(pt, w, h)
         fade = QLinearGradient(0.0, 0.0, float(w), 0.0)
-        for at, alpha in self.FADE_STOPS:      # at: 0 = the solid stop, 1 = the right edge
+        for at, alpha in self.SLIM_STOPS if self._slim else self.FADE_STOPS:   # at: 0 = the solid stop, 1 = the right edge
             c = QColor(base)
             c.setAlphaF(alpha)
             fade.setColorAt(0.0 if at < 0 else min(1.0, stop + (1 - stop) * at), c)
@@ -857,7 +935,10 @@ class CoverWallHeader(_CachedLayer, _HeaderActions, _Mosaic):
         return layer
 
     def _paint_wall(self, pt: QPainter, w: int, h: int):
-        """Rows of covers, tilted: the wall behind the text."""
+        """Rows of covers, tilted: the wall behind the text (the slim band
+        is a slice of one more than twice its height)."""
+        if self._slim:
+            h = round(h * 2.4)
         k = h / self.DESIGN_H
         cw = max(1, round(h * 118 / self.DESIGN_H))
         ch = max(1, round(cw * 1.5))

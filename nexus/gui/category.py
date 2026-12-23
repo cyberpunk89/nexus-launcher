@@ -30,8 +30,14 @@ CARD_CAP = 48               # a studio page's game cards before "Show all N game
 
 class _WidthBox(QWidget):
     """A box that says when its width changes (the studio page sizes its
-    cards to the columns that fit, scroll bar or not)."""
+    cards to the columns that fit, scroll bar or not). It may always get
+    narrower: a lone column's cards are as wide as it is, and would hold it
+    (and the page) at that width."""
     width_changed = pyqtSignal(int)
+
+    def __init__(self):
+        super().__init__()
+        self.setMinimumWidth(1)
 
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
@@ -120,6 +126,7 @@ class CategoryPage(QWidget, _TileSignals):
         self._cards_all = False              # a studio page shows CARD_CAP cards until asked (w-123)
         self._others_keys: tuple = ()
         self._cards_sig = None
+        self._crumb = "Ready"
         self._connect_header(self.header)
         tl.addWidget(self.header)
         self.bar = QWidget()                    # cuts, sort, view (not in Theatre)
@@ -285,6 +292,11 @@ class CategoryPage(QWidget, _TileSignals):
         h.menu.connect(self._header_menu)
         h.pin.connect(self._pin)
 
+    def set_crumb(self, name: str):
+        """The tab the page's back button names."""
+        self._crumb = name
+        self.header.set_crumb(name)
+
     def _header_menu(self, pos: QPoint):
         if self.cat is not None:
             self.cat_menu.emit(self.cat.key, pos)
@@ -367,6 +379,7 @@ class CategoryPage(QWidget, _TileSignals):
         old.hide()
         old_bar.hide()
         self.header = new
+        new.set_crumb(self._crumb)
         if not on:
             self.timeline_wrap.hide()
             self._drop_cards()

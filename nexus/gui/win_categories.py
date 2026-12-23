@@ -120,6 +120,7 @@ class CategoriesMixin:
         if cat is None:
             self.close_category(_history=False)
             return
+        self.catpage.set_crumb("Categories" if self._view == 'home' else "Ready")
         pool, facts, linux = self._category_pool(), self._smart_facts(), has('proton')
         if cat.kind in categories.STUDIO_KINDS:
             # A studio's page (w-114): its numbers and the other studios

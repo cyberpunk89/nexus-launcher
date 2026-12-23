@@ -28,7 +28,8 @@ class StudioHeader(CoverWallHeader):
     FAN_SHIFT = 0.55                # the side covers' offset, in cover widths
     FAN_HALF = 1.15                 # the fan's half width, in cover widths
     FAN_OPACITY = 0.85
-    TEXT_SHARES = (0.56, 0.68)      # compact: the numbers need the room, the fan narrows
+    SLIM_STOPS = FADE_STOPS         # the buttons sit beside the fan, not over it
+    ART_ROOM = 120                  # the slim band's fan, between the name and the buttons
 
     def __init__(self):
         super().__init__()
@@ -55,18 +56,24 @@ class StudioHeader(CoverWallHeader):
                                         n if cat.kind == 'publisher' else 0)
         return studio_items(cat, st, sf)
 
+    def _part(self, value: str, lab: str) -> str:
+        """The years bare: '3 games developed · 2021–2024'."""
+        return value if lab.startswith("release") else super()._part(value, lab)
+
     def _tint_role(self, cat: categories.Category | None = None) -> str:
         return 'col_gold'
 
     def fan_geometry(self, w: int, h: int) -> tuple[float, float, float, float]:
         """(cover width, cover height, centre x, centre y): as tall as 80 %
         of the header, narrower when the room right of the text is short,
-        centred about three quarters across (never into the text)."""
+        centred about three quarters across (never into the text; in the
+        slim band, just left of the buttons)."""
         left = float(self._col_w + SP['4'])
-        room = max(1.0, w - SP['6'] - left)
+        end = w - SP['6'] - self._acts_w
+        room = max(1.0, end - left)
         cw = max(1.0, min(h * 0.80 / 1.5, room / (2 * self.FAN_HALF)))
         half = self.FAN_HALF * cw
-        cx = min(w - SP['6'] - half, max(left + half, w * 0.76))
+        cx = min(end - half, max(left + half, w * 0.76))
         return cw, cw * 1.5, cx, h / 2
 
     def _paint_wall(self, pt: QPainter, w: int, h: int):

@@ -982,7 +982,7 @@ def build_stylesheet(scale: float = 1.0) -> str:
     #CatStory { color: $subtext; font-size: ${fs_sm}px; }
     #CatKind { color: $subtext; font-size: ${fs_2xs}px; font-weight: 600; }
     #CatWallTitle { color: $text; font-size: ${fs_wall}px; font-weight: 700; }
-    #CatWallTitle[compact="true"] { font-size: ${fs_wall_sm}px; }
+    #CatWallTitle[compact="true"] { font-size: ${fs_big}px; }
     #CatStatValue { color: $text; font-size: ${fs_stat_big}px; font-weight: 600; }
     #CatStatLabel { color: $subtext; font-size: ${fs_xs}px; }
     QFrame#CatStatRule { background: $border; border: none; }
@@ -995,7 +995,7 @@ def build_stylesheet(scale: float = 1.0) -> str:
     #StudioCount { color: $subtext; font-size: ${fs_xs}px; }
     /* Studio pages (w-114): a gold wordmark, game cards, other studios. */
     #StudioWordmark { color: $gold_text; font-size: ${fs_wall}px; font-weight: 800; }
-    #StudioWordmark[compact="true"] { font-size: ${fs_wall_sm}px; }
+    #StudioWordmark[compact="true"] { font-size: ${fs_big}px; }
     #StudioMerged { color: $muted; font-size: ${fs_command}px; }
     #StudioNote { color: $muted; font-size: ${fs_xs}px; }
     QFrame#StudioGameCard { background: $surface_2; border: 1px solid $border;
