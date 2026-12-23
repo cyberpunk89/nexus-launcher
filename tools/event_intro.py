@@ -113,6 +113,15 @@ def key(target, path: str, value, frame: int, index: int = -1) -> None:
     target.keyframe_insert(path, frame=frame)
 
 
+def key_turn(obj, turn, frame: int) -> None:
+    """A rotation key on the same side as the last one: q and -q are the same turn,
+    but the motion blur between them would go all the way round."""
+    obj.rotation_mode = 'QUATERNION'
+    turn = turn.copy()
+    turn.make_compatible(obj.rotation_quaternion)
+    key(obj, 'rotation_quaternion', turn, frame)
+
+
 def sweep_bulbs(lo: float, hi: float):
     """The bulbs light from left to right: returns the socket to animate, 0..1."""
     mat = bpy.data.objects['bulbs'].data.materials[0]
@@ -197,15 +206,13 @@ def build(parts: list, cpu: bool):
         t = f / FPS
         pos, target, dist = camera_at(t, ticket, stage, wide)
         key(eye, 'location', pos, f)
-        eye.rotation_mode = 'QUATERNION'
-        key(eye, 'rotation_quaternion', (target - pos).to_track_quat('-Z', 'Y'), f)
+        key_turn(eye, (target - pos).to_track_quat('-Z', 'Y'), f)
         key(cam.dof, 'focus_distance', dist, f)
         for move, things in ((stub_at(t, frame), stub), (recoil_at(t, foot_frame), card_parts)):
             for obj, rest in things:
                 place, turn, _ = (move @ rest).decompose()
-                obj.rotation_mode = 'QUATERNION'
                 key(obj, 'location', place, f)
-                key(obj, 'rotation_quaternion', turn, f)
+                key_turn(obj, turn, f)
         for obj, _rest in stub:
             key(obj, 'hide_render', t > FREE + 0.95, f)
         s = t - TEAR - 0.25
@@ -230,9 +237,8 @@ def build(parts: list, cpu: bool):
         for c, things in turning:
             for obj, rest in things:
                 place, way, _ = (Matrix.Translation(c) @ turn @ Matrix.Translation(-c) @ rest).decompose()
-                obj.rotation_mode = 'QUATERNION'
                 key(obj, 'location', place, f)
-                key(obj, 'rotation_quaternion', way, f)
+                key_turn(obj, way, f)
 
     return scene, ready(scene, cpu)
 
