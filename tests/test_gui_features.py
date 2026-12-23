@@ -537,42 +537,6 @@ if __name__ == '__main__':
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")
-class SteamChip(unittest.TestCase):
-    def chip(self, feats, root, current='all', games=()):
-        """The Steam chip after _store_chips on a bare stand-in for the window."""
-        from PyQt6.QtWidgets import QPushButton
-        from nexus.gui.win_library import LibraryMixin
-
-        class Stub:
-            _store_chips = LibraryMixin._store_chips
-
-        stub = Stub()
-        stub.chips = {'steam': QPushButton(), 'epic': QPushButton()}
-        stub._chip, stub._games = current, list(games)
-        self.addCleanup(stub.chips['steam'].deleteLater)
-        self.addCleanup(stub.chips['epic'].deleteLater)
-        with mock.patch.object(features, 'FEATURES', feats), \
-                mock.patch('nexus.paths.STEAM_ROOT', root):
-            stub._store_chips()
-        return stub.chips['steam']
-
-    def test_windows_hides_steam_chip_without_steam(self):
-        import tempfile
-        from pathlib import Path
-        with tempfile.TemporaryDirectory() as d:
-            self.assertTrue(self.chip(WINDOWS, Path(d) / 'nope').isHidden())
-            # In use, or the library has a Steam game: stays reachable.
-            self.assertFalse(self.chip(WINDOWS, Path(d) / 'nope', current='steam').isHidden())
-            self.assertFalse(self.chip(WINDOWS, Path(d) / 'nope',
-                                       games=[{'source': 'steam'}]).isHidden())
-            self.assertFalse(self.chip(WINDOWS, Path(d)).isHidden())     # Steam is there
-
-    def test_linux_always_shows_steam_chip(self):
-        from pathlib import Path
-        self.assertFalse(self.chip(features.ALL, Path('/nonexistent-steam')).isHidden())
-
-
-@unittest.skipIf(nx is None, "PyQt6 not available")
 class StartupAndSettings(unittest.TestCase):
     def test_desktop_entry_only_where_the_feature_is(self):
         from nexus.gui import app

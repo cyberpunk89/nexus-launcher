@@ -1,5 +1,5 @@
 """Smart shelves in the window: the Library's Browse rows and head (w-99),
-the Smart group in the status filter, See all / Save as collection / hide,
+their values in the Filter panel, See all / Save as collection / hide,
 the game page's filter key (_show_filter), and the Home widget. Offscreen,
 CLI stubbed, prefs never written; the facts index is set in memory."""
 
@@ -79,7 +79,6 @@ class SmartShelves(unittest.TestCase):
     def load(self, gs, idx=None):
         w = self.win
         w._facts_idx = idx or {'v': 1, 'built': None, 'games': {}, 'missing': None}
-        w._smart_sig = None
         w._home_sig = None
         w._on_library({'games': gs, 'disks': []}, '')
 
@@ -96,11 +95,6 @@ class SmartShelves(unittest.TestCase):
                 if r.key.startswith(('smart:', 'genre:', 'user:'))] + \
             ([c.title for c in strip.cards] if strip is not None else [])
 
-    def filter_keys(self):
-        f = self.win.filter
-        return [f.itemData(i) for i in range(f.count())
-                if str(f.itemData(i) or '').startswith(('smart:', 'genre:'))]
-
     @linux_features
     def test_first_run_shows_play_history_shelves_without_facts(self):
         self.win.apply_filter()                  # built before the feature set changed
@@ -113,7 +107,6 @@ class SmartShelves(unittest.TestCase):
         self.load(games(), facts_for('play0'))            # built: no note
         self.assertTrue(note.isHidden())
         self.assertEqual(self.win._smart_note(games()), '')
-        self.assertIn('smart:continue', self.filter_keys())
 
     def test_three_games_minimum(self):
         self.load(games()[:2] + games()[3:])
@@ -126,10 +119,10 @@ class SmartShelves(unittest.TestCase):
         saved = features.FEATURES
         features.FEATURES = features.WINDOWS
         try:
-            self.win._smart_sig = None
             self.win.apply_filter()
             self.assertEqual(self.smart_rows(), ["Continue playing", "Never played"])
-            self.assertNotIn('smart:linux', self.filter_keys())
+            self.win._feed_filter()
+            self.assertNotIn('protondb', self.win.facet_panel._groups)
         finally:
             features.FEATURES = saved
 
@@ -137,7 +130,6 @@ class SmartShelves(unittest.TestCase):
         w = self.win
         w._hide_smart('smart:continue')
         self.assertEqual(self.smart_rows()[:1], ["Never played"])
-        self.assertIn('smart:continue', self.filter_keys())          # still filterable
         head = w.home.head
         self.assertEqual(head.btn_hidden.text(), "1 hidden")
         self.assertFalse(head.btn_hidden.isHidden())
@@ -149,7 +141,8 @@ class SmartShelves(unittest.TestCase):
         w = self.win
         w._save_smart('smart:never')
         self.assertEqual(sorted(w.prefs.collections["Never played"]), ['new0', 'new1', 'new2'])
-        self.assertIn('col:Never played', w.chips)
+        w._feed_filter()
+        self.assertIsNotNone(w.facet_panel.chip('yours', 'col:Never played'))
         w._save_smart('smart:never')                                 # again: no duplicates
         self.assertEqual(len(w.prefs.collections["Never played"]), 3)
 
@@ -160,17 +153,17 @@ class SmartShelves(unittest.TestCase):
         row.see_all.emit()                          # w-98: the category's own page
         self.assertIs(w.views.currentWidget(), w.catpage)
         self.assertEqual(w.catpage.cat.key, 'smart:never')
-        self.assertEqual(w.filter.currentData(), 'all')
+        self.assertEqual(w._facets, {})
         w.close_category()
-        # The status combo's Smart group still filters the plain grid.
+        # Never played is a value of the panel: it filters the plain grid.
         w._show_filter('smart:never')
-        self.assertEqual(w.filter.currentData(), 'smart:never')
+        self.assertEqual((w._facets, w._lens), ({'played': ['never']}, None))
         self.assertIs(w.views.currentWidget(), w.library)              # the grid
         self.assertEqual(sorted(g['slug'] for g in w._shown_games), ['new0', 'new1', 'new2'])
         self.assertEqual(w.count_label.text(), "3 of 6")
         self.assertFalse(w.btn_clear_filter.isHidden())
         w._clear_filter()
-        self.assertEqual(w.filter.currentData(), 'all')
+        self.assertEqual(w._facets, {})
         self.assertIs(w.views.currentWidget(), w.home)
         self.assertTrue(w.btn_clear_filter.isHidden())
 
@@ -180,42 +173,42 @@ class SmartShelves(unittest.TestCase):
         idx['games']['new0']['genres'] = ['Racing']
         self.load(games(), idx)
         self.assertIn("RPG", self.smart_rows())
-        self.assertIn('genre:RPG', self.filter_keys())
-        w._set_chip('steam')
-        w._show_filter('genre:Racing', from_page=True)
-        self.assertEqual(w._chip, 'all')
-        self.assertEqual(w.filter.currentData(), 'genre:Racing')
+        w.set_filter({'store': ['steam']})
+        w._show_filter('genre:Racing')                               # the whole library
+        self.assertEqual(w._facets, {'genre': ['Racing']})
         self.assertEqual([g['slug'] for g in w._shown_games], ['new0'])
-        self.assertEqual(w.prefs.library_state['status'], 'genre:Racing')
+        self.assertEqual(w.prefs.library_state['facets'], {'genre': ['Racing']})
 
-    def test_a_genre_outside_the_top_three_gets_a_temporary_entry(self):
+    def test_a_genre_no_game_has_shows_nothing(self):
         w = self.win
         w._show_filter('genre:Sports')
-        self.assertEqual(w.filter.currentData(), 'genre:Sports')
-        self.assertIn('genre:Sports', self.filter_keys())
+        self.assertEqual((w._facets, w._lens), ({'genre': ['Sports']}, None))
         self.assertEqual(w._shown_games, [])
+        w._feed_filter()                                             # still there to switch off
+        self.assertTrue(w.facet_panel.chip('genre', 'Sports').isChecked())
         w._clear_filter()
-        w.apply_filter()
-        self.assertNotIn('genre:Sports', self.filter_keys())
+        w._feed_filter()
+        self.assertIsNone(w.facet_panel.chip('genre', 'Sports'))
 
     def test_coop_key_from_the_game_page_contract(self):
         w = self.win
         self.load(games(), facts_for('play0', modes=['single', 'coop']))
-        w._show_filter('smart:coop', from_page=True)
-        self.assertEqual(w.filter.currentData(), 'smart:coop')
+        w._show_filter('smart:coop')
+        self.assertEqual(w._facets, {'mode': ['coop']})
         self.assertEqual([g['slug'] for g in w._shown_games], ['play0'])
         w._show_filter('nonsense')                                    # ignored
-        self.assertEqual(w.filter.currentData(), 'smart:coop')
+        self.assertEqual(w._facets, {'mode': ['coop']})
 
-    def test_restored_smart_filter_survives_start_up(self):
+    def test_restored_filter_survives_start_up(self):
         w = nx.MainWindow()
         try:
-            w.prefs.library_state = {'status': 'smart:never'}
+            w.prefs.library_state = {'status': 'smart:never'}        # from before the panel
             w._restore_library_state()
             w._facts_idx = {'v': 1, 'built': None, 'games': {}, 'missing': None}
             w.go(w.LIBRARY)
             w._on_library({'games': games(), 'disks': []}, '')
-            self.assertEqual(w.filter.currentData(), 'smart:never')
+            self.assertEqual(w._facets, {'played': ['never']})
+            self.assertEqual(sorted(g['slug'] for g in w._shown_games), ['new0', 'new1', 'new2'])
         finally:
             drop(w)
 

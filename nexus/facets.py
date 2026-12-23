@@ -82,6 +82,47 @@ def _groups(linux: bool) -> tuple:
     return KEYS if linux else tuple(k for k in KEYS if k != 'protondb')
 
 
+def drop(state, key: str, value: str) -> dict[str, list[str]]:
+    """The state without one value."""
+    return toggle(state, key, value) if value in ((state or {}).get(key) or ()) else clean(state)
+
+
+def words(state) -> list[str]:
+    """The chosen values, each as it reads on its own."""
+    return [label(k, v, alone=True) for k, vals in clean(state).items() for v in vals]
+
+
+# The smart rules that say exactly what one value says.
+_RULES = {'smart:coop': ('mode', 'coop'), 'smart:never': ('played', 'never'),
+          'smart:almost': ('progress', 'almost'), 'smart:short': ('length', '5'),
+          'smart:linux': ('protondb', 'platinum')}
+
+
+def of_key(key) -> dict[str, list[str]]:
+    """What the Library used to filter by (a status, a source chip, a smart
+    or genre key) as a state; {} for one that has no value here."""
+    key = str(key or '')
+    if key in dict(SHOW):
+        return {'show': [key]}
+    if key in _RULES:
+        group, value = _RULES[key]
+        return {group: [value]}
+    if key.startswith('genre:'):
+        return clean({'genre': [key[len('genre:'):]]})
+    if key in ('favorite', 'friends') or key.startswith(smart.COL):
+        return clean({'yours': [key]})
+    return clean({'store': [key]})
+
+
+def from_library_state(st) -> dict[str, list[str]]:
+    """library.json's saved filter. A file from before the panel has one
+    status and one source chip instead (w-267)."""
+    st = st if isinstance(st, dict) else {}
+    if 'facets' in st:
+        return clean(st['facets'])
+    return {**of_key(st.get('status')), **of_key(st.get('chip'))}
+
+
 def _wanted(state, linux: bool) -> dict[str, frozenset]:
     """What each chosen group lets in. A group this system doesn't offer
     never filters: nothing on screen would say so."""
@@ -127,15 +168,17 @@ def _tally(games, facts, state, now, linux):
     return shown, total, tally
 
 
-def _in_order(key: str, cells: dict) -> list[str]:
-    """A group's values as they are listed."""
+def _in_order(key: str, cells: dict, collections=()) -> list[str]:
+    """A group's values as they are listed; `collections`: yours, in your order."""
     if key == 'genre':                              # most of your games first
         return sorted(cells, key=lambda v: (-cells[v][1], NEXUS_GENRES.index(v)
                                             if v in NEXUS_GENRES else 99))
     if key == 'released':
         return sorted(cells, key=lambda v: '' if v == smart.OLD else v, reverse=True)
     if key == 'yours':                              # favourites, your collections, friends
-        return sorted(cells, key=lambda v: (v == 'friends', v != 'favorite', v.lower()))
+        mine = [smart.COL + n for n in collections]
+        return sorted(cells, key=lambda v: (v == 'friends', v != 'favorite',
+                                            mine.index(v) if v in mine else len(mine), v.lower()))
     order = [v for v, _t in (SHOW if key == 'show' else smart.BANDS[key])]
     return sorted(cells, key=lambda v: (order.index(v) if v in order else len(order), v.lower()))
 
@@ -148,13 +191,15 @@ def counts(games, facts, state, now: datetime | None = None,
     return _counted(tally, state)
 
 
-def _counted(tally, state) -> dict:
+def _counted(tally, state, collections=()) -> dict:
     out = {}
+    for name in collections:                        # an empty one is listed too
+        tally['yours'].setdefault(smart.COL + name, [0, 0])
     for k, cells in tally.items():
         for v in (state or {}).get(k) or ():
             cells.setdefault(v, [0, 0])
         if cells:
-            out[k] = {v: cells[v][0] for v in _in_order(k, cells)}
+            out[k] = {v: cells[v][0] for v in _in_order(k, cells, collections)}
     return out
 
 
@@ -180,10 +225,12 @@ def _split_best(shown, counted, state, n):
     return out
 
 
-def panel(games, facts, state, now: datetime | None = None, linux: bool = True) -> dict:
-    """Everything the Filter panel draws, from one pass over the games."""
+def panel(games, facts, state, now: datetime | None = None, linux: bool = True,
+          collections=()) -> dict:
+    """Everything the Filter panel draws, from one pass over the games.
+    `collections`: all of yours, in your order."""
     shown, total, tally = _tally(games, facts, state, now or datetime.now(), linux)
-    counted = _counted(tally, state)
+    counted = _counted(tally, state, collections)
     return {'shown': shown, 'total': total,
             'quick': [(k, v, label(k, v, alone=True), c)
                       for k, v, c in _split_best(shown, counted, state, 6)],

@@ -12,7 +12,7 @@ from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import (QComboBox, QHBoxLayout, QPushButton, QSlider, QStackedWidget,
     QVBoxLayout, QWidget)
 
-from nexus import categories, facts, net, paths as NX, smart
+from nexus import categories, facets, facts, net, paths as NX, smart
 from nexus.picks import featured_games, surprise_pick, vibe_pools
 
 from .common import alive, COLLECTION_NAMES
@@ -20,9 +20,10 @@ from .deal_model import taste as deal_taste
 from .theme import G, SP
 
 
-# Chips for the stores in nexus/sources: hidden until the library has a
-# game from one.
-STORE_CHIPS = ('epic', 'gog')
+# The header's scope (prefs.owned_view).
+OWN_WORDS = {'installed': "Installed", 'all': "Everything"}
+VIEWS = (('home', G['shelves'], "Browse — rows by category"), ('grid', G['grid'], "Grid"),
+         ('list', G['list'], "List"))
 
 
 class LibraryMixin:
@@ -53,24 +54,21 @@ class LibraryMixin:
 
     def _see_all(self, chip, sort):
         """A source row's "See all" (Library Shelves, Home): that store's
-        category page; All and Not installed keep the plain grid."""
-        key = categories.from_chip(chip)
+        category page, or Owned, not installed; All keeps the plain grid."""
+        key = 'smart:owned' if chip == 'owned' else categories.from_chip(chip)
         if key is not None and self.open_category(key, sort):
             return
         if self._category_open():
             self.close_category()
         self.go(self.LIBRARY)
         self.search.clear()
-        self.filter.setCurrentIndex(0)
         i = self.sort.findData(sort)
         if i >= 0:
             self.sort.setCurrentIndex(i)
         if self._view == 'home':
             self.set_view('grid', save=False)
-        own = 'owned' if chip == 'owned' else 'installed'
-        self.own_seg.set_current(own, animate=False)
-        self.prefs.owned_view = own
-        self._set_chip(chip if chip in self.chips else 'all')
+        self._scope_to('all' if chip == 'owned' else 'installed')
+        self.set_filter(facets.of_key(chip))
 
     def _show_group(self, game, group: str):
         """The game rail's Collections or Maintenance card (w-145): the
@@ -80,36 +78,28 @@ class LibraryMixin:
     def _build_library(self):
         self._facts_stamp = None              # (mtime, size) of facts.json last read
         self._facts_idx = facts.read_index()
-        self._smart_sig = None                # what the Smart group was built from
-        self._smart_temp = None               # a key shown only while in use (a genre)
-        self._smart_want = None               # a restored key waiting for its entry
+        self._facets = {}                     # the filter (nexus/facets.py)
+        self._lens = None                     # a key laid over it (Play together, a shelf)
+        self._facet_pool = []                 # what the panel counts over
         # Theatre is built by now: its game rail's group cards open the sheet (w-145).
         self.theatre.menu_group.connect(self._show_group)
         page = QWidget()
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        bar = QWidget()
+        bar = StowRow()
         self._lib_bar = bar                     # hidden while a category page shows
-        bl = QHBoxLayout(bar)
+        bl = bar.row
         bl.setContentsMargins(SP['5'], SP['4'], SP['5'], 0)
         bl.setSpacing(SP['2'])
-        bl.addWidget(label("Library", "PageTitle"))
+        title = label("Library", "PageTitle")
+        bl.addWidget(title)
         # Soft tags (w-117): how many games show, and what the filter is.
         self.count_label = label("", "SoftTagAccent")
         bl.addWidget(self.count_label, 0, Qt.AlignmentFlag.AlignVCenter)
         self.filter_tag = label("", "SoftTag")
         bl.addWidget(self.filter_tag, 0, Qt.AlignmentFlag.AlignVCenter)
         bl.addStretch()
-        self.filter = QComboBox()
-        for text, key in (("Any status", 'all'), ("Update pending", 'update'),
-                          ("With launch options", 'options'), ("Not in Steam", 'no-steam'),
-                          *((("Not in Heroic", 'no-heroic'),) if has('heroic') else ()),
-                          ("Hidden games", 'hidden')):
-            self.filter.addItem(text, key)
-        self.filter.currentIndexChanged.connect(self._filter_changed)
-        self._filter_last = 'all'                 # the last real choice (Play together reverts to it)
-        self._smart_from = self.filter.count()    # the Smart group starts here
         self.btn_clear_filter = icon_button(G['close'], "Clear filter", 34, "Ghost", round_=True)
         self.btn_clear_filter.clicked.connect(self._clear_filter)
         self.btn_clear_filter.setVisible(False)
@@ -135,11 +125,15 @@ class LibraryMixin:
         self._tile_timer.timeout.connect(self._tile_size_changed)
         self.size_slider.valueChanged.connect(self._tile_timer.start)
         self.view_seg = SegmentedControl('pill', 34)
-        for key, glyph, tip in (('home', G['shelves'], "Browse — rows by category"),
-                                ('grid', G['grid'], "Grid"),
-                                ('list', G['list'], "List")):
+        for key, glyph, tip in VIEWS:
             self.view_seg.add(key, glyph=glyph, tip=tip)
         self.view_seg.changed.connect(self.set_view)
+        # What the Library is about: what is installed, or everything you own.
+        self.own_seg = SegmentedControl('pill', 34)
+        for key, text in OWN_WORDS.items():
+            self.own_seg.add(key, text)
+        self.own_seg.set_current(self.prefs.owned_view, animate=False)
+        self.own_seg.changed.connect(self._set_owned_view)
         refresh = icon_button(G['refresh'], "Refresh (Ctrl+R)", 34, "Ghost", round_=True)
         refresh.clicked.connect(self.refresh_library)
         self.btn_refresh = refresh
@@ -149,9 +143,9 @@ class LibraryMixin:
         self.btn_surprise = dice
         dice.hide()                               # w-117: both live in the ⋮ menu
         refresh.hide()
-        # Filter (w-117): the status, the store and collection chips and
-        # Installed / Not installed / Everything, in a popover; the button
-        # says what is on. Tab and the pad's View reach it.
+        # Filter: a panel of every value your games have, with counts (w-267),
+        # in a popover; the button says how many are on. Tab and the pad's
+        # View reach it.
         self.btn_filter = QPushButton("Filter")
         self.btn_filter.setObjectName("FilterButton")
         self.btn_filter.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -161,70 +155,30 @@ class LibraryMixin:
         self.btn_lib_menu.clicked.connect(self._library_menu)
         # Right-anchored, with the view switch before ⋮: controls that hide
         # per view are on its left, so the switch itself never moves.
-        for w in (self.btn_edit_shelf, self.btn_clear_filter, self.btn_filter, self.sort,
-                  self.size_slider, self.view_seg, self.btn_lib_menu):
+        for w in (self.btn_edit_shelf, self.btn_clear_filter, self.own_seg, self.sort,
+                  self.btn_filter, self.size_slider, self.view_seg, self.btn_lib_menu):
             bl.addWidget(w)
         lay.addWidget(bar)
-
-        self.filter_pop = Popover(self.desk if hasattr(self, 'desk') else page, 460)
-        self.filter_pop.closed.connect(self._filter_closed)
-        fb = self.filter_pop.body
-        fb.addWidget(label("STATUS", "SectionKicker"))
-        fb.addWidget(self.filter)
-        fb.addSpacing(SP['2'])
-        fb.addWidget(label("STORES", "SectionKicker"))
-        chips = QWidget()                         # wraps inside the card's width
-        self._lib_chips = chips
-        cl = FlowLayout(chips, 0, SP['1_5'])
-        self.chips = {}
-        # One chip per store. Heroic is Linux-only; a store source's chip
-        # (Epic, GOG) shows once the library has a game from it (_store_chips).
-        for key, text in (('all', "All"), ('nexus', "Repacks"), ('steam', "Steam"),
-                          *((('heroic', "Heroic"),) if has('heroic') else ()),
-                          ('epic', "Epic"), ('gog', "GOG"), ('favorite', "★ Favourites"),
-                          ('friends', "Friends own")):
-            c = QPushButton(text)
-            c.setObjectName("Chip")
-            c.setCheckable(True)
-            c.clicked.connect(lambda _=False, k=key: self._set_chip(k))
-            cl.addWidget(c)
-            self.chips[key] = c
-        # Games a friend whose game details are public owns (w-81): shown
-        # once friends data says so (_store_chips).
-        set_glyph_icon(self.chips['friends'], G['friends'], 14, 'subtext', on_role='accent')
-        self.chips['friends'].setToolTip("Games your Steam friends own")
-        FRIENDS.changed.connect(self._friends_changed)
-        self.chips['all'].setChecked(True)
-        self._chip = 'all'
-        self._store_chips()
-        fb.addWidget(chips)
-        self._col_head = label("COLLECTIONS", "SectionKicker")
-        fb.addSpacing(SP['2'])
-        fb.addWidget(self._col_head)
-        self._col_host = QWidget()
-        self._col_chips = FlowLayout(self._col_host, 0, SP['1_5'])   # one per collection
-        fb.addWidget(self._col_host)
-        self._rebuild_collection_chips()
-        # Installed / not installed (owned on Steam, Epic, GOG) / everything.
-        self.own_seg = SegmentedControl('pill', 30)
-        for key, text in (('installed', "Installed"), ('owned', "Not installed"),
-                          ('all', "Everything")):
-            self.own_seg.add(key, text)
-        self.own_seg.set_current(self.prefs.owned_view, animate=False)
-        self.own_seg.changed.connect(self._set_owned_view)
-        self._own_head = label("SHOW", "SectionKicker")
-        fb.addSpacing(SP['2'])
-        fb.addWidget(self._own_head)
-        fb.addWidget(self.own_seg, 0, Qt.AlignmentFlag.AlignLeft)
         self.own_seg.setVisible(self.prefs.show_owned)
-        self._own_head.setVisible(self.prefs.show_owned)
-        reset = QPushButton("Show everything again")
-        reset.setObjectName("Ghost")
-        reset.setCursor(Qt.CursorShape.PointingHandCursor)
-        reset.clicked.connect(self._reset_filters)
-        self.btn_filter_reset = reset
-        fb.addSpacing(SP['1'])
-        fb.addWidget(reset, 0, Qt.AlignmentFlag.AlignRight)
+        # A narrow window or the game panel open: these go, in this order; ⋮
+        # offers the last two meanwhile.
+        bar.gives = [self.filter_tag, self.size_slider, title, self.count_label,
+                     self.sort, self.view_seg]
+
+        self.filter_pop = Popover(self.desk if hasattr(self, 'desk') else page, 520)
+        self.filter_pop.closed.connect(self._filter_closed)
+        self.facet_panel = FacetPanel(self._facet_chip)
+        self.facet_panel.toggled.connect(self._facet_toggled)
+        self.facet_panel.reset.connect(self._clear_filter)
+        self.facet_panel.close_asked.connect(self.filter_pop.close_popover)
+        self.btn_together = QPushButton("Play together…")      # w-83
+        self.btn_together.setObjectName("Ghost")
+        self.btn_together.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_together.setToolTip("Pick friends to see the games you all own")
+        self.btn_together.clicked.connect(self._together_from_panel)
+        self.facet_panel.foot_row.addWidget(self.btn_together)
+        self.filter_pop.body.addWidget(self.facet_panel)
+        FRIENDS.changed.connect(self._friends_changed)
         # Pinned categories as tabs (w-100): Browse, the pins, All
         # categories; shown with a pin, on Browse, a page and the hub alike.
         # w-118: they ride in the top bar's page_tabs slot while the Library shows.
@@ -234,7 +188,6 @@ class LibraryMixin:
         self.topbar.mount_page_tabs(self.LIBRARY, self.cat_tabs)
         self._grid_view = self.prefs.view if self.prefs.view in ('grid', 'list') else 'grid'
         self._restore_library_state()
-        self.filter.currentIndexChanged.connect(self._save_library_state)
 
         self.views = QStackedWidget()
         self.library = LibraryView()
@@ -313,8 +266,8 @@ class LibraryMixin:
             self._grid_view = self._view          # All games opens the last of these
         self.view_seg.set_current(self._view)
         self.views.setCurrentWidget(self.view)
-        self.size_slider.setVisible(self._view == 'grid')
-        self.sort.setVisible(self._view != 'home')
+        self._lib_bar.want(self.size_slider, self._view == 'grid')
+        self._lib_bar.want(self.sort, self._view != 'home')
         if save:
             self.prefs.view = self._view
             self.prefs.save()
@@ -338,95 +291,66 @@ class LibraryMixin:
         self.prefs.show_owned = on
         self.prefs.save()
         self.own_seg.setVisible(on)
-        self._own_head.setVisible(on)
-        self.filter_pop.refit()
         self.reload_library()
 
-    def _set_owned_view(self, key):
+    def _scope_to(self, key):
+        """Installed or Everything, without a refresh."""
         if self.own_seg.current() != key:
             self.own_seg.set_current(key, animate=False)
-        self.prefs.owned_view = key
-        self.prefs.save()
+        if self.prefs.owned_view != key:
+            self.prefs.owned_view = key
+            self.prefs.save()
+
+    def _set_owned_view(self, key):
+        self._scope_to(key)
         self.apply_filter()
 
-    def _rebuild_collection_chips(self):
-        """One chip per collection, in their order. A chip that's still
-        wanted is kept (re-added in place, its look refreshed), so focus and
-        a sheet's way back to it survive a move or a recolour."""
-        old = {k: self.chips.pop(k) for k in [k for k in self.chips if k.startswith('col:')]}
-        for c in old.values():
-            self._col_chips.removeWidget(c)
-        for name in self.prefs.collections:
-            c = old.pop(f'col:{name}', None)
-            if c is None:
-                c = CollectionChip(name)
-                c.clicked.connect(lambda _=False, k=f'col:{name}': self._set_chip(k))
-                c.manage.connect(self._manage_collection)
-                c.move.connect(self._move_collection)
-            else:
-                c.set_look()
-            c.setChecked(self._chip == f'col:{name}')
-            self._col_chips.addWidget(c)               # (re)added, so in order
-            self.chips[f'col:{name}'] = c
-        for c in old.values():
-            c.hide()
-            c.deleteLater()
-        self._col_head.setVisible(bool(self.prefs.collections))
-        self._col_host.setVisible(bool(self.prefs.collections))
-        self._col_chips.invalidate()
-        self.filter_pop.refit()
-
-    def _store_chips(self):
-        """Show a store source's chip only when the library has its games
-        (or it's the chip in use, so a restored filter stays reachable)."""
-        have = {g.get('source') for g in getattr(self, '_games', None) or ()}
-        if 'steam' in self.chips:           # Windows without Steam: no chip, unless in use
-            self.chips['steam'].setVisible(
-                has('proton') or 'steam' in have or self._chip == 'steam'
-                or NX.STEAM_ROOT.is_dir())
-        for key in STORE_CHIPS:
-            if key in self.chips:
-                self.chips[key].setVisible(key in have or key == self._chip)
-        if 'friends' in self.chips:
-            self.chips['friends'].setVisible(self._chip == 'friends' or FRIENDS.usable() and any(
-                g.get('friends') for g in getattr(self, '_games', None) or ()))
-
-    def _set_chip(self, key):
-        key = key if key in self.chips else 'all'
-        self._chip = key
-        for k, c in self.chips.items():
-            c.setChecked(k == key)
-        self._store_chips()
+    # ---- the filter (w-267, nexus/facets.py, gui/facetpanel.py) ----
+    def set_filter(self, state: dict, lens: str | None = None):
+        """Filter by `state` (facets.py), with `lens`, a smart key that no
+        value stands for (Play together, a shelf of yours), over it."""
+        self._facets, self._lens = facets.clean(state), lens
         self._save_library_state()
         self.apply_filter()
 
+    def _facet_toggled(self, group: str, value: str):
+        self.set_filter(facets.toggle(self._facets, group, value), self._lens)
+
+    def _drop_facet(self, group: str, value: str):
+        """The value is gone (a collection, your friends): stop filtering by it."""
+        if value in self._facets.get(group, ()):
+            self.set_filter(facets.drop(self._facets, group, value), self._lens)
+
+    def _facet_chip(self, group: str, value: str, text: str):
+        """The panel's own chip for a collection: its look, its menu."""
+        if group != 'yours' or not value.startswith(smart.COL):
+            return None
+        c = CollectionChip(text)
+        c.manage.connect(self._manage_collection)
+        c.move.connect(self._move_collection)
+        return c
+
+    def _feed_filter(self):
+        """The panel's counts, over what the scope, the search and the lens leave."""
+        self.btn_together.setVisible(bool(FRIENDS.public_ids()))
+        self.facet_panel.set_payload(
+            facets.panel(self._facet_pool, self._smart_facts(), self._facets,
+                         linux=has('proton'), collections=self.prefs.collections), self._facets)
+        self.filter_pop.refit()
+
     def _restore_library_state(self):
         st = self.prefs.library_state
-        status = st.get('status')
-        if isinstance(status, str) and status.startswith(smart.KEY_PREFIXES):
-            self._smart_want = status             # its entry comes with the library
         # All games starts on Name A-Z until a sort is chosen (w-116).
-        for box, key in ((self.sort, 'sort'), (self.filter, 'status')):
-            i = box.findData(st.get(key, 'name' if key == 'sort' else None))
-            if i >= 0:
-                box.blockSignals(True)
-                box.setCurrentIndex(i)
-                box.blockSignals(False)
-        chip = st.get('chip')
-        if chip in self.chips:
-            self._chip = chip
-            for k, c in self.chips.items():
-                c.setChecked(k == chip)
-            self._store_chips()
+        i = self.sort.findData(st.get('sort', 'name'))
+        if i >= 0:
+            self.sort.blockSignals(True)
+            self.sort.setCurrentIndex(i)
+            self.sort.blockSignals(False)
+        self._facets = facets.from_library_state(st)
 
     def _save_library_state(self, *_):
-        status = self.filter.currentData()
-        if status == PICK_FRIENDS:                    # an action, not a filter
-            return
-        if status == 'all' and self._smart_want:      # not restored yet: keep it
-            status = self._smart_want
-        st = {'sort': self.sort.currentData(), 'status': status,
-              'chip': self._chip, 'details_w': self.prefs.library_state.get('details_w')}
+        st = {'sort': self.sort.currentData(), 'facets': self._facets,
+              'details_w': self.prefs.library_state.get('details_w')}
         if st != self.prefs.library_state:
             self.prefs.library_state = st
             self.prefs.save()
@@ -532,12 +456,10 @@ class LibraryMixin:
         view = self._shown_view()
         if slug not in getattr(view, 'tiles', {}) and slug not in getattr(view, 'games', {}):
             self.search.clear()
-            self.filter.setCurrentIndex(0)
             g = self.game(slug)
-            if g is not None and self.prefs.show_owned and not is_installed(g) \
-                    and self.prefs.owned_view == 'installed':
-                self._set_owned_view('all')
-            self._set_chip('all')
+            if g is not None and self.prefs.show_owned and not is_installed(g):
+                self._scope_to('all')
+            self.set_filter({})
         self.selected = [slug]
         self._sync_selection()
         self._shown_view().reveal(slug)
@@ -756,7 +678,6 @@ class LibraryMixin:
                 if g.get('store_update'):              # the store has a newer build
                     g['update_pending'] = True
             mark_duplicates(self._games, self.prefs.controls['dedupe'])
-            self._store_chips()
             self._scan_seen = None if cached else (raw, self._scan_inputs())
             for g in [] if cached else self._games:
                 if g['slug'] in self._watch_finish and is_installed(g):
@@ -823,7 +744,6 @@ class LibraryMixin:
             return
         self._filter_dirty = False
         self._sync_facts()
-        self._rebuild_smart_filter()
         if self._category_open():
             # The page shows its own games; Browse catches up when it closes.
             pending = [j for j in self.jobs.jobs if j.kind == 'install' and j.active]
@@ -834,40 +754,14 @@ class LibraryMixin:
                                if self._load_error and not self._games else None, pending)
             return
         q = self.search.text().strip().lower()
-        status = self.filter.currentData() or 'all'
-        if status == PICK_FRIENDS:                    # never a filter (_filter_changed reverts)
-            status = 'all'
-        self._filter_last = status
-        together = status.startswith(smart.FRIENDS_KEY)
-        self.btn_clear_filter.setVisible(status != 'all')
-        self.btn_edit_shelf.setVisible(smart.is_user(status) or together)
+        state, lens = self._facets, self._lens
+        together = str(lens or '').startswith(smart.FRIENDS_KEY)
+        self.btn_clear_filter.setVisible(bool(state or lens))
+        self.btn_edit_shelf.setVisible(smart.is_user(lens) or together)
         self.btn_edit_shelf.setToolTip("Change who you play with" if together
                                        else "Edit this shelf")
-        if status.startswith(smart.KEY_PREFIXES):
-            hit = {g['slug'] for g in self._smart_games(
-                status, [g for g in self._games if not g.get('hidden')])}
-            smart_keep = lambda g: g['slug'] in hit
-        else:
-            smart_keep = None
-        keep = smart_keep or {
-            'all': lambda g: not g.get('hidden'),
-            'hidden': lambda g: g.get('hidden'),
-            'update': lambda g: g.get('update_pending') and not g.get('hidden'),
-            'options': lambda g: g.get('launch_options') and not g.get('hidden'),
-            'no-steam': lambda g: g.get('source', 'nexus') == 'nexus' and not g.get('steam')
-            and not g.get('hidden'),
-            'no-heroic': lambda g: g.get('source', 'nexus') == 'nexus' and not g.get('heroic')
-            and not g.get('hidden'),
-        }[status]
-        own = self.prefs.owned_view if self.prefs.show_owned else 'installed'
-        in_own = self._in_own()
-        chip = self._chip
-        in_chip = (lambda g: True) if chip == 'all' else \
-            (lambda g: g.get('favorite')) if chip == 'favorite' else \
-            (lambda g: g.get('friends')) if chip == 'friends' else \
-            (lambda g, n=chip[4:]: n in (g.get('collections') or ())) \
-            if chip.startswith('col:') else \
-            (lambda g: g.get('source', 'nexus') == chip)
+        in_own, facts_now, linux = self._in_own(), self._smart_facts(), has('proton')
+        mine = [g for g in self._games if in_own(g)]
         # Every word of the query, punctuation aside: "witcher 3" finds
         # "The Witcher® 3: Wild Hunt" (Theatre's search matches the same way).
         words = _search_norm(q).split()
@@ -875,17 +769,22 @@ class LibraryMixin:
         def found(g):
             name = _search_norm(g.get('display_name') or '') + ' ' + g.get('slug', '')
             return all(w in name for w in words)
-        games = [g for g in self._games if keep(g) and in_chip(g) and in_own(g)
-                 and (not words or found(g)) and not (g.get('dup_of') and status != 'hidden')]
+        pool = [g for g in mine if found(g)] if words else mine
+        if lens:
+            hit = {g['slug'] for g in self._smart_games(
+                lens, [g for g in self._games if not g.get('hidden')])}
+            pool = [g for g in pool if g['slug'] in hit]
+        self._facet_pool = pool
+        games = facets.apply(pool, facts_now, state, linux=linux)
         self._shown_games = games                  # what "Surprise me" picks from here
-        # A search or status filter reads better as a grid than as shelves.
-        if self._view == 'home' and (q or status != 'all' or own != 'installed'):
+        # A search or filter reads better as a grid than as shelves.
+        if self._view == 'home' and (q or state or lens or self._scope() != 'installed'):
             self.views.setCurrentWidget(self.library)
             target = self.library
         else:
             self.views.setCurrentWidget(self.view)
             target = self.view
-        self.sort.setVisible(target is not self._views['home'])
+        self._lib_bar.want(self.sort, target is not self._views['home'])
         games[:] = categories.sort_games(games, self.sort.currentData(), self._smart_facts())
         if self._load_error and not self._games:
             empty = f"Couldn't load the library — {self._load_error}"
@@ -897,13 +796,14 @@ class LibraryMixin:
             empty = None
         pending = [j for j in self.jobs.jobs if j.kind == 'install' and j.active]
         self._pending_ids = tuple(id(j) for j in pending)
-        hidden = status == 'hidden'
-        n, total = len(games), len([g for g in self._games if bool(g.get('hidden')) == hidden
-                                    and in_own(g)])
+        n, total = len(games), len(facets.apply(mine, facts_now, {'show': state.get('show', [])}))
         self.count_label.setText(f"{n} of {total}" if n != total else
                                  f"{n} game{'s' if n != 1 else ''}")
         self._sync_filter_text()
-        badge = chip == 'friends' or together       # avatars on tiles only while filtering
+        if self._filter_open():
+            self._feed_filter()
+        # Avatars on tiles only while friends are what you filter by.
+        badge = 'friends' in state.get('yours', ()) or together
         self.library.set_friends_badge(badge)
         self.home.set_friends_badge(badge)
         if isinstance(target, HomeView):            # rows are rebuilt: keep the place
@@ -919,12 +819,14 @@ class LibraryMixin:
         self._sync_cat_tabs()
         self._refresh_home(empty, pending)
 
+    def _scope(self) -> str:
+        """The header's Installed / Everything (Installed while owned games
+        are off)."""
+        return self.prefs.owned_view if self.prefs.show_owned else 'installed'
+
     def _in_own(self):
-        """The Installed / Not installed / Everything switch as a test on a
-        game (Installed while owned games are off)."""
-        own = self.prefs.owned_view if self.prefs.show_owned else 'installed'
-        return {'installed': is_installed, 'owned': lambda g: not is_installed(g),
-                'all': lambda g: True}[own]
+        """The scope as a test on a game."""
+        return is_installed if self._scope() == 'installed' else (lambda g: True)
 
     def _refresh_home(self, empty=None, pending=()):
         """Home shows the whole library, so it only rebuilds when the library
@@ -1027,6 +929,7 @@ from .actions import build_game_menu, game_actions  # noqa: E402
 from .art import anim_ms, ART  # noqa: E402
 from .category import CategoryHub, CategoryPage, CategoryTabs  # noqa: E402
 from .dashboard import _visible_games, mark_duplicates  # noqa: E402
+from .facetpanel import FacetPanel  # noqa: E402
 from .friends import FRIENDS  # noqa: E402
 from .gameinfo import can_quick_play, is_installed  # noqa: E402
 from .home_view import HomeView  # noqa: E402
@@ -1039,5 +942,4 @@ from .setup import found_counts  # noqa: E402
 from .theatre import _search_norm  # noqa: E402
 from .tiles import GameTile  # noqa: E402
 from .topbar import CollectionChip  # noqa: E402
-from .widgets import FlowLayout, icon_button, label, SegmentedControl, set_glyph_icon  # noqa: E402
-from .win_categories import PICK_FRIENDS  # noqa: E402
+from .widgets import icon_button, label, SegmentedControl, set_glyph_icon, StowRow  # noqa: E402

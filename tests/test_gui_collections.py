@@ -233,16 +233,23 @@ class Window(unittest.TestCase):
         nx.COLLECTION_LOOK.clear()
 
     def chip_order(self):
-        lay = self.win._col_chips
-        return [lay.itemAt(i).widget().name for i in range(lay.count())]
+        """Your collections in the Filter panel, in order."""
+        self.win._feed_filter()
+        lay = self.win.facet_panel._groups['yours'].flow
+        return [lay.itemAt(i).widget().name for i in range(lay.count())
+                if isinstance(lay.itemAt(i).widget(), nx.CollectionChip)]
+
+    def chip(self, name):
+        self.win._feed_filter()
+        return self.win.facet_panel.chip('yours', f'col:{name}')
 
     def test_chip_wears_its_icon_and_colour(self):
         w = self.win
         w._create_collection('Couch', 'alpha')
-        chip = w.chips['col:Couch']
+        chip = self.chip('Couch')
         self.assertTrue(chip.icon().isNull())                    # nothing chosen: as before
         w._set_collection_look('Couch', 'icon', 'sofa')
-        self.assertIs(w.chips['col:Couch'], chip)                 # kept, not rebuilt
+        self.assertIs(self.chip('Couch'), chip)                 # kept, not rebuilt
         self.assertFalse(chip.icon().isNull())
         self.assertEqual(chip._glyph_spec[:3], (COLLECTION_ICONS['sofa'], 14, 'subtext'))
         w._set_collection_look('Couch', 'color', 'love')
@@ -280,14 +287,14 @@ class Window(unittest.TestCase):
         w = self.win
         for n in ('A', 'B', 'C'):
             w._create_collection(n)
-        chip_b = w.chips['col:B']
+        chip_b = self.chip('B')
         w._move_collection('C', -1)
         self.assertEqual(self.chip_order(), ['A', 'C', 'B'])
         self.assertEqual(nx.COLLECTION_NAMES, ['A', 'C', 'B'])
-        self.assertIs(w.chips['col:B'], chip_b)
+        self.assertIs(self.chip('B'), chip_b)
         # Ctrl+→ on a focused chip moves it; from the sheet it opens again on
         # the same row, so A keeps moving it.
-        QApplication.sendEvent(w.chips['col:A'], QKeyEvent(
+        QApplication.sendEvent(self.chip('A'), QKeyEvent(
             QEvent.Type.KeyPress, Qt.Key.Key_Right, Qt.KeyboardModifier.ControlModifier))
         self.assertEqual(self.chip_order(), ['C', 'A', 'B'])
         w._move_collection('A', 1, sheet=True)
@@ -309,7 +316,7 @@ class Window(unittest.TestCase):
         self.assertEqual(w.prefs.look_of('Couch'), {'color': 'foam', 'icon': 'sofa'})
         self.assertTrue(picker.icons['sofa'].isChecked())
         self.assertFalse(picker.icons['bookmark'].isChecked())
-        self.assertEqual(w.chips['col:Couch']._glyph_spec[2], 'col_foam')
+        self.assertEqual(self.chip('Couch')._glyph_spec[2], 'col_foam')
         picker.swatches[None].click()
         self.assertEqual(w.prefs.look_of('Couch'), {'icon': 'sofa'})
         w.sheet.close_sheet()

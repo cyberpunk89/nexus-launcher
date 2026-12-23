@@ -928,6 +928,14 @@ def facts_index():
                       'r3': {'genres': ['Racing'], 'modes': ['coop'], 'length': None}}}
 
 
+def facets_and_lens(key):
+    """What _show_filter makes of a key."""
+    from nexus import facets
+    state = facets.of_key(key)
+    return state, None if state else key
+
+
+@unittest.skipIf(nx is None, "PyQt6 not available")
 class _Window(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -999,7 +1007,6 @@ class Routing(_Window):
         self.assertTrue(self.on_page('src:steam'))
         self.assertEqual(len(self.slugs()), 12)
         self.assertTrue(w._lib_bar.isHidden())
-        self.assertTrue(w._lib_chips.isHidden())
         self.assertEqual(w.catpage.header.stats.items()[0], ("12", "games"))
         w.close_category()
         self.assertFalse(w._category_open())
@@ -1033,7 +1040,7 @@ class Routing(_Window):
         w.details.filter_library.emit('smart:coop')
         self.assertTrue(self.on_page('smart:coop'))
         self.assertEqual(self.slugs(), ['r3', 's1'])
-        self.assertEqual(w.filter.currentData(), 'all')         # the combo is left alone
+        self.assertEqual(w._facets, {})                         # the filter is left alone
 
     def test_unknown_or_empty_key_does_not_crash(self):
         w = self.win
@@ -1077,18 +1084,18 @@ class Routing(_Window):
         self.assertIs(w.views.currentWidget(), w.home)
         self.assertFalse(w._lib_bar.isHidden())
 
-    def test_status_combo_still_filters_grid(self):
+    def test_show_filter_filters_the_grid(self):
         w = self.win
         w._show_filter('smart:never')
         self.assertFalse(w._category_open())
-        self.assertEqual(w.filter.currentData(), 'smart:never')
+        self.assertEqual(w._facets, {'played': ['never']})
         self.assertIs(w.views.currentWidget(), w.library)
         # From an open page, too: the page closes for the filtered grid.
         w.open_category('src:steam')
         w._show_filter('smart:continue')
         self.assertFalse(w._category_open())
         self.assertIs(w.views.currentWidget(), w.library)
-        self.assertEqual(w.filter.currentData(), 'smart:continue')
+        self.assertEqual((w._facets, w._lens), facets_and_lens('smart:continue'))
 
     def test_pick_for_me_stays_inside(self):
         w = self.win
@@ -1859,7 +1866,7 @@ class HubHistory(_Rich):
         w._escape()
         self.assertFalse(w._category_open())
         self.assertIs(w.views.currentWidget(), w.home)
-        self.assertFalse(w._lib_chips.isHidden())
+        self.assertFalse(w._lib_bar.isHidden())
 
     def test_theatre_hub_does_nothing(self):
         w = self.win
@@ -2375,10 +2382,9 @@ class Header(_Rich):
         w = self.win
         bar = w._lib_bar
         for b in (w.btn_filter, w.sort, w.view_seg, w.btn_lib_menu, w.count_label,
-                  w.filter_tag):
+                  w.filter_tag, w.own_seg):
             self.assertTrue(bar.isAncestorOf(b))
-        for b in (w.filter, w.own_seg, w.chips['steam']):
-            self.assertTrue(w.filter_pop.card.isAncestorOf(b))  # in the popover
+        self.assertTrue(w.filter_pop.card.isAncestorOf(w.facet_panel))
         self.assertTrue(w.btn_surprise.isHidden())
         self.assertTrue(w.btn_refresh.isHidden())
         self.assertTrue(w.home.head.bar.isHidden())              # no jump chips
@@ -2389,26 +2395,90 @@ class Header(_Rich):
     def test_filters_combine_and_say_so(self):
         w = self.win
         before = len(w._shown_games)
-        w._set_chip('steam')
+        w.set_filter({'store': ['steam']})
         steam = len(w._shown_games)
-        w.filter.setCurrentIndex(w.filter.findData('hidden'))
+        w._facet_toggled('show', 'hidden')
         self.assertEqual(w.filter_tag.text(), "Installed · Steam · Hidden games")
-        self.assertEqual(w.btn_filter.text(), "Steam · Hidden games")
+        self.assertEqual(w.btn_filter.text(), "Filter · 2")
+        self.assertIn("Steam · Hidden games", w.btn_filter.toolTip())
         self.assertTrue(w.btn_filter.property('active'))
         self.assertTrue(all(g.get('source') == 'steam' and g.get('hidden')
                             for g in w._shown_games))
-        w._reset_filters()
+        w._clear_filter()
         self.assertEqual(len(w._shown_games), before)
         self.assertLessEqual(steam, before)
         self.assertEqual(w.btn_filter.text(), "Filter")
-        self.assertEqual((w._chip, w.prefs.library_state['status']), ('all', 'all'))
+        self.assertEqual((w._facets, w.prefs.library_state['facets']), ({}, {}))
+
+    def test_the_tag_names_three_and_counts_the_rest(self):
+        w = self.win
+        w.set_filter({'store': ['steam', 'nexus'], 'mode': ['coop'], 'played': ['never']})
+        self.assertEqual(w.filter_tag.text().count(" · "), 4)        # scope, three, +1
+        self.assertTrue(w.filter_tag.text().endswith("+1"))
+        self.assertEqual(w.btn_filter.text(), "Filter · 4")
+
+    def test_coop_rpgs_in_three_clicks_and_focus_stays(self):
+        from PyQt6.QtWidgets import QApplication
+        w = self.win
+        w.activateWindow()
+        w.btn_filter.click()
+        self.pump()
+        p = w.facet_panel
+        coop = p.chip('mode', 'coop')
+        coop.setFocus()
+        coop.click()
+        self.pump()
+        self.assertIs(p.chip('mode', 'coop'), coop)                  # kept, not rebuilt
+        self.assertIs(QApplication.focusWidget(), coop)
+        p.chip('genre', 'RPG').click()
+        facts = w._smart_facts()
+        self.assertTrue(w._shown_games)
+        self.assertTrue(all('coop' in facts[g['slug']]['modes'] and 'RPG' in facts[g['slug']]['genres']
+                            for g in w._shown_games))
+        self.assertIn(f"{len(w._shown_games)} of ", p.count.text())
+        self.assertTrue(w._filter_open())                            # stays for the next one
+        p.btn_reset.click()
+        self.assertEqual(w._facets, {})
+        self.assertFalse(coop.isChecked())
+
+    def test_a_value_that_would_leave_nothing_is_dimmed(self):
+        w = self.win
+        w.btn_filter.click()
+        w._facet_toggled('genre', 'RPG')
+        counts = {(g['key'], v): n for g in w.facet_panel._payload['groups']
+                  for v, _t, n in g['values']}
+        self.assertIn(0, counts.values())
+        for (key, value), n in counts.items():
+            chip = w.facet_panel.chip(key, value)
+            if chip is not None:                                     # a genre behind More
+                self.assertEqual(bool(chip.property('empty')),
+                                 n == 0 and not chip.isChecked(), (key, value))
+
+    def test_panel_fits_a_small_window(self):
+        w = self.win
+        for size in ((910, 512), (1440, 900)):
+            w.resize(*size)
+            self.pump()
+            w.btn_filter.click()
+            self.pump()
+            pop, p = w.filter_pop, w.facet_panel
+            self.assertTrue(pop.rect().contains(pop.card.geometry()), size)
+            self.assertGreater(p.scroll.viewport().height(), 200, size)
+            self.assertLessEqual(p.body.width(), p.scroll.viewport().width(), size)
+            for c in p._chips.values():
+                self.assertGreaterEqual(c.width(), c.sizeHint().width(), (size, c.text()))
+            w.btn_filter.click()
 
     def test_restored_from_library_state(self):
         w = self.win
         w.prefs.library_state = {'sort': 'most', 'status': 'all', 'chip': 'steam'}
         w._restore_library_state()
         w.apply_filter()
-        self.assertEqual(w.btn_filter.text(), "Steam")
+        self.assertEqual(w._facets, {'store': ['steam']})       # a file from before w-267
+        self.assertEqual(w.btn_filter.text(), "Filter · 1")
+        w.prefs.library_state = {'sort': 'most', 'facets': {'mode': ['coop'], 'bogus': ['x']}}
+        w._restore_library_state()
+        self.assertEqual(w._facets, {'mode': ['coop']})
         self.assertEqual(w.sort.currentData(), 'most')
 
     def test_popover_keys_and_pad(self):

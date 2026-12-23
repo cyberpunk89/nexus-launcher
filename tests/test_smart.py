@@ -164,12 +164,6 @@ class Shelves(unittest.TestCase):
             for text in (title, tip):
                 self.assertNotIn('repack', text.lower(), key)
 
-    def test_filter_keys_list_hidden_and_small_matches(self):
-        games = [game('a', 60, 1), game('b')]
-        facts = {'a': fact(genres=('RPG',))}
-        self.assertEqual(smart.filter_keys(games, facts, now=NOW),
-                         ['smart:continue', 'smart:never', 'genre:RPG'])
-
     def test_labels(self):
         self.assertEqual(smart.label('smart:coop'), "Co-op")
         self.assertEqual(smart.label('genre:Racing'), "Racing")
@@ -516,10 +510,10 @@ class FriendsRule(unittest.TestCase):
         for bad in ('friends:', 'friends::multi', 'friends:abc', f'friends:{A}:solo',
                     f'friends:{A},,{B}', 'smart:coop', None, 7, f'friends:{A}' + ',1' * 200):
             self.assertIsNone(smart.parse_friends_key(bad), bad)
-        # Never offered by the automatic filter keys
+        # Never offered by the automatic shelves
         games = [game('a', friends=[A]), game('b', friends=[A]), game('c', friends=[A])]
         self.assertFalse(any(k.startswith('friends:')
-                             for k in smart.filter_keys(games, {}, NOW)))
+                             for k in smart.candidate_keys(games, {})))
 
     def test_describe_names_and_not_offered(self):
         names = {A: "Ana", B: "Ben"}

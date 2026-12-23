@@ -1,6 +1,6 @@
 """Smart shelves: Library rows that sort themselves from your play data and
 the facts index (nexus/facts.py). Pure functions over plain dicts, so the
-Library, the Home widget and the status filter share one set of rules.
+Library, the Home widget and the Filter panel share one set of rules.
 
 A game is a library dict (slug, last_played as a local ISO time,
 playtime_minutes, added_at, installed, protondb); `facts` is the index's
@@ -260,16 +260,6 @@ def shelves(games: list[dict], facts: dict, hidden=(), now: datetime | None = No
     return out
 
 
-def filter_keys(games: list[dict], facts: dict, now: datetime | None = None,
-                linux: bool = True) -> list[str]:
-    """Keys for the Library's status filter: each one that matches at least
-    one game (hidden shelves included), in shelf order."""
-    now = now or datetime.now()
-    facts = facts or {}
-    return [k for k in candidate_keys(games, facts, linux)
-            if games_for(k, games, facts, now, linux)]
-
-
 # ── shelves you build (w-51) ─────────────────────────────────────────────
 # A user shelf is a name plus rules joined by all/any, kept in library.json
 # (`smart_shelves`, see gui/prefs.py) as plain dicts:
@@ -277,7 +267,7 @@ def filter_keys(games: list[dict], facts: dict, now: datetime | None = None,
 #    'rules': [{'field': 'genre', 'op': 'is', 'value': 'RPG'}, ...],
 #    'removed': False}
 # Its key is `user:<id>`, so a rename changes nothing that points at it (the
-# status filter, the Home widget, `smart_hidden`). "Remove" only sets
+# Filter button's lens, the Home widget, `smart_hidden`). "Remove" only sets
 # `removed`: the shelf stays in the file and can come back.
 
 USER = 'user:'

@@ -165,7 +165,9 @@ class LibraryPrefs:
         # which of installed / not installed / all the Library lists.
         self.show_owned = bool(self._data.get('show_owned', True))
         own = self._data.get('owned_view', 'installed')
-        self.owned_view = own if own in ('installed', 'owned', 'all') else 'installed'
+        # 'owned' (Not installed alone) went with the Filter panel (w-267).
+        self.owned_view = {'installed': 'installed', 'owned': 'all', 'all': 'all'}.get(
+            own if isinstance(own, str) else '', 'installed')
         # Repack downloads already announced (path|fingerprint); None until the
         # first scan, which only records what's there without announcing it.
         seen = self._data.get('seen_repacks')
@@ -217,8 +219,8 @@ class LibraryPrefs:
         self.overrides = {k: {'name': str(v['name'])[:MAX_TITLE]}
                           for k, v in (ov.items() if isinstance(ov, dict) else ())
                           if isinstance(v, dict) and str(v.get('name') or '').strip()}
-        # The Library toolbar as it was left: sort, status filter, source chip,
-        # and how wide the details panel was dragged.
+        # The Library toolbar as it was left: sort, the filter ('facets', see
+        # nexus/facets.py), and how wide the details panel was dragged.
         lib = self._data.get('library_state')
         self.library_state = lib if isinstance(lib, dict) else {}
         # Theatre's Library as it was left (its own: the desktop's is above):

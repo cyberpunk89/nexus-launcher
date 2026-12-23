@@ -703,39 +703,43 @@ class Window(unittest.TestCase):
         w.prefs.collections = {}
         w._create_collection('Couch', 'alpha')
         self.assertEqual(w.game('alpha')['collections'], ['Couch'])
-        self.assertIn('col:Couch', w.chips)
         w.go(w.LIBRARY)
-        w._set_chip('col:Couch')
+        self.facet('yours', 'col:Couch').click()
         self.assertEqual([g['slug'] for g in w._shown_games], ['alpha'])
         w.on_game_action('col:Couch', w.game('gamma'))
         self.assertEqual(sorted(g['slug'] for g in w._shown_games), ['alpha', 'gamma'])
         w._rename_collection('Couch', 'Sofa')
-        self.assertEqual(w._chip, 'col:Sofa')
-        self.assertTrue(w.chips['col:Sofa'].isChecked())
-        self.assertNotIn('col:Couch', w.chips)
+        self.assertEqual(w._facets, {'yours': ['col:Sofa']})
+        self.assertTrue(self.facet('yours', 'col:Sofa').isChecked())
+        self.assertIsNone(self.facet('yours', 'col:Couch'))
         w._delete_collection('Sofa')
-        self.assertEqual(w._chip, 'all')                       # its chip is gone
+        self.assertEqual(w._facets, {})                        # its value is gone
         self.assertEqual(w.game('alpha')['collections'], [])
         self.assertEqual(nx.COLLECTION_NAMES, [])
 
-    def test_store_chips(self):
+    def facet(self, group, value):
+        """The value's chip in the Library's Filter panel, counted afresh."""
+        self.win.go(self.win.LIBRARY)
+        self.win._feed_filter()
+        return self.win.facet_panel.chip(group, value)
+
+    def test_store_values(self):
         w = self.win
-        self.assertTrue(w.chips['epic'].isHidden())            # no Epic games yet
+        self.assertIsNone(self.facet('store', 'epic'))         # no Epic games yet
         epic = {'slug': 'epic-Kiwi', 'display_name': 'Kiwi', 'source': 'epic',
                 'installed': True, 'launcher': 'com.epicgames.launcher://apps/x'}
         dup = {'slug': 'epic-Beta', 'display_name': 'Beta', 'source': 'epic', 'installed': True}
         w._on_library({'games': fake_games() + [epic, dup], 'disks': []}, '')
-        self.assertFalse(w.chips['epic'].isHidden())
         w.go(w.LIBRARY)
-        w._set_chip('epic')
+        self.facet('store', 'epic').click()
         # Beta is on Steam too: one tile, the Steam one.
         self.assertEqual([g['slug'] for g in w._shown_games], ['epic-Kiwi'])
         self.assertEqual(w.game('epic-Beta')['dup_of'], 'steam-1')
         self.assertEqual(w.game('steam-1')['dup_also'], ['epic'])
         w._on_library({'games': fake_games(), 'disks': []}, '')
-        self.assertFalse(w.chips['epic'].isHidden())           # still the chip in use
-        w._set_chip('all')
-        self.assertTrue(w.chips['epic'].isHidden())
+        self.assertIsNotNone(self.facet('store', 'epic'))      # still in use
+        w.set_filter({})
+        self.assertIsNone(self.facet('store', 'epic'))
 
     def test_gog_sign_out_reloads_the_library(self):
         w = self.win
@@ -783,31 +787,16 @@ class Window(unittest.TestCase):
                     "Adopted 1 Epic game from Epic Games Launcher; Epic Games Launcher keeps "
                     "its files and updates"))
 
-    def test_gog_chip_hidden_until_a_gog_game(self):
+    def test_gog_value_only_with_a_gog_game(self):
         w = self.win
-        self.assertTrue(w.chips['gog'].isHidden())
+        self.assertIsNone(self.facet('store', 'gog'))
         gog = {'slug': 'gog-1000001', 'display_name': 'Sample Lantern', 'source': 'gog',
                'installed': True, 'exe': '/games/lantern/Lantern.exe'}
         w._on_library({'games': fake_games() + [gog], 'disks': []}, '')
-        self.assertFalse(w.chips['gog'].isHidden())
         w.go(w.LIBRARY)
-        w._set_chip('gog')
+        self.facet('store', 'gog').click()
         self.assertEqual([g['slug'] for g in w._shown_games], ['gog-1000001'])
-        w._set_chip('all')
-
-    def test_no_heroic_chip_without_the_feature(self):
-        from nexus import features
-        with mock.patch.object(features, 'FEATURES', frozenset()):
-            w = nx.MainWindow()
-        self.addCleanup(drop, w)
-        self.assertNotIn('heroic', w.chips)
-        self.assertEqual(w.filter.findData('no-heroic'), -1)
-        self.assertLessEqual({'nexus', 'steam', 'epic'}, set(w.chips))
-        with mock.patch.object(features, 'FEATURES', features.ALL):
-            w = nx.MainWindow()
-        self.addCleanup(drop, w)
-        self.assertIn('heroic', w.chips)                       # Linux keeps it
-        self.assertGreaterEqual(w.filter.findData('no-heroic'), 0)
+        w.set_filter({})
 
     def test_surprise_opens_a_game_page(self):
         w = self.win
@@ -3815,19 +3804,18 @@ class Window(unittest.TestCase):
         w.settings._set_compact(False)              # the rail gives the names back
         self.assertEqual(nav.text(), "Accounts and keys")
         w._create_collection('Fast & Loud', 'alpha')
-        self.assertEqual(w.chips['col:Fast & Loud'].text(), "Fast && Loud")
+        self.assertEqual(self.facet('yours', 'col:Fast & Loud').text(), "Fast && Loud  1")
         w.prefs.collections = {}
         w._collections_changed()
 
     def test_filter_popover_fits_when_narrow(self):
-        """w-117: the chips and Installed / Not installed / Everything live
-        in the Filter popover, which stays inside a narrow window (a 1366x768
-        laptop at 150 %, the game panel open) and keeps the switch whole."""
+        """The Filter panel stays inside a narrow window (a 1366x768 laptop at
+        150 %, the game panel open), and the header keeps Installed /
+        Everything whole."""
         w = self.win
         w.go(w.LIBRARY)
         w.prefs.show_owned = True
         w.own_seg.setVisible(True)
-        w._own_head.setVisible(True)
         w._tile_activated(w._games[0])                  # the panel takes its share
         for width in (1900, 760):
             w.resize(width, 600)
@@ -3841,6 +3829,24 @@ class Window(unittest.TestCase):
             self.assertGreaterEqual(w.own_seg.width(), w.own_seg.sizeHint().width(), width)
             w.btn_filter.click()                       # the button closes it again
             self.assertFalse(pop.isVisible())
+        # What had no room is in ⋮ instead; nothing left is squashed.
+        bar = w._lib_bar
+        for i in range(bar.row.count()):
+            x = bar.row.itemAt(i).widget()
+            if x is not None and not x.isHidden() and x is not w.btn_lib_menu:
+                self.assertGreaterEqual(x.width(), x.minimumSizeHint().width(), x)
+        w.set_view('grid', save=False)
+        w.input.mode = 'pad'
+        got = []
+        with mock.patch.object(w.sheet, 'choose', lambda title, items, *a, **k:
+                               got.append([t for t, *_ in items])):
+            w._library_menu()
+        w.input.mode = 'mouse'
+        self.assertEqual(any(t.startswith("Sort: ") for t in got[0]), w.sort.isHidden())
+        self.assertTrue(w.sort.isHidden())
+        w.resize(1900, 850)
+        QApplication.processEvents()
+        self.assertFalse(w.sort.isHidden())
 
     def test_launch_state_and_handoff(self):
         from unittest import mock
@@ -7192,9 +7198,9 @@ class Window(unittest.TestCase):
         w.go(w.LIBRARY)
         w._set_owned_view('installed')
         self.assertNotIn('steam-30', w.views.currentWidget().tiles)
-        w._set_owned_view('owned')
+        w._set_owned_view('all')
         self.assertIs(w.views.currentWidget(), w.library)        # a grid, not shelves
-        self.assertEqual(set(w.library.tiles), {'steam-30'})
+        self.assertIn('steam-30', w.library.tiles)
         self.assertEqual(nx.play_label(g), "Install")
         keys = [a.key for a in nx.game_actions(g)]
         self.assertNotIn('open-folder', keys)

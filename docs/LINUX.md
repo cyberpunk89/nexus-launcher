@@ -268,17 +268,19 @@ window (or at a big Size) the page tabs fold into **More** first, then the label
 - **Library** — your Steam, Heroic and repack games together, as **Browse** (rows by
   category) or **All games** (every game as a **Grid** with a tile-size slider and an A–Z
   jump strip while sorted by name, or a dense **List**). One header row: the count and what
-  the filter shows as soft tags, then **Filter** (status, the store chips
-  All · Repacks · Steam · Heroic · ★, your collections, Installed / Not installed /
-  Everything — View on a controller), sort, the view switch and ⋮ (Pick for me, New shelf,
-  hidden rows, Refresh). Typing in the top-bar search jumps here. Rows page sideways with
+  the filter shows as soft tags, then **Installed / Everything**, sort, **Filter** (View on a
+  controller), the view switch and ⋮ (Pick for me, New shelf, hidden rows, Refresh). Filter
+  opens a panel of everything your games have, each value with a live count: played,
+  progress, store, mode, genre, length, release decade, score, ProtonDB rating, your
+  collections, and hidden games or copies in other stores. Pick several in a group for any
+  of them; every group has to match. Typing in the top-bar search jumps here. Rows page sideways with
   ‹ › buttons instead of scrollbars.
   - **Collections** — your own groups of games (*Couch co-op*, *Short sessions*…). Add a
     game from its ⋮ menu (*Collections ▸*, or the controller sheet) — *New collection…*
     names one (with a controller, on the on-screen keyboard). Each collection gets a chip
     in Filter; right-click it (or X on a pad) to rename, pin as a Library tab or delete it. Theatre shows a row per
     collection. Kept in `~/.config/nexus/library.json`.
-  - **Installed · Not installed · Everything** — the rest of your library too: Steam games
+  - **Installed · Everything** — the rest of your library too: Steam games
     you own (from [Game-db](#game-db-integration)'s cached library — Steam keeps no readable
     ownership list), your Epic / GOG / Amazon games (from Heroic's store caches) and the GOG and
     Epic games you own when you [sign in to GOG](#gog-optional-no-heroic-needed) or

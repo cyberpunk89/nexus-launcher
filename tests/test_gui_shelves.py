@@ -54,7 +54,6 @@ class UserShelves(unittest.TestCase):
         idx = facts_for('play0', 'play1', 'new0')
         idx['games']['new0']['genres'] = ['Racing']
         w._facts_idx = idx
-        w._smart_sig = None
         w._home_sig = None
         w._on_library({'games': games(), 'disks': []}, '')
         w.go(w.LIBRARY)
@@ -77,11 +76,6 @@ class UserShelves(unittest.TestCase):
     def rows(self):
         """Your shelves' rows on Browse, in order."""
         return [r.title for r in self.win.home.group_rows() if r.key.startswith('user:')]
-
-    def filter_keys(self):
-        f = self.win.filter
-        return [f.itemData(i) for i in range(f.count())
-                if str(f.itemData(i) or '').startswith('user:')]
 
     def form(self) -> 'ShelfForm':
         """The open shelf modal's body (a closed one's waits for deleteLater)."""
@@ -147,7 +141,7 @@ class UserShelves(unittest.TestCase):
         self.assertEqual(f.count.text(), "2 games match")
         self.assertEqual(sorted(f._strip_slugs), ['play0', 'play1'])
         self.assertFalse(f.match_row.isHidden())
-        self.assertEqual(w.filter.currentData(), 'all')
+        self.assertEqual((w._facets, w._lens), ({}, None))
         self.assertEqual(self.on_disk(), before)
         self.assertEqual(w.prefs.smart_shelves, [])
         # Create shelf: one write, the row on Browse.
@@ -160,7 +154,7 @@ class UserShelves(unittest.TestCase):
         self.assertEqual(data[0]['name'], "Steam games")
         self.assertEqual(data[0]['rules'][1], {'field': 'genre', 'op': 'is', 'value': 'RPG'})
         self.assertEqual(self.rows()[0], "Steam games")
-        self.assertIn(f"user:{data[0]['id']}", self.filter_keys())
+        self.assertEqual(w._smart_label(f"user:{data[0]['id']}"), "Steam games")
         self.assertIs(w.views.currentWidget(), w.home)
 
     def test_cancel_new_shelf_creates_nothing(self):
@@ -317,8 +311,8 @@ class UserShelves(unittest.TestCase):
         self.form().name.setText("Renamed")
         w.modal.primary.click()
         self.assertEqual(self.rows()[0], "Renamed")
-        i = w.filter.findData(f"user:{s['id']}")
-        self.assertEqual(w.filter.itemText(i).strip(), "Renamed")
+        w._show_filter(f"user:{s['id']}")
+        self.assertEqual(w.filter_tag.text(), "Installed · Renamed")
 
     def test_empty_shelf_still_shows_saying_so(self):
         self.make("Nothing", ('store', 'is', 'steam'), ('store', 'is', 'nexus'))
@@ -349,14 +343,17 @@ class UserShelves(unittest.TestCase):
         # Hide: off the Shelves view, still a filter.
         w._hide_smart(key)
         self.assertNotIn("Mine", self.rows())
-        self.assertIn(key, self.filter_keys())
+        w._show_filter(key)
+        self.assertEqual(w._lens, key)
+        w._clear_filter()
         self.assertEqual(self.divider().btn_hidden.text(), "1 hidden")
         w._unhide_smart(key)
         self.assertIn("Mine", self.rows())
         # Remove: gone everywhere, kept in the file, Undo brings it back.
+        w._show_filter(key)
         w._remove_shelf(s['id'])
         self.assertNotIn("Mine", self.rows())
-        self.assertNotIn(key, self.filter_keys())
+        self.assertIsNone(w._lens)                      # what was on screen lets go of it
         self.assertTrue(self.saved()['smart_shelves'][0]['removed'])
         self.assertEqual(self.divider().btn_hidden.text(), "1 hidden")
         w._restore_shelf(s['id'])
@@ -391,7 +388,7 @@ class UserShelves(unittest.TestCase):
         self.form().rows[0].value.setCurrentIndex(self.form().rows[0].value.findData('nexus'))
         w.modal.primary.click()
         # Still that filter: the grid now shows what the edited rules match.
-        self.assertEqual(w.filter.currentData(), f"user:{s['id']}")
+        self.assertEqual(w._lens, f"user:{s['id']}")
         self.assertEqual(sorted(g['slug'] for g in w._shown_games), ['new0', 'new1', 'new2'])
 
     def test_friends_rule_row_is_read_only(self):

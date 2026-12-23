@@ -1415,6 +1415,54 @@ class EmptyState(QFrame):
                                 f' color: {P.get(role, P["muted"])};')
 
 
+class StowRow(QWidget):
+    """A row that puts away what it can spare when it gets narrow, instead of
+    squeezing everything: `gives` names the widgets, first to go first. Say
+    whether one of those is wanted with `want()`, not setVisible(); ask
+    `stowed()` to offer it somewhere else (a menu) meanwhile."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.row = QHBoxLayout(self)
+        self.gives: list[QWidget] = []
+        self._unwanted: set[QWidget] = set()
+
+    def want(self, w: QWidget, on: bool):
+        (self._unwanted.discard if on else self._unwanted.add)(w)
+        self._fit()
+
+    def stowed(self, w: QWidget) -> bool:
+        return w in self.gives and w not in self._unwanted and w.isHidden()
+
+    def _fit(self):
+        m, items = self.row.contentsMargins(), []
+        for i in range(self.row.count()):
+            w = self.row.itemAt(i).widget()
+            if w is not None and (w not in self._unwanted if w in self.gives else not w.isHidden()):
+                items.append(w)
+        gap = self.row.spacing()
+        need = {w: max(w.sizeHint().width(), w.minimumWidth()) + gap for w in items}
+        over = m.left() + m.right() + sum(need.values()) - self.width()
+        gone = set()
+        for w in self.gives:
+            if over <= 0:
+                break
+            if w in need:
+                gone.add(w)
+                over -= need[w]
+        for w in self.gives:
+            w.setVisible(w in need and w not in gone)
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self._fit()
+
+    def event(self, ev):
+        if ev.type() == QEvent.Type.LayoutRequest and self.isVisible():
+            self._fit()                          # a label or a neighbour changed
+        return super().event(ev)
+
+
 class SegmentedControl(QWidget):
     """One-of-N switch with a painted track and a thumb that slides to the
     current item. The items are real (transparent) buttons on top, so focus,

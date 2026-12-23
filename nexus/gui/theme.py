@@ -882,6 +882,8 @@ def build_stylesheet(scale: float = 1.0) -> str:
     QPushButton#Chip:hover { color: $text; border-color: $overlay; }
     QPushButton#Chip:checked { background: $accent_22; color: $accent; border-color: $accent_35; }
     QPushButton#Chip[auto="true"] { border-style: dashed; }
+    QPushButton#Chip[empty="true"] { background: transparent; color: $muted; }
+    #FacetBody { background: transparent; }
     /* Segmented control: the track and sliding thumb are painted; the items
        are transparent buttons on top so focus and tooltips still work. */
     QToolButton#SegItem, QPushButton#SegItem {

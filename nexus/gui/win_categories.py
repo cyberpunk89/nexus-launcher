@@ -1,20 +1,15 @@
 """The Library's category pages, page tabs, filters, smart rows and the shelves
 you make, on the window (nexus/categories.py, nexus/smart.py)."""
 
-from PyQt6.QtCore import QPoint, Qt, QTimer
+from PyQt6.QtCore import QPoint, QTimer
 from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import QMenu
 
-from nexus import categories, facts, smart
+from nexus import categories, facets, facts, smart
 from nexus.facts import NEXUS_GENRES
 
 from .common import alive
 from .theme import EVENT, G
-
-
-# The status filter's "Play together…" entry (w-83): picking it opens the
-# picker and the filter stays where it was.
-PICK_FRIENDS = '__play_together__'
 
 
 class CategoriesMixin:
@@ -48,7 +43,6 @@ class CategoriesMixin:
         self._cat_key = key
         self.filter_pop.close_popover(restore=False)
         self._lib_bar.hide()
-        self._lib_chips.hide()
         self.letters.hide()
         self.views.setCurrentWidget(self.cathub if hub else self.catpage)
         self._refresh_category(sort)
@@ -65,7 +59,6 @@ class CategoriesMixin:
             self._push_place(self._place())
         self._cat_key = None
         self._lib_bar.show()
-        self._lib_chips.show()
         self.views.setCurrentWidget(self.view)
         self.apply_filter()                     # the tabs follow (_sync_cat_tabs)
         place, self._browse_place = self._browse_place, None
@@ -238,60 +231,47 @@ class CategoriesMixin:
             self._sync_cat_tabs()               # it couldn't open: the tab goes back
 
     # ---- the header's Filter and ⋮ (w-117) ----
-    OWN_WORDS = {'installed': "Installed", 'owned': "Not installed", 'all': "Everything"}
-
-    def _filter_parts(self) -> tuple[str, str, str]:
-        """(shown, store or collection, status) in words; the defaults are
-        "Installed", "every store" and ''."""
-        own = self.prefs.owned_view if self.prefs.show_owned else 'installed'
-        chip = getattr(self, '_chip', 'all')
-        if chip == 'all' or chip not in self.chips:
-            where = "every store"
-        elif chip.startswith('col:'):
-            where = chip[len('col:'):]
-        else:
-            where = self.chips[chip].text().replace('★', '').strip()
-        status = self.filter.currentData()
-        what = self.filter.currentText() if status not in (None, 'all') else ''
-        return self.OWN_WORDS.get(own, "Installed"), where, what
+    TAG_WORDS = 3                                # values the header's tag names, then "+N"
 
     def _sync_filter_text(self):
-        """The soft tag says the whole filter; the button only what is
-        changed from the defaults ("Filter" when nothing is)."""
-        own, where, what = self._filter_parts()
-        self.filter_tag.setText(amp(" · ".join(p for p in (own, where, what) if p)))
-        changed = [p for p, d in ((own, "Installed"), (where, "every store"), (what, ''))
-                   if p != d]
-        text = " · ".join(changed) if changed else "Filter"
-        short = text if len(text) <= 32 else text[:31].rstrip() + "…"
-        self.btn_filter.setText(amp(short))
-        self.btn_filter.setToolTip("Filter: " + " · ".join(p for p in (own, where, what) if p)
-                                   + "  (View on a controller)")
-        self.btn_filter.setProperty('active', bool(changed))
+        """The soft tag says the scope and what is filtered; the button how
+        many values are on."""
+        own = OWN_WORDS[self._scope()]
+        on = ([self._smart_label(self._lens)] if self._lens else []) + facets.words(self._facets)
+        shown = on[:self.TAG_WORDS] + ([f"+{len(on) - self.TAG_WORDS}"]
+                                       if len(on) > self.TAG_WORDS else [])
+        self.filter_tag.setText(amp(" · ".join([own, *(shown or ["every store"])])))
+        self.btn_filter.setText(f"Filter · {len(on)}" if on else "Filter")
+        self.btn_filter.setToolTip(" · ".join(["Filter", *on]) + "  (View on a controller)")
+        self.btn_filter.setProperty('active', bool(on))
         self.btn_filter.style().unpolish(self.btn_filter)
         self.btn_filter.style().polish(self.btn_filter)
 
     def _toggle_filter(self):
         if self._category_open() or self.current() != self.LIBRARY:
             return
+        if not self.filter_pop.isVisible():
+            self.facet_panel.reopen()
+            self._feed_filter()
         self.filter_pop.toggle(self.btn_filter)
         self._update_hints()
 
     def _filter_closed(self):
         self._update_hints()
 
-    def _reset_filters(self):
-        """The popover's "Show everything again": Any status, All, Installed."""
-        if self.filter.currentData() != 'all':
-            self.filter.setCurrentIndex(0)
-        if self.prefs.show_owned and self.prefs.owned_view != 'installed':
-            self._set_owned_view('installed')
-        if self._chip != 'all':
-            self._set_chip('all')
-
     def _library_menu(self):
-        """⋮: Pick for me, New shelf, the hidden rows, Refresh."""
+        """⋮: Pick for me, New shelf, the hidden rows, Refresh; the sort and
+        the view while a narrow header has no room for them."""
         items = [("Pick for me", G['dice'], lambda: self.surprise(self._shown_games))]
+        if self._lib_bar.stowed(self.sort):
+            items.append((f"Sort: {self.sort.currentText()}…", G['tune'], lambda: self._choose(
+                "Sort", [(self.sort.itemText(i),
+                          G['check'] if i == self.sort.currentIndex() else G['tune'],
+                          lambda i=i: self.sort.setCurrentIndex(i))
+                         for i in range(self.sort.count())], '', QPoint())))
+        if self._lib_bar.stowed(self.view_seg):
+            items += [(tip, glyph, lambda key=key: self.set_view(key))
+                      for key, glyph, tip in VIEWS if key != self._view]
         if self._view == 'home':
             head = self.home.head
             if head is not None and not head.btn_new.isHidden():
@@ -364,7 +344,7 @@ class CategoriesMixin:
         """A game page's genre or Co-op chip: that category's page (in
         Theatre, as before, the filter)."""
         if not self.open_category(key):
-            self._show_filter(key, from_page=True)
+            self._show_filter(key)
 
     def _play_lead(self, g: dict):
         """Continue <game>: play it, or its page when it can't start now."""
@@ -414,7 +394,7 @@ class CategoriesMixin:
     def _palette_groups(self) -> list:
         """The hub's groups for Ctrl+K (w-189), kept until the library list,
         the facts file, the collections (names, looks or who's in them), the
-        shelves, the friends or the Installed / Not installed switch change:
+        shelves, the friends or the Installed / Everything switch change:
         at 3,000 games they take ~100 ms."""
         sig = (self._facts_stamp, self._prefs_view(), self.prefs.show_owned,
                self.prefs.owned_view, getattr(self, '_collections_stamp', 0),
@@ -532,56 +512,11 @@ class CategoriesMixin:
         cat = self._any_category(key)
         return cat.tip if cat is not None else smart.tip(key)
 
-    def _rebuild_smart_filter(self, want: str | None = None):
-        """The status filter's Smart group: a separator, a "Smart" header,
-        then every rule that matches a game and the top genres (hidden
-        shelves too). A key in use that isn't among them (a genre chosen on
-        a game page) gets a temporary entry. Rebuilt only when that list
-        changes, without touching the current choice (or choosing `want`)."""
-        cur = want or self.filter.currentData()
-        if not want and self._smart_want and self._loaded:
-            cur, self._smart_want = self._smart_want, None
-        pool = [g for g in self._games if not g.get('hidden') and not g.get('dup_of')]
-        keys = [smart.USER + s['id'] for s in self.prefs.user_shelves()] + \
-            smart.filter_keys(pool, self._smart_facts(), linux=has('proton'))
-        if self._smart_temp and self._smart_temp != cur:
-            self._smart_temp = None
-        if cur and cur.startswith(('smart:', 'genre:', smart.FRIENDS_KEY)) and cur not in keys:
-            self._smart_temp = cur
-        if self._smart_temp:
-            keys.append(self._smart_temp)
-        # "Play together…" (w-83): only with a public friend to pick.
-        pick = bool(FRIENDS.public_ids())                # Steam friends (w-84)
-        sig = (tuple((k, self._smart_label(k)) for k in keys), cur, pick)
-        if sig == self._smart_sig:
-            return
-        self._smart_sig = sig
-        box = self.filter
-        box.blockSignals(True)
-        while box.count() > self._smart_from:
-            box.removeItem(box.count() - 1)
-        if keys or pick:
-            box.insertSeparator(box.count())
-            box.addItem("Smart")
-            box.model().item(box.count() - 1).setEnabled(False)
-            for key in keys:
-                box.addItem(f"  {self._smart_label(key)}", key)
-                box.setItemData(box.count() - 1, self._smart_tip(key),
-                                Qt.ItemDataRole.ToolTipRole)
-            if pick:
-                box.addItem("  Play together…", PICK_FRIENDS)
-                box.setItemData(box.count() - 1, "Pick friends to see the games you all own",
-                                Qt.ItemDataRole.ToolTipRole)
-        i = box.findData(cur)
-        box.setCurrentIndex(i if i >= 0 else 0)
-        box.blockSignals(False)
-        self.btn_clear_filter.setVisible(box.currentData() != 'all')
-
-    def _show_filter(self, key: str, from_page: bool = False):
-        """Show the Library filtered by a smart key: a smart shelf's "See
-        all", or a game page's genre / Co-op chip (`from_page`, which also
-        drops the source chip so the whole library is searched). The grid
-        shows because a filter is on; ✕ or "Any status" goes back."""
+    def _show_filter(self, key: str):
+        """Show the Library filtered by a smart key: a "See all" or a game
+        page's chip with no page of its own, Play together. As the panel's
+        own value when one says the same, else laid over it. The grid shows
+        because a filter is on; ✕ goes back."""
         if not isinstance(key, str) or not key.startswith(smart.KEY_PREFIXES):
             return
         if self.current() != self.LIBRARY:
@@ -589,51 +524,26 @@ class CategoriesMixin:
         if self._category_open():
             self.close_category()                     # the plain grid, filtered
         self.search.clear()
-        if from_page and self._chip != 'all':
-            self._chip = 'all'
-            for k, c in self.chips.items():
-                c.setChecked(k == 'all')
-            self._store_chips()
-        self._smart_want = None
-        if self.filter.findData(key) < 0:
-            self._rebuild_smart_filter(want=key)      # a temporary entry, chosen
-        i = self.filter.findData(key)
-        if i >= 0 and i != self.filter.currentIndex():
-            self.filter.setCurrentIndex(i)            # apply_filter and save
-        else:
-            self._save_library_state()
-            self.apply_filter()
+        state = facets.of_key(key)
+        self.set_filter(state, None if state else key)
 
     def _clear_filter(self):
-        """✕ next to the filter: back to "Any status" (Shelves come back in
-        the Shelves view)."""
-        self._smart_want = None
-        self.filter.setCurrentIndex(0)
+        """✕ by the Filter button, and the panel's Show everything again."""
+        self.set_filter({})
 
     # ---- Play together (w-83, friends.PlayTogetherForm) ----
-    def _filter_changed(self, *_):
-        """The status filter moved. "Play together…" is an action, not a
-        filter: the combo goes back to what it showed (quietly) and the
-        picker opens once the popup has closed."""
-        if self.filter.currentData() == PICK_FRIENDS:
-            box = self.filter
-            i = box.findData(self._filter_last)
-            box.blockSignals(True)
-            box.setCurrentIndex(i if i >= 0 else 0)
-            box.blockSignals(False)
-            QTimer.singleShot(0, self._play_together)
-            return
-        self._filter_last = self.filter.currentData() or 'all'
-        self.apply_filter()
+    def _together_from_panel(self):
+        self.filter_pop.close_popover()
+        self._play_together(self._lens)
 
     def _edit_current_filter(self):
         """The pencil by the filter: your shelf's rules, or Play together
         on the friends it is showing."""
-        status = str(self.filter.currentData() or '')
-        if smart.is_user(status):
-            self._edit_shelf(status[len(smart.USER):])
-        elif status.startswith(smart.FRIENDS_KEY):
-            self._play_together(status)
+        lens = self._lens or ''
+        if smart.is_user(lens):
+            self._edit_shelf(lens[len(smart.USER):])
+        elif lens.startswith(smart.FRIENDS_KEY):
+            self._play_together(lens)
 
     def _play_together(self, key: str | None = None, theatre: bool = False):
         """The Play together modal: pick friends, see how many games you all
@@ -678,7 +588,7 @@ class CategoriesMixin:
         if theatre:
             self.theatre.use_show(key)
             return
-        self._show_filter(key, from_page=True)        # the whole library: the count's pool
+        self._show_filter(key)        # the whole library: the count's pool
 
     def _save_together(self, draft: dict):
         """Save as shelf: a shelf of yours with one friends rule."""
@@ -839,7 +749,6 @@ class CategoriesMixin:
         if shelf is None:
             return
         key = smart.USER + shelf['id']
-        self._smart_sig = None
         self.apply_filter()
         self.dash_update('smart')
         # Its row on Browse, scrolled into sight (the focus goes there too).
@@ -858,8 +767,8 @@ class CategoriesMixin:
         if shelf is None:
             return
         self.prefs.set_shelf_removed(sid, True)
-        if self.filter.currentData() == smart.USER + sid:
-            self._clear_filter()
+        if self._lens == smart.USER + sid:
+            self._lens = None
         self.apply_filter()
         self.dash_update('smart')
         self.toast(f"Removed “{smart.title_of(shelf)}”. Your games stay.", 'info',
@@ -883,3 +792,4 @@ from .letters import first_by_letter  # noqa: E402
 from .library import KeepPlace  # noqa: E402
 from .shelfedit import ShelfForm  # noqa: E402
 from .widgets import amp  # noqa: E402
+from .win_library import OWN_WORDS, VIEWS  # noqa: E402

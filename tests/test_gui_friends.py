@@ -574,28 +574,28 @@ class LibraryFriends(unittest.TestCase):
     def shown(self):
         return sorted(g['slug'] for g in self.win._shown_games)
 
+    def chip(self):
+        self.win._feed_filter()
+        return self.win.facet_panel.chip('yours', 'friends')
+
     def test_chip_hidden_until_friends_own_something_then_filters(self):
         w = self.win
-        chip = w.chips['friends']
-        self.assertTrue(chip.isHidden())
+        self.assertIsNone(self.chip())
         FRIENDS.set_answer(answer([friend(1, "Ana", visible=False)]))   # nothing to filter
-        self.assertTrue(chip.isHidden())
+        self.assertIsNone(self.chip())
         FRIENDS.set_answer(answer(crowd()))
-        self.assertFalse(chip.isHidden())
         self.assertEqual(w.game('steam-10')['friends'][0], sid(0))
         self.assertNotIn('friends', w.game('steam-30'))
-        chip.click()
-        self.assertEqual(w._chip, 'friends')
+        self.chip().click()
+        self.assertEqual(w._facets, {'yours': ['friends']})
         self.assertEqual(self.shown(), ['steam-10'])              # Installed
-        w._set_owned_view('owned')
-        self.assertEqual(self.shown(), ['steam-20'])              # Not installed
         w._set_owned_view('all')
         self.assertEqual(self.shown(), ['steam-10', 'steam-20'])  # Everything
         FRIENDS.set_answer(answer(crowd(), {'kind': 'no-key', 'message': 'x'}))
         self.assertEqual(self.shown(), [])
-        self.assertFalse(chip.isHidden())                          # in use: stays reachable
+        self.assertIsNotNone(self.chip())                          # in use: stays reachable
         w._friends_done(answer(crowd(), {'kind': 'no-key', 'message': 'x'}), '')
-        self.assertEqual(w._chip, 'all')                           # unusable: back to All
+        self.assertEqual(w._facets, {})                            # unusable: gone
 
     def test_badge_only_under_the_filter_and_a_tooltip_always(self):
         w = self.win
@@ -612,12 +612,12 @@ class LibraryFriends(unittest.TestCase):
             t._hover = 0.0
             return t.grab().toImage().pixelColor(int(x), int(y)).name()
         bare = px(tile)
-        w._set_chip('friends')
+        w.set_filter({'yours': ['friends']})
         QApplication.processEvents()
         tile = w.library.tile_for('steam-10')
         self.assertTrue(tile.friends_badge)
         self.assertNotEqual(px(tile), bare)                        # an avatar there now
-        w._set_chip('all')
+        w.set_filter({})
         QApplication.processEvents()
         tile = w.library.tile_for('steam-10')
         self.assertFalse(tile.friends_badge)
@@ -625,12 +625,12 @@ class LibraryFriends(unittest.TestCase):
 
     def test_restored_chip_falls_back_when_friends_are_off(self):
         w = self.win
-        w._set_chip('friends')
-        self.assertFalse(w.chips['friends'].isHidden())            # in use
+        w.set_filter({'yours': ['friends'], 'store': ['steam']})
+        self.assertIsNotNone(self.chip())                          # in use
         w.config['friends_enabled'] = False
         w._load_friends()
-        self.assertEqual(w._chip, 'all')
-        self.assertTrue(w.chips['friends'].isHidden())
+        self.assertEqual(w._facets, {'store': ['steam']})          # the rest stays
+        self.assertIsNone(self.chip())
 
     def test_list_column_hidden_without_data(self):
         w = self.win
@@ -1263,9 +1263,10 @@ class _Together(_FriendsWindow):
     def row(self, form, name):
         return next(r for r in form.rows if r.name == name)
 
-    def pick_index(self):
-        from nexus.gui.win_categories import PICK_FRIENDS
-        return self.win.filter.findData(PICK_FRIENDS)
+    def offers(self):
+        """The Filter panel's Play together… button is there."""
+        self.win._feed_filter()
+        return not self.win.btn_together.isHidden()
 
 
 class PlayTogether(_Together):
@@ -1328,26 +1329,23 @@ class PlayTogether(_Together):
         self.assertEqual(len([r for r in f.rows if not r.isHidden()]), 13)
         w.modal.cancel()
 
-    def test_entry_opens_picker_and_combo_reverts(self):
+    def test_the_panels_button_opens_the_picker(self):
         w = self.win
         w.go(w.LIBRARY)
         QApplication.processEvents()
-        i = self.pick_index()
-        self.assertGreater(i, 0)
-        self.assertEqual(w.filter.itemText(i).strip(), "Play together…")
-        w.filter.setCurrentIndex(i)
-        self.assertEqual(w.filter.currentData(), 'all')              # back at once
-        self.assertNotEqual(w.prefs.library_state.get('status'), w.filter.itemData(i))
-        self.assertFalse(w.modal.isVisible())
-        QApplication.processEvents()                                 # opens after the popup
+        self.assertTrue(self.offers())
+        w.btn_filter.click()
+        w.btn_together.click()
+        self.assertFalse(w._filter_open())
+        self.assertEqual((w._facets, w._lens), ({}, None))
         self.assertTrue(w.modal.isVisible())
         self.form()
         w.modal.cancel()
-        # Nobody public: no entry
+        # Nobody public: no button
         self.reply = answer([friend(5, "Fay", visible=False)])
         w._reload_friends()
         w.apply_filter()
-        self.assertEqual(self.pick_index(), -1)
+        self.assertFalse(self.offers())
 
     def test_gamedb_only_people_offer_no_picker(self):
         w = self.win
@@ -1356,7 +1354,7 @@ class PlayTogether(_Together):
         w._reload_friends()
         w.apply_filter()
         QApplication.processEvents()
-        self.assertEqual(self.pick_index(), -1)
+        self.assertFalse(self.offers())
         w._play_together()
         self.assertFalse(w.modal.isVisible())
 
@@ -1364,7 +1362,7 @@ class PlayTogether(_Together):
         w = self.win
         w.go(w.LIBRARY)
         w.set_view('grid', save=False)
-        w._set_chip('steam')
+        w.set_filter({'store': ['steam']})
         w._play_together()
         f = self.form()
         for name in ("Ana", "Ben"):
@@ -1374,12 +1372,11 @@ class PlayTogether(_Together):
         w.modal.primary.click()
         QApplication.processEvents()
         self.assertFalse(w.modal.isVisible())
-        self.assertEqual(w.filter.currentData(), key)
-        self.assertEqual(w.filter.currentText().strip(), "Play together: Ana and Ben")
-        self.assertEqual(w._chip, 'all')                             # the whole library
+        self.assertEqual((w._facets, w._lens), ({}, key))            # the whole library
+        self.assertEqual(w.filter_tag.text(), "Installed · Play together: Ana and Ben")
         self.assertEqual(sorted(g['slug'] for g in w._shown_games), ['steam-10'])
         self.assertTrue(w.library.friends_badge)
-        self.assertEqual(w.prefs.library_state['status'], key)
+        self.assertNotIn(key, str(w.prefs.library_state))            # for now, not for good
         self.assertFalse(w.btn_edit_shelf.isHidden())
         self.assertEqual(w.btn_edit_shelf.toolTip(), "Change who you play with")
         w.btn_edit_shelf.click()
@@ -1421,19 +1418,18 @@ class PlayTogether(_Together):
         w.go(w.LIBRARY)
         key = f"friends:{sid(2)}"
         w._show_filter(key)
-        self.assertEqual(w.filter.currentData(), key)
+        self.assertEqual(w._lens, key)
         self.assertEqual(sorted(g['slug'] for g in w._shown_games), ['steam-10'])
         w.config['friends_enabled'] = False
         w._load_friends()
-        self.assertEqual(w.filter.currentData(), 'all')
-        self.assertEqual(self.pick_index(), -1)
+        self.assertIsNone(w._lens)
+        self.assertFalse(self.offers())
         w.config['friends_enabled'] = True
         w._reload_friends()
         w._show_filter(key)
-        self.assertEqual(w.filter.currentData(), key)
+        self.assertEqual(w._lens, key)
         w._friends_done(answer(together_crowd(), {'kind': 'no-key', 'message': 'x'}), '')
-        self.assertEqual(w.filter.currentData(), 'all')
-        self.assertNotEqual(w.prefs.library_state.get('status'), key)
+        self.assertIsNone(w._lens)
 
 
 class TheatreTogether(_Together):
@@ -1471,7 +1467,7 @@ class TheatreTogether(_Together):
         self.assertEqual(w.prefs.theatre_library['show'], f"friends:{sid(1)}:multi")
         self.assertEqual(sorted(g['slug'] for g in th._lib_games()), ['steam-10', 'steam-20'])
         self.assertIn("Play together", th.lib_chip.text())
-        self.assertEqual(w.filter.currentData(), 'all')      # the desktop filter is untouched
+        self.assertIsNone(w._lens)                           # the desktop filter is untouched
         # Again, then B cancels
         th._ask_together()
         QApplication.processEvents()

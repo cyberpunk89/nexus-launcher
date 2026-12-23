@@ -21,8 +21,7 @@ class FriendsMixin:
         when its copy is stale), kept 5 minutes; only with Show friends on."""
         if not self.config.get('friends_enabled'):
             FRIENDS.reset()
-            if self._chip == 'friends':
-                self._set_chip('all')
+            self._drop_facet('yours', 'friends')
             self._drop_together()
             self._sync_presence()
             return
@@ -50,26 +49,20 @@ class FriendsMixin:
         if not self._older_answer(data):
             FRIENDS.set_answer(data)          # None (it failed): the last answer stays
         if data is not None and not FRIENDS.usable():
-            if self._chip == 'friends':
-                self._set_chip('all')
+            self._drop_facet('yours', 'friends')
             self._drop_together()
         self._sync_presence()
 
     def _drop_together(self):
-        """Friends are off or unusable: a Play together filter (in use, or
-        restored and waiting) goes back to Any status."""
-        if str(self._smart_want or '').startswith(smart.FRIENDS_KEY):
-            self._smart_want = None
-            self._save_library_state()
-        if str(self.filter.currentData() or '').startswith(smart.FRIENDS_KEY):
-            self._clear_filter()
+        """Friends are off or unusable: a Play together filter goes."""
+        if str(self._lens or '').startswith(smart.FRIENDS_KEY):
+            self.set_filter(self._facets)
 
     def _friends_changed(self):
         """New friends data: who owns what, the chip, badges and tooltips,
         Home's Friends playing now and Theatre's row and drawer."""
         for g in getattr(self, '_games', None) or ():
             self._friends_of(g)
-        self._store_chips()
         self.apply_filter()
         for v in (self.library, self.home, getattr(self, 'homeview', None)):
             if v is not None:

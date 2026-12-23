@@ -76,7 +76,7 @@ class Popover(Overlay):
         need = lay.heightForWidth(w) if lay.hasHeightForWidth() else -1
         if need <= 0:
             need = self.card.sizeHint().height()
-        h = min(need, par.height() - 2 * SP['4'])
+        h = min(need + border, par.height() - 2 * SP['4'])
         a = self._anchor
         if a is not None and a.isVisible():
             tl = a.mapTo(par, QPoint(0, 0))

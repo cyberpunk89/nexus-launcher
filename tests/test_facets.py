@@ -222,6 +222,52 @@ class Rules(unittest.TestCase):
                           {'field': 'genre', 'op': 'is', 'value': 'RPG'}])
 
 
+class OldFilters(unittest.TestCase):
+    """What the Library filtered by before the panel (w-267)."""
+
+    def test_every_old_status_and_chip(self):
+        for old, want in {'update': {'show': ['update']}, 'options': {'show': ['options']},
+                          'hidden': {'show': ['hidden']}, 'all': {}, 'no-steam': {},
+                          'no-heroic': {}, 'steam': {'store': ['steam']},
+                          'nexus': {'store': ['nexus']}, 'heroic': {'store': ['heroic']},
+                          'epic': {'store': ['epic']}, 'gog': {'store': ['gog']},
+                          'favorite': {'yours': ['favorite']}, 'friends': {'yours': ['friends']},
+                          'col:Couch': {'yours': ['col:Couch']}, 'genre:RPG': {'genre': ['RPG']},
+                          'genre:Bogus': {}, 'smart:continue': {}, 'user:ab12': {},
+                          'friends:1:multi': {}, None: {}, 7: {}}.items():
+            self.assertEqual(facets.of_key(old), want, old)
+
+    def test_a_rule_with_a_value_is_the_same_games(self):
+        for key in facets._RULES:
+            games = facets.apply(GAMES, FACTS, {}, NOW)
+            self.assertEqual({g['slug'] for g in smart.games_for(key, games, FACTS, NOW)},
+                             set(shown(facets.of_key(key))), key)
+
+    def test_from_the_saved_state(self):
+        load = facets.from_library_state
+        self.assertEqual(load({'sort': 'most', 'status': 'hidden', 'chip': 'steam'}),
+                         {'show': ['hidden'], 'store': ['steam']})
+        self.assertEqual(load({'status': 'genre:RPG', 'chip': 'favorite'}),
+                         {'genre': ['RPG'], 'yours': ['favorite']})
+        self.assertEqual(load({'facets': {'mode': ['coop']}, 'status': 'hidden'}),
+                         {'mode': ['coop']})                     # moved over once
+        for bad in (None, [], {}, {'facets': 3}, {'status': 5, 'chip': []}):
+            self.assertEqual(load(bad), {})
+
+    def test_drop_and_words(self):
+        state = {'store': ['steam', 'gog'], 'played': ['week']}
+        self.assertEqual(facets.drop(state, 'store', 'steam'),
+                         {'played': ['week'], 'store': ['gog']})
+        self.assertEqual(facets.drop(state, 'genre', 'RPG'), facets.clean(state))
+        self.assertEqual(facets.words(state), ["Played this week", "Steam", "GOG"])
+
+    def test_your_collections_in_your_order_empty_ones_too(self):
+        got = facets.panel(GAMES, FACTS, {}, NOW, collections=['Weekend', 'Couch'])
+        yours = next(g for g in got['groups'] if g['key'] == 'yours')['values']
+        self.assertEqual([(v, n) for v, _t, n in yours if v.startswith('col:')],
+                         [('col:Weekend', 0), ('col:Couch', 1)])
+
+
 class Sections(unittest.TestCase):
     def sections(self, order, games=None):
         games = facets.apply(GAMES, FACTS, {}, NOW) if games is None else games

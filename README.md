@@ -50,8 +50,8 @@ they aren't. A [Game-db](#game-db) server works too, and both together show each
 - **A page for every studio:** the games a studio made or published, your hours and its
   years, other studios you play, and the spellings Nexus merged into one name.
 - **One slim top bar:** the page you're on shows its name and the others an icon, the
-  current page's tabs sit beside them, and one Filter button holds status, stores and
-  Installed / Not installed / Everything.
+  current page's tabs sit beside them, and one Filter button opens every value your
+  games have (genre, mode, length, store and more), each with a live count.
 - **Artwork that looks right:** covers, banners, heroes and logos from SteamGridDB, filled in
   quietly in the background. Pick another image for any game, Steam games included.
 - **Steam friends (optional):** with your own Steam Web API key, a game's page shows which
@@ -59,7 +59,7 @@ they aren't. A [Game-db](#game-db) server works too, and both together show each
   Home's *Friends playing now* shows the games your friends are in right now (click one you
   own to open it, one you don't for its Steam page), and Theatre has the same row, a Friends
   section on each game page and *Friends own* under Sort & filter. *Play together…* (in the
-  Library's status filter and Theatre's Sort & filter) picks friends and shows the games you
+  Library's Filter panel and Theatre's Sort & filter) picks friends and shows the games you
   all own, multiplayer ones by default; save the pick as a shelf. Nexus only reads what
   Steam already shows; nothing about you is sent anywhere.
 - **Home** opens on the *Stage*: the game you're on (or one you pin) over its art, a

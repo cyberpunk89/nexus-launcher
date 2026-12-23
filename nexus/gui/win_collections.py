@@ -2,7 +2,7 @@
 
 from PyQt6.QtWidgets import QLineEdit, QVBoxLayout, QWidget
 
-from nexus import categories
+from nexus import categories, facets
 
 from .common import COLLECTION_LOOK, COLLECTION_NAMES, MAX_COLLECTION_NAME
 from .theme import G, SP
@@ -28,12 +28,15 @@ class CollectionsMixin:
         self._collections_stamp = getattr(self, '_collections_stamp', 0) + 1   # Ctrl+K's memo
         for g in self._games:
             g['collections'] = self.prefs.collections_of(g['slug'])
-        self._rebuild_collection_chips()
         self._home_sig = None                   # a new look or order redraws Home's rows
-        if not self._chip.startswith('col:') or self._chip in self.chips:
-            self.apply_filter()
-        else:
-            self._set_chip('all')               # its collection is gone
+        gone = [v for v in self._facets.get('yours', ()) if v.startswith(categories.COL)
+                and v[len(categories.COL):] not in self.prefs.collections]
+        for v in gone:
+            self._facets = facets.drop(self._facets, 'yours', v)
+        if gone:
+            self._save_library_state()
+        self.apply_filter()
+        self.facet_panel.refresh_looks()
         if self._theatre:
             self.theatre.set_facts(self._smart_facts())
             self.theatre.set_games([g for g in self._games if not g.get('hidden')])
@@ -152,10 +155,11 @@ class CollectionsMixin:
             return
         if look is not None:
             self.prefs.set_collection_look(made, **look)
-        if self._chip == f'col:{old}':
-            self._chip = f'col:{made}'
+        if categories.COL + old in self._facets.get('yours', ()):
+            self._facets = facets.toggle(facets.drop(self._facets, 'yours', categories.COL + old),
+                                         'yours', categories.COL + made)
+            self._save_library_state()
         self._collections_changed()
-        self._save_library_state()
 
     def _delete_collection(self, cname):
         self.prefs.delete_collection(cname)
