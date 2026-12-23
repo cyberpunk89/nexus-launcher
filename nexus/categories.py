@@ -30,18 +30,20 @@ Studios (w-112), from the facts index's `developers` / `publishers`:
 import functools
 import math
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 
 from . import smart
-from .facts import NEXUS_GENRES
+from .facets import letter_of
+from .facts import NEXUS_GENRES, release_of, score_of, story_of, year_of
 from .icons import COLLECTION_ICONS, ICONS
 from .smart import USER
 
 FAV, COL, SRC = 'fav', 'col:', 'src:'
 DEV, PUB = 'dev:', 'pub:'
 ERA = 'era:'
-ERA_FIRST = 1980             # everything older is one category, `era:old`
+ERA_FIRST = smart.DECADE_FIRST             # everything older is one category, `era:old`
 STUDIO_KINDS = ('developer', 'publisher')
 STUDIO_DEFAULT = 'dev'       # the studios group lists developers unless told 'pub'
 STUDIO_MIN = 2               # games a studio needs for the hub and a page
@@ -330,7 +332,7 @@ def raw_names(cat: Category, facts) -> list[str]:
 # ---- decades ----
 def era_key(fact) -> str | None:
     """The `era:` key of a game's release year, None when it isn't known."""
-    y = _year(fact)
+    y = year_of(fact)
     if y is None:
         return None
     return f'{ERA}{y // 10 * 10}' if y >= ERA_FIRST else f'{ERA}old'
@@ -674,11 +676,6 @@ def _studio_id_of(cat: Category) -> tuple[str, str] | None:
     return (role, cat.key[len(_ROLE_PREFIX[role]):]) if role else None
 
 
-def _year(fact) -> int | None:
-    y = (fact or {}).get('year') if isinstance(fact, dict) else None
-    return y if isinstance(y, int) and not isinstance(y, bool) and y > 0 else None
-
-
 def studio_facts(cat: Category, games, facts) -> StudioFacts:
     """The studio page's numbers: of `games` (the pool), how many this
     studio developed and published, the release years of the page's games,
@@ -690,7 +687,7 @@ def studio_facts(cat: Category, games, facts) -> StudioFacts:
     sid = rs[1]
     n = {role: sum(1 for g in games if sid in {studio_id(x) for x in _credits(g, facts, role)})
          for role in ('dev', 'pub')}
-    years = [y for g in cat.games if (y := _year(facts.get(g.get('slug')))) is not None]
+    years = [y for g in cat.games if (y := year_of(facts.get(g.get('slug')))) is not None]
     return StudioFacts(n['dev'], n['pub'], (min(years), max(years)) if years else (),
                        tuple(raw_names(cat, facts)))
 
@@ -701,7 +698,7 @@ def studio_years(cat: Category, facts) -> list[tuple[int, list[dict]]]:
     facts = facts or {}
     by: dict[int, list] = {}
     for g in cat.games:
-        y = _year(facts.get(g.get('slug')))
+        y = year_of(facts.get(g.get('slug')))
         if y is not None:
             by.setdefault(y, []).append(g)
     out = []
@@ -735,7 +732,7 @@ def credit_line(fact) -> str:
     """A game card's line on a studio page: "Developed by A, B · 2023",
     else "Published by X · 2023", else the year, else ''."""
     fact = fact if isinstance(fact, dict) else {}
-    year = _year(fact)
+    year = year_of(fact)
     for field_, word in (('developers', "Developed by"), ('publishers', "Published by")):
         raw = fact.get(field_)
         names = [n for n in raw if isinstance(n, str)] if isinstance(raw, (list, tuple)) else []
@@ -753,28 +750,17 @@ SORT_MENU = (("Recently played", 'played'), ("Name", 'name'), ("Most played", 'm
          ("Release date", 'release'), ("Critic score", 'score'), ("Story length", 'length'))
 
 
-def _release(rec: dict):
-    """'2020-09-17', '2026-10' or '2027': newest first as text."""
-    return rec.get('release') or (str(rec['year']) if rec.get('year') else None)
-
-
-def _score(rec: dict):
-    """Metacritic, else IGDB's critics (both out of 100)."""
-    for k in ('metacritic', 'igdbRating'):
-        v = rec.get(k)
-        if isinstance(v, (int, float)) and v > 0:
-            return v
-    return None
-
-
-def _story(rec: dict):
-    """Hours to finish the main story (shortest first)."""
-    v = (rec.get('length') or {}).get('main')
-    return v if isinstance(v, (int, float)) and v > 0 else None
-
-
 # Sorts read from the facts index: (value, newest/highest first?).
-_FACT_SORTS = {'release': (_release, True), 'score': (_score, True), 'length': (_story, False)}
+_FACT_SORTS = {'release': (release_of, True), 'score': (score_of, True),
+               'length': (story_of, False)}
+
+
+def _alphabetic(g: dict) -> tuple:
+    """By name, under the letter it is listed at: "Ōkami" with the O's, and
+    whatever starts with no letter first."""
+    name = _name(g)
+    plain = ''.join(c for c in unicodedata.normalize('NFKD', name) if not unicodedata.combining(c))
+    return letter_of(name), plain, name
 
 
 def sort_games(games, sort: str, facts=None) -> list[dict]:
@@ -782,14 +768,15 @@ def sort_games(games, sort: str, facts=None) -> list[dict]:
     most played, recently added, size on disk, or from the facts index
     (`facts`: slug -> record) release date, critic score or story length,
     where a game with no value goes last; anything else is by name."""
-    out = sorted(games, key=_name)
+    out = sorted(games, key=_alphabetic)
     if sort in _FACT_SORTS:
         value, newest = _FACT_SORTS[sort]
         vals = {id(g): value((facts or {}).get(g.get('slug')) or {}) for g in out}
         known = [g for g in out if vals[id(g)] is not None]
         known.sort(key=lambda g: vals[id(g)], reverse=newest)
         return known + [g for g in out if vals[id(g)] is None]
-    key = {'played': lambda g: g.get('last_played') or '',
+    # Played, but nobody knows when, comes before never played.
+    key = {'played': lambda g: (g.get('last_played') or '', bool(g.get('playtime_minutes'))),
            'most': lambda g: g.get('playtime_minutes') or 0,
            'added': lambda g: g.get('added_at') or '',
            'size': lambda g: g.get('disk_bytes') or 0}.get(sort)

@@ -59,8 +59,9 @@ class RuleRow(QWidget):
     def _fill_ops(self):
         self.op.blockSignals(True)
         self.op.clear()
-        for op, text, _kind in smart.ops(self.rule['field']):
-            self.op.addItem(text, op)
+        for op, text, kind in smart.ops(self.rule['field']):
+            if kind != 'many' or op == self.rule['op']:      # only a saved filter makes one
+                self.op.addItem(text, op)
         self.op.setCurrentIndex(max(0, self.op.findData(self.rule['op'])))
         self.op.blockSignals(False)
         self._fill_values()
@@ -73,13 +74,14 @@ class RuleRow(QWidget):
             # Play together's friends (w-83): shown, not edited here (the
             # picker made them); a list can't be found with findData.
             ids = self.rule['value'] or []
-            self.value.addItem(smart.people_text(ids, self._names), None)
-            self.value.setToolTip(", ".join(self._names.get(i, i) for i in ids))
-            self.value.setCurrentIndex(0)
-            self.value.setVisible(True)
-            self.value.setEnabled(False)
-            self.value.blockSignals(False)
+            self._fixed_value(smart.people_text(ids, self._names),
+                              ", ".join(self._names.get(i, i) for i in ids))
             return
+        if kind == 'many':                       # a saved filter's values (w-266)
+            text = smart.values_text(self.rule['field'], self.rule['value'])
+            self._fixed_value(text, text)
+            return
+        self.value.setToolTip("")
         for v, text in smart.values_for(kind, self._games, self._facts, self.rule['value']) \
                 if kind else ():
             self.value.addItem(text, v)
@@ -90,6 +92,15 @@ class RuleRow(QWidget):
         self.value.setCurrentIndex(i)
         self.value.setVisible(kind is not None)
         self.value.setEnabled(self.value.count() > 0)
+        self.value.blockSignals(False)
+
+    def _fixed_value(self, text: str, tip: str):
+        """A value that is shown, not edited here."""
+        self.value.addItem(text, None)
+        self.value.setToolTip(tip)
+        self.value.setCurrentIndex(0)
+        self.value.setVisible(True)
+        self.value.setEnabled(False)
         self.value.blockSignals(False)
 
     def _field_changed(self):

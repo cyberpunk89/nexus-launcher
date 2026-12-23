@@ -6,26 +6,15 @@ arrows, the pad); the others are dimmed and skipped. A click or A on one
 emits `jump(letter)`: the window moves focus to that letter's first tile
 through the grid's `tile_for`, so a far row is built first."""
 
-import unicodedata
-
 from PyQt6.QtCore import pyqtSignal, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter
 from PyQt6.QtWidgets import QAbstractButton, QSizePolicy, QVBoxLayout, QWidget
 
+from nexus.facets import letter_of
+
 from .theme import FONTS, P, scaled
 
 LETTERS = ('#',) + tuple(chr(c) for c in range(ord('A'), ord('Z') + 1))
-
-
-def letter_of(name: str) -> str:
-    """The strip letter a name sorts under: its first letter, accents
-    dropped ("Ōkami" is O), or # for a digit or anything else."""
-    for ch in unicodedata.normalize('NFKD', (name or '').strip()):
-        if unicodedata.combining(ch):
-            continue
-        up = ch.upper()
-        return up if 'A' <= up <= 'Z' else '#'
-    return '#'
 
 
 def first_by_letter(names) -> dict[str, int]:

@@ -14,7 +14,7 @@ game's public owners)."""
 from contextlib import contextmanager
 from datetime import datetime
 
-from .facts import NEXUS_GENRES
+from .facts import NEXUS_GENRES, score_of, year_of
 
 MIN_GAMES = 3           # a shelf with fewer stays out
 MAX_SHELVES = 6         # at most this many smart rows at once
@@ -25,6 +25,9 @@ IDLE_DAYS = 30          # Unfinished: not played for this long
 UNFINISHED_MIN = 60     # Unfinished: played at least this many minutes
 DONE_AT = 0.8           # "nearly through" from 80 % of the main length
 SHORT_HOURS = 5
+WEEK_DAYS = 7           # "This week"
+MONTH_DAYS = 30         # "This month": older than a week
+DECADE_FIRST = 1980     # everything older is one group
 
 # (rule, title, rule as a sentence for the tooltip, needs facts), in the
 # order shelves are offered. The genre shelves go after 'never'.
@@ -285,7 +288,7 @@ MAX_FRIENDS = 100                             # ids in one key or rule
 # every smart filter key starts with one
 KEY_PREFIXES = ('smart:', 'genre:', USER, FRIENDS_KEY)
 MAX_USER_SHELVES = 50
-MAX_RULES = 8
+MAX_RULES = 10          # a saved filter has one per group
 MAX_NAME = 40
 UNTITLED = "Untitled shelf"
 
@@ -294,9 +297,12 @@ HOURS = (1, 2, 5, 10, 20, 50, 100)
 DAYS = (7, 14, 30, 60, 90, 180, 365)
 GIGABYTES = (1, 5, 10, 25, 50, 100)
 LENGTHS = (2, 5, 10, 20, 40, 80)
-_NUMBERS = {'hours': HOURS, 'days': DAYS, 'gb': GIGABYTES, 'length': LENGTHS}
+YEARS = (1990, 1995, 2000, 2005, 2010, 2015, 2020, 2025)
+SCORES = (60, 70, 75, 80, 85, 90)
+_NUMBERS = {'hours': HOURS, 'days': DAYS, 'gb': GIGABYTES, 'length': LENGTHS,
+            'year': YEARS, 'score': SCORES}
 _UNITS = {'hours': "h", 'length': "h", 'days': "days", 'gb': "GB"}
-_DEFAULTS = {'hours': 5, 'days': 30, 'gb': 25, 'length': 10}
+_DEFAULTS = {'hours': 5, 'days': 30, 'gb': 25, 'length': 10, 'year': 2015, 'score': 80}
 STORES = (('nexus', "Repacks"), ('steam', "Steam"), ('heroic', "Heroic"), ('epic', "Epic"),
           ('gog', "GOG"))
 MODE_NAMES = (('single', "Single-player"), ('coop', "Co-op"), ('online', "Online"),
@@ -306,7 +312,9 @@ _NAMES = dict(STORES) | dict(MODE_NAMES) | dict(TIERS)
 
 # field -> (label, ((op, op label, value kind or None), ...), needs facts).
 # Value kinds: 'hours', 'days', 'gb', 'length' (numbers from the lists
-# above), 'store', 'genre', 'mode', 'tier' (names). The first op is the
+# above), 'store', 'genre', 'mode', 'tier' (names), 'many' (a list of a
+# filter's values, see facet_values: made by the Library's "Save as shelf",
+# not in the builder; an older version drops such a rule). The first op is the
 # default. ProtonDB (w-67) is offered only with Proton (fields_offered).
 FIELDS = {
     'playtime': ("Play time", (('none', "none yet", None), ('some', "any", None),
@@ -316,19 +324,138 @@ FIELDS = {
                              ('over', "not in the last", 'days')), False),
     'added': ("Added", (('within', "in the last", 'days'),
                         ('over', "more than", 'days')), False),
-    'store': ("Store", (('is', "is", 'store'), ('not', "is not", 'store')), False),
+    'store': ("Store", (('is', "is", 'store'), ('not', "is not", 'store'),
+                         ('in', "is any of", 'many')), False),
     'size': ("Size on disk", (('over', "over", 'gb'), ('under', "under", 'gb')), False),
     'favorite': ("Favourite", (('yes', "yes", None), ('no', "no", None)), False),
-    'protondb': ("ProtonDB rating", (('is', "is", 'tier'), ('not', "is not", 'tier')), False),
-    'genre': ("Genre", (('is', "is", 'genre'), ('not', "is not", 'genre')), True),
-    'mode': ("Mode", (('has', "has", 'mode'), ('lacks', "doesn't have", 'mode')), True),
-    'length': ("Main story", (('under', "under", 'length'), ('over', "over", 'length')), True),
+    'protondb': ("ProtonDB rating", (('is', "is", 'tier'), ('not', "is not", 'tier'),
+                                     ('in', "is any of", 'many')), False),
+    'genre': ("Genre", (('is', "is", 'genre'), ('not', "is not", 'genre'),
+                         ('in', "is any of", 'many')), True),
+    'mode': ("Mode", (('has', "has", 'mode'), ('lacks', "doesn't have", 'mode'),
+                       ('in', "has any of", 'many')), True),
+    'length': ("Main story", (('under', "under", 'length'), ('over', "over", 'length'),
+                              ('in', "is any of", 'many')), True),
+    'released': ("Released", (('after', "after", 'year'), ('before', "before", 'year'),
+                              ('in', "in the", 'many')), True),
+    'score': ("Critic score", (('atleast', "at least", 'score'),
+                               ('in', "is any of", 'many')), True),
+    # The Library filter's own groups: only "Save as shelf" makes these.
+    'played': ("Played", (('in', "is any of", 'many'),), False),
+    'progress': ("Progress", (('in', "is any of", 'many'),), True),
+    'yours': ("Yours", (('in', "is any of", 'many'),), False),
     # Play together's "Save as shelf" (w-83) only: never offered in the
     # builder (fields_offered); the value is a list of Steam ids ('people').
     'friends': ("Friends own (all of)", (('all', "any game", 'people'),
                                          ('all_multi', "more than one player", 'people')),
                 False),
 }
+
+
+# ── the filter's values (w-266) ──────────────────────────────────────────
+# What the Library's filter (nexus/facets.py) and a shelf rule's "any of" can
+# ask of a game: {group: ((value, label), ...)}, in listed order. `genre` is
+# NEXUS_GENRES, `released` a decade ('2010') or OLD, `yours` 'favorite',
+# 'friends' or COL + a collection's name.
+OLD = 'old'
+COL = 'col:'
+BANDS = {
+    'played': (('week', "This week"), ('month', "This month"), ('earlier', "Earlier"),
+               ('never', "Never")),
+    'progress': (('playing', "Playing"), ('almost', "Almost done"), ('finished', "Finished")),
+    'store': (('steam', "Steam"), ('heroic', "Heroic"), ('epic', "Epic"), ('gog', "GOG"),
+              ('nexus', "Not from a store")),
+    'mode': MODE_NAMES,
+    'length': (('5', "Under 5 h"), ('15', "5–15 h"), ('40', "15–40 h"), ('more', "40 h+")),
+    'score': (('90', "90+"), ('80', "80s"), ('70', "70s"), ('low', "Under 70"),
+              ('none', "No score")),
+    'protondb': TIERS,
+    'yours': (('favorite', "Favourites"), ('friends', "Friends own")),
+}
+
+
+def played_band(g: dict, now: datetime) -> str:
+    days = _days_since(g, now)
+    if days is None:                    # play time without a date: some time ago
+        return 'earlier' if g.get('playtime_minutes') else 'never'
+    return 'week' if days <= WEEK_DAYS else 'month' if days <= MONTH_DAYS else 'earlier'
+
+
+def length_band(hours: float) -> str:
+    return next((v for v, top in (('5', 5), ('15', 15), ('40', 40)) if hours < top), 'more')
+
+
+def score_band(score) -> str:
+    if score is None:
+        return 'none'
+    return next((v for v, least in (('90', 90), ('80', 80), ('70', 70)) if score >= least), 'low')
+
+
+def decade(year: int) -> str:
+    return str(year // 10 * 10) if year >= DECADE_FIRST else OLD
+
+
+def facet_values(group: str, g: dict, fact: dict | None, now: datetime) -> tuple:
+    """The group's values this game has; none when Nexus doesn't know."""
+    if group == 'played':
+        return (played_band(g, now),)
+    if group == 'progress':
+        p = progress(g, fact)
+        if not p:
+            return ()
+        return ('playing' if p < DONE_AT else 'almost' if p < 1 else 'finished',)
+    if group == 'store':
+        return (g.get('source', 'nexus'),)
+    if group in ('mode', 'genre'):
+        return tuple((fact or {}).get(group + 's') or ())
+    if group == 'length':
+        main = main_hours(fact)
+        return () if main is None else (length_band(main),)
+    if group == 'released':
+        year = year_of(fact)
+        return () if year is None else (decade(year),)
+    if group == 'score':
+        return (score_band(score_of(fact or {})),)
+    if group == 'protondb':
+        tier = str(g.get('protondb') or '').lower()
+        return (tier,) if tier in dict(TIERS) else ()
+    if group == 'yours':
+        return (*(('favorite',) if g.get('favorite') else ()),
+                *(COL + n for n in g.get('collections') or ()),
+                *(('friends',) if g.get('friends') else ()))
+    return ()
+
+
+def facet_known(group: str, value) -> bool:
+    """Can the group have this value at all (a saved one may be junk)?"""
+    if not isinstance(value, str):
+        return False
+    if group == 'genre':
+        return value in NEXUS_GENRES
+    if group == 'released':
+        return value == OLD or (len(value) == 4 and value.isascii() and value.isdigit()
+                                and value[3] == '0' and int(value) >= DECADE_FIRST)
+    return value in dict(BANDS.get(group, ())) \
+        or (group == 'yours' and value.startswith(COL) and len(value) > len(COL))
+
+
+def facet_label(group: str, value: str) -> str:
+    if group == 'released':
+        return f"Before {DECADE_FIRST}" if value == OLD else f"{value}s"
+    return dict(BANDS.get(group, ())).get(value, value.removeprefix(COL))
+
+
+def _known_values(group: str, values) -> list[str] | None:
+    """The usable values in a list, each once; None when that leaves none."""
+    if not isinstance(values, (list, tuple)):
+        return None
+    return list(dict.fromkeys(v for v in values if facet_known(group, v))) or None
+
+
+def values_text(group: str, values) -> str:
+    """'RPG or Strategy', for a rule with several values."""
+    words = [facet_label(group, v) for v in _known_values(group, values) or ()]
+    return " or ".join((", ".join(words[:-1]), words[-1])) if len(words) > 1 else "".join(words)
 
 
 def is_user(key) -> bool:
@@ -432,6 +559,8 @@ def clean_rule(r) -> dict | None:
         value = value if ok else None
     elif kind == 'people':
         value = _steamids(value)
+    elif kind == 'many':
+        value = _known_values(r['field'], value)
     elif not isinstance(value, str) or not value:
         value = None
     return {'field': r['field'], 'op': o[0], 'value': value}
@@ -479,6 +608,8 @@ def rule_ready(rule: dict) -> bool:
     value = rule.get('value')
     if o[2] == 'people':
         return bool(_steamids(value))
+    if o[2] == 'many':
+        return bool(_known_values(rule['field'], value))
     return o[2] is None or value not in (None, '')
 
 
@@ -493,6 +624,8 @@ def rule_match(rule: dict, g: dict, fact: dict | None, now: datetime,
     if field == 'friends':
         ids = _known_friends(_steamids(value), friends)
         return bool(ids) and _all_own(g, ids) and (op != 'all_multi' or multiplayer(fact))
+    if op == 'in':
+        return not set(facet_values(field, g, fact, now)).isdisjoint(value or ())
     if field == 'playtime':
         mins = g.get('playtime_minutes') or 0
         if op in ('none', 'some'):
@@ -525,6 +658,12 @@ def rule_match(rule: dict, g: dict, fact: dict | None, now: datetime,
     if field == 'length':
         main = main_hours(fact)
         return main is not None and (main < value if op == 'under' else main > value)
+    if field == 'released':
+        year = year_of(fact)
+        return year is not None and (year > value if op == 'after' else year < value)
+    if field == 'score':
+        score = score_of(fact or {})
+        return score is not None and score >= value
     return False
 
 
@@ -568,7 +707,10 @@ def fields_offered(games: list[dict], facts: dict, linux: bool = False) -> list[
         'genre': any(r.get('genres') for r in recs),
         'mode': any(r.get('modes') for r in recs),
         'length': any(main_hours(r) is not None for r in recs),
-        'friends': False,           # only Play together's Save as shelf makes one
+        'released': any(year_of(r) for r in recs),
+        'score': any(score_of(r) for r in recs),
+        # made by a Save as shelf only (Play together's, the filter's)
+        **dict.fromkeys(('friends', 'played', 'progress', 'yours'), False),
     }
     return [f for f in FIELDS if known.get(f, True)]
 
@@ -579,7 +721,7 @@ def values_for(kind: str, games: list[dict], facts: dict, current=None) -> list[
     when no game has it any more."""
     facts = facts or {}
     if kind in _NUMBERS:
-        out = [(n, f"{n} {_UNITS[kind]}") for n in _NUMBERS[kind]]
+        out = [(n, f"{n} {_UNITS.get(kind, '')}".strip()) for n in _NUMBERS[kind]]
     elif kind == 'store':
         have = {g.get('source', 'nexus') for g in games}
         out = [(k, t) for k, t in STORES if k in have]
@@ -627,7 +769,9 @@ def describe_rule(rule: dict, names: dict | None = None) -> str:
     if value in (None, ''):
         return text + " …"
     if kind in _NUMBERS:
-        return f"{text} {value:g} {_UNITS[kind]}"
+        return f"{text} {value:g} {_UNITS.get(kind, '')}".strip()
+    if kind == 'many':
+        return f"{text} {values_text(rule['field'], value)}"
     return f"{text} {_NAMES.get(value, value)}"
 
 

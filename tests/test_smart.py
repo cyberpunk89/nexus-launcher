@@ -334,7 +334,43 @@ class UserShelves(unittest.TestCase):
             for op, _l, kind in ops:
                 value = (smart.values_for(kind, games, facts) or [(None, '')])[0][0] \
                     if kind else None
+                if kind == 'many':
+                    value = [smart.BANDS[field][0][0]] if field in smart.BANDS else ['2010', 'RPG']
                 smart.user_games(shelf((field, op, value or 'RPG')), games, facts, NOW)
+
+    # ---- the filter's rules (w-266) ----
+    def test_released_and_score(self):
+        games = [game(s) for s in 'abcd']
+        facts = {'a': {'year': 2016, 'metacritic': 80}, 'b': {'year': 2015, 'igdbRating': 79.9},
+                 'c': {'year': 1999}, 'd': {}}
+        for rule, want in ((('released', 'after', 2015), 'a'), (('released', 'before', 2015), 'c'),
+                           (('released', 'in', ['2010']), 'ab'), (('score', 'atleast', 80), 'a')):
+            self.assertEqual(slugs(smart.user_games(shelf(rule), games, facts, NOW)),
+                             list(want), rule)
+        self.assertEqual([f for f in smart.fields_offered(games, facts)
+                          if f in ('released', 'score')], ['released', 'score'])
+
+    def test_any_of(self):
+        rule = smart.clean_rule({'field': 'genre', 'op': 'in', 'value': ['RPG', 'x', 'RPG', 'Indie']})
+        self.assertEqual(rule['value'], ['RPG', 'Indie'])
+        self.assertEqual(smart.describe_rule(rule), "Genre is any of RPG or Indie")
+        for bad in (None, 'RPG', [], ['x'], [3]):
+            r = smart.clean_rule({'field': 'genre', 'op': 'in', 'value': bad})
+            self.assertFalse(smart.rule_ready(r), bad)
+        self.assertEqual(smart.describe_rule({'field': 'released', 'op': 'in',
+                                              'value': ['2010', 'old']}),
+                         "Released in the 2010s or Before 1980")
+
+    def test_the_builder_never_offers_a_filter_group(self):
+        games = [game('a', favorite=True, collections=['C'])]
+        offered = smart.fields_offered(games, {'a': fact(5, ['RPG'])}, linux=True)
+        self.assertFalse({'played', 'progress', 'yours'} & set(offered))
+
+    def test_an_older_shelf_file_still_loads(self):
+        old = {'id': 'a1', 'name': "Quick RPGs", 'match': 'all', 'removed': False,
+               'rules': [{'field': 'genre', 'op': 'is', 'value': 'RPG'},
+                         {'field': 'length', 'op': 'under', 'value': 5}]}
+        self.assertEqual(smart.clean_shelves([old]), [old])
 
     # ---- "Start from" templates and the ProtonDB rule (w-67) ----
     def test_templates_offered_by_fields(self):

@@ -425,6 +425,27 @@ class UserShelves(unittest.TestCase):
         self.assertEqual(self.form().rows[0].value.currentText(), "2 friends")
         w.modal.cancel()
 
+    def test_a_saved_filter_rule_is_shown_not_edited(self):
+        """A rule with several values (w-266): its names in a disabled value
+        combo; any other condition can replace it, and it is never offered."""
+        w = self.win
+        pool = w._shelf_pool()
+        shelf = {'id': 'x', 'name': "Mix", 'match': 'all',
+                 'rules': [{'field': 'store', 'op': 'in', 'value': ['steam', 'gog']}]}
+        f = ShelfForm(shelf, pool, pool, {}, w._shelf_fields())
+        row = f.rows[0]
+        self.assertEqual((row.op.currentText(), row.value.currentText()),
+                         ("is any of", "Steam or GOG"))
+        self.assertFalse(row.value.isEnabled())
+        self.assertEqual(f.draft()['rules'], shelf['rules'])
+        row.op.setCurrentIndex(row.op.findData('not'))
+        self.assertEqual(row.op.currentData(), 'not')
+        self.assertTrue(row.value.isEnabled())
+        self.assertEqual(row.value.toolTip(), "")
+        f._add_rule()
+        self.assertEqual(f.rows[1].op.findData('in'), -1)
+        f.deleteLater()
+
     def test_keyboard_and_pad_reach_every_shelf_control(self):
         w, m = self.win, self.win.modal
         w.activateWindow()

@@ -325,6 +325,34 @@ def merge(local: dict, gamedb_row: dict | None = None) -> dict:
     return rec
 
 
+# ── reading a record ─────────────────────────────────────────────────────
+
+def year_of(rec) -> int | None:
+    """The release year, None when it isn't known."""
+    y = rec.get('year') if isinstance(rec, dict) else None
+    return y if isinstance(y, int) and not isinstance(y, bool) and y > 0 else None
+
+
+def release_of(rec: dict):
+    """'2020-09-17', '2026-10' or '2027': newest first as text."""
+    return rec.get('release') or (str(rec['year']) if rec.get('year') else None)
+
+
+def score_of(rec: dict):
+    """Metacritic, else IGDB's critics (both out of 100)."""
+    for k in ('metacritic', 'igdbRating'):
+        v = rec.get(k)
+        if isinstance(v, (int, float)) and v > 0:
+            return v
+    return None
+
+
+def story_of(rec: dict):
+    """Hours to finish the main story."""
+    v = (rec.get('length') or {}).get('main')
+    return v if isinstance(v, (int, float)) and v > 0 else None
+
+
 # ── the index ────────────────────────────────────────────────────────────
 
 def index_path():
