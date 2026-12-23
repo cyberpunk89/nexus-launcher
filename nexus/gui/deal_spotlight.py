@@ -36,7 +36,7 @@ class DealSpotlight(QFrame):
         self.index = 0
         self.primary = None
         self._pm: QPixmap | None = None
-        self._path = self._want = None
+        self._path = self._want = self._worn = None
         lay = QHBoxLayout(self)
         lay.setContentsMargins(SP['5'], SP['4'], SP['4'], SP['4'])
         col = QVBoxLayout()
@@ -181,13 +181,14 @@ class DealSpotlight(QFrame):
         if not self._path:
             return
         w, h = self._size()
-        pm = ART.peek(self._path, w, h)
+        self._worn = ArtCache.screen
+        pm = ART.peek(self._path, w, h, screen=True)
         if pm is not None:
             self._pm = pm
             self.update()
         else:
             want = (self._path, w, h)
-            ART.request(self._path, w, h, lambda pm, k=want: self._decoded(k, pm))
+            ART.request(self._path, w, h, lambda pm, k=want: self._decoded(k, pm), screen=True)
 
     def _decoded(self, key, pm):
         try:
@@ -214,6 +215,7 @@ class DealSpotlight(QFrame):
                 self._decode()
 
     def paintEvent(self, ev):
+        follow_screen(self)
         pt = QPainter(self)
         pt.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(self.rect())
@@ -327,9 +329,9 @@ class DealSpotlight(QFrame):
 
 def late_imports():
     """Sibling imports, run by deals.py at its end (they import it back)."""
-    global ActionSheet, ART, elide_lines, icon_button, input_mode, label, set_glyph_icon
+    global ActionSheet, ART, ArtCache, elide_lines, follow_screen, icon_button, input_mode, label, set_glyph_icon
     from .actions import ActionSheet
-    from .art import ART
+    from .art import ART, ArtCache, follow_screen
     from .input import input_mode
     from .newspage import elide_lines
     from .widgets import icon_button, label, set_glyph_icon

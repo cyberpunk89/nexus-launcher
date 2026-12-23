@@ -1134,9 +1134,9 @@ class InstallPage(QWidget):
         path = self.covers.get(name, appid)
         pm = None
         if path:
-            pm = ART.peek(path, w, h)
+            pm = ART.peek(path, w, h, screen=True)
             if pm is None:
-                ART.request(path, w, h, self.covers.decoded)
+                ART.request(path, w, h, self.covers.decoded, screen=True)
         lab.setPixmap(pm or placeholder_pixmap(name, w, h))
 
     def _paint_covers(self):

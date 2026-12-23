@@ -508,8 +508,8 @@ class ArtCache(QObject):
         the old one. key() is what the cover and hero widgets use (tiles,
         mosaics, ribbon, Theatre panel), so by default it carries an 8th slot,
         the cover screen worn now; screen=False gives a 7-slot key that is
-        never screened (avatars, news and deal images go through request()
-        and peek(), which never screen)."""
+        never screened (avatars, achievement icons and screenshots: what
+        request() and peek() do unless asked)."""
         return ArtCache._key(path, w, h, 0, grey, screen)
 
     @staticmethod
@@ -534,7 +534,8 @@ class ArtCache(QObject):
     def request(self, path: str, w: int, h: int, callback, grey: bool = False,
                 screen: bool = False):
         """Decode on the thread pool, then callback(pixmap or None) here.
-        Never screened unless asked (avatars, news, deals, install covers)."""
+        Never screened unless asked: deal, wishlist, news and install
+        pictures ask (see follow_screen); avatars, icons and screenshots don't."""
         key = self._key(path, w, h, 0, grey, screen)
         if key is None:
             callback(None)
@@ -596,26 +597,37 @@ class ArtCache(QObject):
         return pm
 
     def pixmap_async(self, path: str, w: int, h: int, radius: float, callback):
-        """pixmap(), decoded on the thread pool: callback(pixmap) here, now if
-        it's already decoded, else once it is (never with None)."""
-        try:
-            key = (path, Path(path).stat().st_mtime, w, h, radius, False, screen_dpr())
-        except (OSError, TypeError):
+        """A game's picture with rounded corners, in the cover screen worn
+        now, decoded on the thread pool: callback(pixmap) here, now if it's
+        already decoded, else once it is (never with None)."""
+        key = self._key(path, w, h, radius, False, screen=True)
+        if key is None:
             return
-        if key in self.pix:
-            callback(self.pixmap(path, w, h, radius))
+        pm = self.get(key)
+        if pm is not None:
+            callback(pm)
             return
 
         def done(pm, key=key):
             if pm is None:
                 return
             pm = rounded_pixmap(pm, radius)
-            self._keep(key, pm)
+            if key[7] == ArtCache.screen:        # else: decoded for a look no longer worn
+                self._keep(key, pm)
             callback(pm)
-        self.request(path, w, h, done)
+        self.request(path, w, h, done, screen=True)
 
 
 ART = ArtCache()
+
+
+def follow_screen(w):
+    """For a widget that keeps its own decoded picture of a game (deals,
+    news, thumbs): its `_worn` is the cover screen that picture was decoded
+    for, set by its _decode(). Called first in its paintEvent, so a look
+    change decodes it again when it is next painted, never off screen."""
+    if w._worn != ArtCache.screen:
+        w._decode()
 
 
 def _screened(img: QImage | None, strength: float | None) -> QImage | None:

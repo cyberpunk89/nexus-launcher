@@ -1044,8 +1044,8 @@ class Window(unittest.TestCase):
         self.addCleanup(art.deleteLater)
         art._path, art._pm = '/x.png', QPixmap(100, 50)
         asked = []
-        with mock.patch.object(nx.ART, 'peek', lambda *a: None), \
-                mock.patch.object(nx.ART, 'request', lambda p, w, h, cb: asked.append((w, h))):
+        with mock.patch.object(nx.ART, 'peek', lambda *a, **k: None), \
+                mock.patch.object(nx.ART, 'request', lambda p, w, h, cb, **k: asked.append((w, h))):
             for w in range(102, 140, 2):
                 art.resize_to(w, 50)
             self.assertEqual(asked, [])                 # old pixmap, drawn scaled
@@ -1081,8 +1081,8 @@ class Window(unittest.TestCase):
         sp = nx.DealSpotlight()                 # Theatre-era widget; not on the page (w-146)
         self.addCleanup(sp.deleteLater)
         asked = []
-        with mock.patch.object(nx.ART, 'peek', lambda *a: None), \
-                mock.patch.object(nx.ART, 'request', lambda p, w, h, cb: asked.append((w, h))):
+        with mock.patch.object(nx.ART, 'peek', lambda *a, **k: None), \
+                mock.patch.object(nx.ART, 'request', lambda p, w, h, cb, **k: asked.append((w, h))):
             sp._path = '/art/x.jpg'
             want = sp._size()
             sp._decoded(('/art/x.jpg', want[0] + 128, want[1]), QPixmap(4, 4))   # old width

@@ -186,6 +186,7 @@ class DealArt(QWidget):
         self.round_all = False                         # all four corners (else the top two)
         self._pm: QPixmap | None = None
         self._path = None
+        self._worn = None                              # the cover screen _pm wears
         self.top_left: list[tuple[str, str]] = []      # (text, role)
         self.top_right: list[tuple[str, str]] = []
         self.bottom_left: list[tuple[str, str]] = []
@@ -215,16 +216,17 @@ class DealArt(QWidget):
         if not self._path:
             return
         w, h = self.width(), self.height()
-        pm = ART.peek(self._path, w, h)
+        self._worn = ArtCache.screen
+        pm = ART.peek(self._path, w, h, screen=True)
         if pm is not None:
             self._pm = pm
             self.update()
             return
-        want = (self._path, w, h)
-        ART.request(self._path, w, h, lambda pm, k=want: self._decoded(k, pm))
+        want = (self._path, w, h, self._worn)
+        ART.request(self._path, w, h, lambda pm, k=want: self._decoded(k, pm), screen=True)
 
     def _decoded(self, key, pm):
-        if key == (self._path, self.width(), self.height()) and pm is not None:
+        if key == (self._path, self.width(), self.height(), self._worn) and pm is not None:
             self._pm = pm
             self.update()
 
@@ -261,6 +263,7 @@ class DealArt(QWidget):
         return w
 
     def paintEvent(self, ev):
+        follow_screen(self)
         pt = QPainter(self)
         pt.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(self.rect())
@@ -1525,7 +1528,7 @@ class DealsPage(DF.FreeMixin, DH.HomeMixin, DC.SearchMixin, QWidget):
 # below is inside a function, so the cycle resolves at call time.
 from .actions import ActionSheet  # noqa: E402
 from .downloads import deal_moving, deal_status, IN_LIBRARY, STARTING  # noqa: E402
-from .art import ART  # noqa: E402
+from .art import ART, ArtCache, follow_screen  # noqa: E402
 from .details import ElideLabel  # noqa: E402
 from .gameinfo import TIER_COLORS  # noqa: E402
 from .input import focus_and_reveal, input_mode  # noqa: E402

@@ -705,12 +705,16 @@ class CardArt(QWidget):
         super().__init__(parent)
         self._key = None
         self._pm = None
+        self._worn = None                    # the cover screen _pm wears
         self._size = size                    # (w, h) in px, already scaled (Make room's 2:3)
         self.restyle()
 
     def restyle(self):
         n = scaled(ART_PX)
         self.setFixedSize(*(self._size or (n, n)))
+        self._decode()
+
+    def _decode(self):
         if self._key is not None:
             key, self._key = self._key, None
             self.set_game(*key)
@@ -721,6 +725,7 @@ class CardArt(QWidget):
                 and (game or {}).get('slug') == (self._key[1] or {}).get('slug'):
             return
         self._key = key
+        self._worn = art.ArtCache.screen
         w, h = self.art_size()
         self._pm = art.placeholder_pixmap(' '.join(title.split()[:2]), w, h)
         if game:
@@ -744,6 +749,7 @@ class CardArt(QWidget):
 
     def paint_art(self, pt: QPainter, r: QRectF):
         """The cover into `r`, rounded (a subclass paints over it)."""
+        art.follow_screen(self)
         if self._pm is None:
             return
         pt.save()

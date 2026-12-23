@@ -2411,26 +2411,9 @@ def game_row(g: dict, right: list, on_click, sub: str = '') -> ClickRow:
     lay = QHBoxLayout(w)
     lay.setContentsMargins(SP['1'], SP['1'], SP['1'], SP['1'])
     lay.setSpacing(SP['2_5'])
-    thumb = QLabel()
-    thumb.setFixedSize(64, 30)
-    thumb.setStyleSheet(f"background: {P['surface_2']}; border-radius: {R['sm']}px;")
-    url = gamedb.safe_url(g.get('headerImage'))
-
-    def show(pm, thumb=thumb):
-        try:
-            thumb.setPixmap(pm)
-            thumb.setStyleSheet("")
-        except RuntimeError:                     # the row is gone
-            pass
-
-    def put(path):
-        ART.pixmap_async(path, 64, 30, R['sm'], show)
-    if url:
-        cached = ART.cached(url)
-        if cached:
-            put(cached)
-        else:
-            ART.fetch(url, put)
+    thumb = DealArt(64, 30, R['sm'])
+    thumb.round_all = True
+    thumb.set_url(g.get('headerImage'))
     lay.addWidget(thumb)
     col = QVBoxLayout()
     col.setSpacing(0)
@@ -3890,7 +3873,7 @@ class Dashboard(QWidget):
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
-from .art import ART, scaled_logo  # noqa: E402
+from .art import scaled_logo  # noqa: E402
 from .deals import _pill, DealArt, dim, FlexArt  # noqa: E402
 from . import friends_ladder  # noqa: E402
 from .friends import (_and, _ts, Avatar, AvatarStack, FRIENDS, MAX_CARDS, names_text,  # noqa: E402

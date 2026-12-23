@@ -136,6 +136,7 @@ class NewsArt(QWidget):
         self.setFixedSize(w, h)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         self._pm: QPixmap | None = None
+        self._path = self._worn = None         # _worn: the cover screen _pm wears
         self.requested = False
 
     def load(self):
@@ -154,14 +155,17 @@ class NewsArt(QWidget):
         except RuntimeError:                  # the card is gone
             pass
 
-    def _decode(self, path):
-        self._path = path
+    def _decode(self, path=None):
+        path = self._path = path or self._path
+        if not path:
+            return
         w, h = self.width(), self.height()
-        pm = ART.peek(path, w, h)
+        self._worn = ArtCache.screen
+        pm = ART.peek(path, w, h, screen=True)
         if pm is not None:
             self._set(pm)
         else:
-            ART.request(path, w, h, lambda pm, size=(w, h): self._set(pm, size))
+            ART.request(path, w, h, lambda pm, size=(w, h): self._set(pm, size), screen=True)
 
     def _set(self, pm, size=None):
         if pm is not None and (size is None or size == (self.width(), self.height())):
@@ -174,10 +178,10 @@ class NewsArt(QWidget):
         if (w, h) == (self.width(), self.height()):
             return
         self.setFixedSize(w, h)
-        if getattr(self, '_path', None):
-            self._decode(self._path)
+        self._decode()
 
     def paintEvent(self, ev):
+        follow_screen(self)
         pt = QPainter(self)
         pt.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(self.rect())
@@ -294,7 +298,7 @@ class NewsFeature(QFrame):
         self._images = images
         self.index, self.item = -1, {}
         self._pm: QPixmap | None = None
-        self._path = None
+        self._path = self._worn = None
         self.setFixedHeight(self.H)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -347,13 +351,15 @@ class NewsFeature(QFrame):
         if not self._path:
             return
         w, h = self._size()
-        pm = ART.peek(self._path, w, h)
+        self._worn = ArtCache.screen
+        pm = ART.peek(self._path, w, h, screen=True)
         if pm is not None:
             self._pm = pm
             self.update()
         else:
             want = self._path
-            ART.request(self._path, w, h, lambda pm, p=want: self._decoded(p, pm))
+            ART.request(self._path, w, h, lambda pm, p=want: self._decoded(p, pm),
+                        screen=True)
 
     def _decoded(self, path, pm):
         if path == self._path and pm is not None:
@@ -377,6 +383,7 @@ class NewsFeature(QFrame):
                 self._decode()
 
     def paintEvent(self, ev):
+        follow_screen(self)
         pt = QPainter(self)
         pt.setRenderHint(QPainter.RenderHint.Antialiasing)
         r = QRectF(self.rect())
@@ -956,7 +963,7 @@ class NewsPage(QWidget):
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
 from .app import main  # noqa: E402
-from .art import ART, art_lookup  # noqa: E402
+from .art import ART, art_lookup, ArtCache, follow_screen  # noqa: E402
 from .deals import _pill  # noqa: E402
 from .details import Disclosure, ElideLabel  # noqa: E402
 from .jobs import cli_json, CliQuery  # noqa: E402

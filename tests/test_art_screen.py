@@ -149,7 +149,7 @@ class Cache(_ArtDir):
         self.assertEqual((self.cache.pix, self.cache.used), ({}, 0))
 
     def test_avatar_request_is_never_screened(self):
-        # request()/peek() serve avatars, news and deal images: no screen, ever.
+        # request()/peek() serve avatars, icons and screenshots: no screen unless asked.
         self.cache.set_screen(0.25)
         got = []
         seen = []
@@ -179,6 +179,79 @@ class Cache(_ArtDir):
         with mock.patch.object(effects, 'screen_image', spy):
             self.decode(self.cache.key(str(self.big), 60, 90))
         self.assertEqual(seen, [QImage])
+
+
+@unittest.skipIf(nx is None, "PyQt6 not available")
+class GamePictures(_ArtDir):
+    """Deals, the Wishlist rows, news, installs and downloads wear the cover
+    screen too, and change with the look when they are painted next."""
+
+    def setUp(self):
+        super().setUp()
+        sync = lambda fn, cb: cb(fn(), None)             # noqa: E731
+        for p in (mock.patch.object(art, 'in_thread', sync), mock.patch.object(art, 'ART', self.cache)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(setattr, art.ArtCache, 'screen', None)
+
+    def follows(self, w, module):
+        """`w` shows `big`: plain, then screened, then plain again, by painting alone."""
+        self.addCleanup(w.deleteLater)
+        with mock.patch.object(module, 'ART', self.cache):
+            w.grab()                                     # laid out: its size is settled
+            w._path = str(self.big)
+            w._decode()
+            plain = w._pm.toImage()
+            self.cache.set_screen(0.25)
+            w.grab()
+            self.assertNotEqual(w._pm.toImage(), plain)
+            self.assertEqual(w._worn, 0.25)
+            self.cache.set_screen(None)
+            w.grab()
+            self.assertEqual(w._pm.toImage(), plain)
+
+    def test_deal_art(self):
+        from nexus.gui import deals
+        self.follows(deals.DealArt(120, 56, 4), deals)
+
+    def test_news_pictures(self):
+        from nexus.gui import newspage
+        images = lambda item: (None, None)               # noqa: E731
+        self.follows(newspage.NewsArt({}, 120, 56, 4, images), newspage)
+        lead = newspage.NewsFeature(images)
+        lead.resize(400, lead.H)
+        self.follows(lead, newspage)
+
+    def test_the_deal_of_the_day(self):
+        from nexus.gui import deal_spotlight
+        w = deal_spotlight.DealSpotlight()
+        w.resize(400, w.H)
+        self.follows(w, deal_spotlight)
+
+    def test_a_download_cards_cover(self):
+        from nexus.gui import pipeline_view
+        w = pipeline_view.CardArt(size=(60, 90))
+        self.addCleanup(w.deleteLater)
+        with mock.patch.object(art, 'art_lookup', return_value=(str(self.big), None, None)):
+            w.set_game("Ona", {'slug': 'ona'})
+            plain = w._pm.toImage()
+            self.cache.set_screen(0.25)
+            w.grab()
+        self.assertNotEqual(w._pm.toImage(), plain)
+
+    def test_a_wishlist_row_is_deal_art(self):
+        from nexus.gui import dashboard, deals
+        row = dashboard.game_row({'title': "Ona"}, [], lambda: None)
+        self.addCleanup(row.deleteLater)
+        self.assertIsNotNone(row.findChild(deals.DealArt))
+
+    def test_a_picture_not_there_yet_is_left_alone(self):
+        from nexus.gui import deals
+        w = deals.DealArt(120, 56, 4)
+        self.addCleanup(w.deleteLater)
+        self.cache.set_screen(0.25)
+        w.grab()
+        self.assertIsNone(w._pm)
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")
