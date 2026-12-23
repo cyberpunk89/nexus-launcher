@@ -34,6 +34,7 @@ MAX_VERSION = 22                # newest manifest version this reads
 BODY_MAX = 512 << 20            # bytes a manifest body may inflate to
 _HEAD = 41                      # manifest header bytes (more from version 22 / encrypted)
 _PLAIN_KEY = 'plain'
+CHUNK_WINDOW = 1 << 20         # bytes in a decoded chunk of a JSON manifest
 API = 'https://launcher-public-service-prod06.ol.epicgames.com/launcher/api/public'
 MANIFEST_MAX = 64 << 20         # bytes a downloaded manifest may be
 RETRY_STATUS = (403, 404)       # these, and any 5xx or no connection: try the next CDN
@@ -301,9 +302,18 @@ def _blob(blob) -> bytes:
     return bytes(int(text[i:i + 3]) for i in range(0, len(text), 3))
 
 
+def _sha(text) -> str:
+    """A chunk's SHA-1 as the JSON form has it: plain hex."""
+    if not re.fullmatch(r'[0-9A-Fa-f]{40}', str(text)):
+        raise ValueError('sha')
+    return str(text).lower()
+
+
 def _json(data: bytes) -> Manifest:
+    """The older JSON form. It gives a chunk's download size only: decoded,
+    its chunks are all CHUNK_WINDOW bytes."""
     doc = json.loads(data.decode('utf-8-sig'))
-    version = int(str(doc.get('ManifestFileVersion', '0')).lstrip('0') or 0)
+    version = _num(doc.get('ManifestFileVersion', '000'), 4)
     if version > MAX_VERSION:
         raise EpicError(FORMAT, 'format')
     chunks = {}
@@ -311,14 +321,14 @@ def _json(data: bytes) -> Manifest:
         g = g.upper()
         n = _num(size, 8)
         chunks[g] = EChunk(g, _num(doc['ChunkHashList'][g], 8) if g in doc['ChunkHashList']
-                           else 0, _blob(doc['ChunkShaList'][g]).hex(),
-                           int(doc['DataGroupList'][g]), n, n)
+                           else 0, _sha(doc['ChunkShaList'][g]),
+                           int(doc['DataGroupList'][g]), CHUNK_WINDOW, n)
     files = []
     for f in doc['FileManifestList']:
         parts = tuple((p['Guid'].upper(), _num(p['Offset'], 4), _num(p['Size'], 4))
                       for p in f['FileChunkParts'])
         files.append(EFile(f['Filename'], _blob(f['FileHash']).hex(), parts,
-                           bool(f.get('bIsExecutable')), f.get('SymlinkTarget', '') or ''))
+                           bool(f.get('bIsUnixExecutable') or f.get('bIsExecutable')), f.get('SymlinkTarget', '') or ''))
     return Manifest(version, str(doc['AppNameString']), str(doc['BuildVersionString']),
                     str(doc['LaunchExeString']), str(doc.get('LaunchCommand', '')),
                     tuple(map(str, doc.get('PrereqIds', ()))), str(doc.get('PrereqName', '')),
@@ -378,7 +388,7 @@ def launch_exe(m, game_root=None):
     call): that program under game_root as a Path, None when it isn't there."""
     if game_root is not None:
         return _launch_path(m, game_root)
-    return m.launch_exe.replace('\\', '/')
+    return m.launch_exe.replace('\\', '/').lstrip('/')      # a few start with a slash
 
 
 def launch_command(m: Manifest) -> str:
@@ -391,7 +401,7 @@ def prereq(m: Manifest) -> 'dict | None':
     args}), or None."""
     if not m.prereq_path:
         return None
-    return {'ids': m.prereq_ids, 'name': m.prereq_name, 'path': m.prereq_path.replace('\\', '/'),
+    return {'ids': m.prereq_ids, 'name': m.prereq_name, 'path': m.prereq_path.replace('\\', '/').lstrip('/'),
             'args': m.prereq_args}
 
 

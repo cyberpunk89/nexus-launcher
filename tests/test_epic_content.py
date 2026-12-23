@@ -116,16 +116,16 @@ class Manifest(unittest.TestCase):
         def blob(b):
             return ''.join('%03d' % x for x in b)
         g = eb.guid_hex(G[0])
-        doc = {'ManifestFileVersion': '013', 'bIsFileData': False, 'AppNameString': 'Old',
-               'BuildVersionString': '0.9', 'LaunchExeString': 'a.exe',
+        doc = {'ManifestFileVersion': '013000000000', 'bIsFileData': False, 'AppNameString': 'Old',
+               'BuildVersionString': '0.9', 'LaunchExeString': '/Bin/a.exe',
                'LaunchCommand': '-x', 'PrereqIds': [], 'PrereqName': '', 'PrereqPath': '',
                'PrereqArgs': '',
                'FileManifestList': [{'Filename': 'a.exe', 'FileHash': blob(bytes(20)),
-                                     'bIsExecutable': True,
+                                     'bIsUnixExecutable': True,
                                      'FileChunkParts': [{'Guid': g, 'Offset': blob(bytes(4)),
                                                          'Size': blob((10).to_bytes(4, 'little'))}]}],
                'ChunkHashList': {g: blob((5).to_bytes(8, 'little'))},
-               'ChunkShaList': {g: blob(bytes(20))},
+               'ChunkShaList': {g: 'AB' * 20},
                'DataGroupList': {g: '007'},
                'ChunkFilesizeList': {g: blob((10).to_bytes(8, 'little'))},
                'CustomFields': {'k': 'v'}}
@@ -135,6 +135,20 @@ class Manifest(unittest.TestCase):
         self.assertTrue(m.files[0].exec)
         self.assertEqual(m.files[0].parts, ((g, 0, 10),))
         self.assertEqual(m.chunks[g].group, 7)
+        self.assertEqual(m.version, 13)
+        self.assertEqual(m.chunks[g].sha1, 'ab' * 20)
+        # the list has the download size only; a decoded chunk is 1 MiB
+        self.assertEqual((m.chunks[g].size, m.chunks[g].window), (10, 1 << 20))
+        self.assertTrue(ec.chunk_path(m.chunks[g], m.version).startswith('ChunksV3/07/'))
+        self.assertEqual(ec.launch_exe(m), 'Bin/a.exe')
+        doc['ManifestFileVersion'] = blob((23).to_bytes(4, 'little'))
+        with self.assertRaises(ec.EpicError) as cm:
+            ec.load(json.dumps(doc).encode(), {})
+        self.assertEqual(cm.exception.kind, 'format')
+        doc['ManifestFileVersion'], doc['ChunkShaList'] = '013000000000', {g: 'zz'}
+        with self.assertRaises(ec.EpicError) as cm:
+            ec.load(json.dumps(doc).encode(), {})
+        self.assertEqual(cm.exception.kind, 'manifest')
         self.assertEqual(m.custom, {'k': 'v'})
 
 
