@@ -205,17 +205,17 @@ class CategoriesMixin:
             theatre.pins_changed()
 
     def _sync_cat_tabs(self):
-        """The strip: Browse · All games │ the pins · All categories (w-116:
-        always there, All games is a fixed tab); its current tab is the
-        place the Library shows (none on a page that isn't pinned)."""
+        """The strip: Ready · Categories │ the pins (w-269); its current tab
+        is the place the Library shows (none on a page that isn't pinned,
+        Categories in the hub)."""
         cats = self._pinned_cats() if self.prefs.category_pins else []
-        if self._category_open():
+        if self._category_open() and not self._hub_open():
             key = self._cat_key
         else:
-            key = BROWSE_TAB if self._view == 'home' else GAMES_TAB
-        tabs = [(BROWSE_TAB, "Browse"), (GAMES_TAB, "All games")] \
-            + [(c.key, c.title) for c in cats] + [(categories.HUB, "All categories")]
-        self.cat_tabs.set_tabs(tabs, key, divider_after=GAMES_TAB)
+            key = BROWSE_TAB if self._view == 'home' or self._hub_open() else GAMES_TAB
+        tabs = [(GAMES_TAB, "Ready"), (BROWSE_TAB, "Categories")] \
+            + [(c.key, c.title) for c in cats]
+        self.cat_tabs.set_tabs(tabs, key, divider_after=BROWSE_TAB)
         self.cat_tabs.wanted = True
         self.topbar.show_page_tabs(self.current())
 
@@ -225,8 +225,6 @@ class CategoriesMixin:
             view = 'home' if key == BROWSE_TAB else self._grid_view
             if view != self._view:
                 self.set_view(view)
-        elif key == categories.HUB:
-            self._open_hub()
         elif not self.open_category(key):
             self._sync_cat_tabs()               # it couldn't open: the tab goes back
 
@@ -237,7 +235,7 @@ class CategoriesMixin:
         """The soft tag says the scope and what is filtered; the button how
         many values are on."""
         own = OWN_WORDS[self._scope()]
-        on = ([self._smart_label(self._lens)] if self._lens else []) + facets.words(self._facets)
+        on = [] if self._view == 'home' else ([self._smart_label(self._lens)] if self._lens else []) + facets.words(self._facets)
         shown = on[:self.TAG_WORDS] + ([f"+{len(on) - self.TAG_WORDS}"]
                                        if len(on) > self.TAG_WORDS else [])
         self.filter_tag.setText(amp(" · ".join([own, *(shown or ["every store"])])))
@@ -250,6 +248,8 @@ class CategoriesMixin:
     def _toggle_filter(self):
         if self._category_open() or self.current() != self.LIBRARY:
             return
+        if self._view == 'home':
+            self.set_view(self._grid_view, save=False)      # the pad's View, on Categories
         if not self.filter_pop.isVisible():
             self.facet_panel.reopen()
             self._feed_filter()
@@ -291,6 +291,23 @@ class CategoriesMixin:
         b = self.btn_lib_menu
         m.exec(b.mapToGlobal(QPoint(0, b.height())))
         m.deleteLater()
+
+    # ---- Ready's foot: a few categories as cards (w-269) ----
+    def _sync_ready_foot(self, on: bool):
+        """Shown under the whole of Ready, not under a search or a filter."""
+        groups = self._palette_groups() if on else []
+        cats = categories.shortcuts(groups, self.prefs.category_pins, self.prefs.smart_hidden)
+        if cats:
+            self.ready_foot.set_cats(cats, sum(len(g.cats) for g in groups))
+        self.ready_foot.setVisible(bool(cats))
+
+    def _tell_view_moved(self):
+        """Once, to someone whose Library used to open on Browse."""
+        if self.prefs.view_moved and self._loaded and not self._theatre:
+            self.prefs.view_moved = False
+            self.prefs.save()
+            self.toast("Categories have their own tab now", 'info',
+                       [("Show me", lambda: self.set_view('home'))], 10000)
 
     # ---- the grid's sections and their index (w-116, w-268) ----
     INDEX_FROM = 4                               # sections an index is worth it from

@@ -164,7 +164,7 @@ class SmartShelves(unittest.TestCase):
         self.assertFalse(w.btn_clear_filter.isHidden())
         w._clear_filter()
         self.assertEqual(w._facets, {})
-        self.assertIs(w.views.currentWidget(), w.home)
+        self.assertIs(w.views.currentWidget(), w.library)      # Ready, unfiltered (w-269)
         self.assertTrue(w.btn_clear_filter.isHidden())
 
     def test_facts_shelves_and_genre_from_a_game_page(self):

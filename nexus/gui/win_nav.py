@@ -182,8 +182,10 @@ class NavigationMixin:
         for p, b in self.icons.items():
             b.setChecked(p == page)
         self.topbar.show_page_tabs(page)         # the Library's tabs ride in the bar (w-118)
-        if page == self.LIBRARY and self._filter_dirty:
-            self.apply_filter()
+        if page == self.LIBRARY:
+            if self._filter_dirty:
+                self.apply_filter()
+            self._tell_view_moved()
         # The details panel belongs to the game pages.
         if page in (self.HOME, self.LIBRARY):
             if self.selected and not self.details.isVisible():

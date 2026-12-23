@@ -119,7 +119,10 @@ class LibraryPrefs:
                 self.collection_look[name] = look
         for name in self.pinned_collections()[MAX_PINNED:]:
             self.collection_look[name].pop('pinned')
-        self.view = self._data.get('view', 'home')
+        # Browse ('home') was the Library's first view until w-269; now it is
+        # the Categories tab and `view` is the grid or the list. Said once.
+        self.view_moved = self._data.get('view') == 'home'
+        self.view = 'list' if self._data.get('view') == 'list' else 'grid'
         try:                                 # a hand-edited bad value mustn't stop start-up
             self.tile = max(140, min(260, int(self._data.get('tile', TILE_W))))
         except (TypeError, ValueError):
@@ -306,7 +309,7 @@ class LibraryPrefs:
         if self._dashboard_v1 is not None:
             out['dashboard_v1'] = self._dashboard_v1
         out.update({'favorites': sorted(self.favorites), 'hidden': sorted(self.hidden),
-                    'view': self.view, 'tile': self.tile,
+                    'view': 'home' if self.view_moved else self.view, 'tile': self.tile,
                     # Merged, so keys a newer Nexus keeps here (layouts, active) stay.
                     'dashboard': {**(self._data.get('dashboard')
                                      if isinstance(self._data.get('dashboard'), dict) else {}),

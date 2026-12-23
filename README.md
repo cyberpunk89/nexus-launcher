@@ -39,14 +39,17 @@ they aren't. A [Game-db](#game-db) server works too, and both together show each
   progress through the story and the achievements, then tabs: Overview (description, genres,
   reviews, how long to beat, how it runs, your notes), Media (screenshots, trailers),
   Achievements and Manage (launch settings, files, logs).
+- **A Library that opens on what you can play:** *Ready* shows your installed games by when
+  you last played them (This week, This month, Not played yet), with other orders and an
+  index to jump by. *Everything* adds the games you own but haven't installed.
 - **A page for every category:** See all, a row's title or a genre on a game's page opens
   that category's own page: its covers, games and hours at the top, chips for the smart
   shelves inside it (Unfinished RPGs, Co-op RPGs), a sort, rows, grid or list, Pick for me
-  from just those games, and related categories under it. The Library opens on rows grouped
+  from just those games, and related categories under it. The *Categories* tab has rows grouped
   as For you, Yours, Genres, Studios and Stores: each row starts with a coloured card that
   names its category, genres show as posters and studios (by developer) as name cards;
-  *All categories* shows every category as a tile, and any row can be hidden. *All games*
-  is the plain grid, A to Z. Pin up to six categories as tabs in the top bar.
+  *All* on a group shows every category as a tile, and any row can be hidden. Pin up to six
+  categories as tabs in the top bar.
 - **A page for every studio:** the games a studio made or published, your hours and its
   years, other studios you play, and the spellings Nexus merged into one name.
 - **One slim top bar:** the page you're on shows its name and the others an icon, the

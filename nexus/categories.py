@@ -58,6 +58,10 @@ VIEWS = ('rows', 'grid', 'list')
 ROW_CAP = 20                 # tiles in one row of a page's Rows view (and of Browse)
 # Browse shows at most this many rows of a group (the rest: the hub).
 CAPS = {'for_you': 6, 'genres': 6, 'studios': 6}
+# For you rules the Library's first view already answers (its This week and
+# Not played yet sections), so they are not offered next to it.
+READY_REPEATS = ('smart:continue', 'smart:never')
+SHORTCUTS = 8                # cards under the first view (shortcuts())
 # The All categories hub's place key: never a category (is_key is False).
 HUB = 'all'
 PIN_MAX = 6                  # pinned categories (tabs in the Library)
@@ -492,6 +496,18 @@ def any_category(games, facts, prefs: PrefsView, linux: bool = False, friends=No
 
 
 _MIN_KINDS = ('smart', 'genre') + STUDIO_KINDS
+
+
+def shortcuts(groups, pins=(), hidden=(), cap: int = SHORTCUTS) -> list:
+    """The few categories worth a card under the Library's first view
+    (w-269), out of `groups` (categories()): your pins, Favourites, your
+    collections, then the first three For you rules it doesn't repeat. Only
+    ones with a game, none you hid, each once."""
+    by_key = {c.key: c for g in groups for c in g.cats if c.games}
+    hidden = set(hidden or ()) | set(READY_REPEATS)
+    keys = [*pins, *(k for k, c in by_key.items() if c.kind in ('fav', 'collection')),
+            *[k for k, c in by_key.items() if c.kind == 'smart' and k not in hidden][:3]]
+    return [by_key[k] for k in dict.fromkeys(keys) if k in by_key and k not in hidden][:cap]
 
 
 def browse(groups, hidden=(), caps=None, rows: bool = False) -> list[Group]:

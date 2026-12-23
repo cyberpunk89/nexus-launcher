@@ -7,7 +7,7 @@ import time
 from PyQt6.QtCore import QProcess, Qt, QTimer
 from PyQt6.QtWidgets import QApplication, QLineEdit
 
-from nexus import platform, winfocus
+from nexus import categories, platform, winfocus
 from nexus.platform import profile
 
 from .art import anim_ms, art_source, HERO_KINDS
@@ -480,9 +480,10 @@ class ControllerMixin:
                 and (self._filter_open() or not self._category_open()):
             self._toggle_filter()                   # w-117: View is the Filter popover
         elif act == 'view' and self.current() == self.LIBRARY:
-            views = ['home', 'grid', 'list']
-            self.set_view(views[(views.index(self._view) + 1) % 3])
-            QTimer.singleShot(anim_ms(50), self._focus_view)
+            page, views = self.catpage, categories.VIEWS    # a category's page: its own views
+            if not self._hub_open():
+                page.set_view(views[(views.index(page.view) + 1) % len(views)])
+                QTimer.singleShot(anim_ms(50), self._focus_category)
         elif act == 'search':
             if self.desk_search.isVisible():
                 self.desk_search.type(' ')           # Y on the keyboard: a space

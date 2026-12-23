@@ -224,7 +224,7 @@ portrait tiles with a caption gradient and pill badges, one accent colour.
 
 One window with a top bar — **Home · Library · Deals · News** on one rounded switch (the
 page you're on shows its name, the others their icon), then the page's own tabs (the
-Library's **Browse · All games · your pinned categories**), a **Search** button (or `/`),
+Library's **Ready · Categories · your pinned categories**), a **Search** button (or `/`),
 one group of round icons for **Downloads · System · Proton · Settings** (with badges —
 Downloads draws a progress ring, System shows running jobs, else health problems, and draws
 a disk-usage ring) and **＋** to install. No pop-up dialogs beyond file pickers: a question
@@ -265,9 +265,12 @@ window (or at a big Size) the page tabs fold into **More** first, then the label
   gaps. The
   layout is saved in `~/.config/nexus/library.json` (older layouts are migrated: the old
   Activity/Storage/Health/Proton cards become System in the same place).
-- **Library** — your Steam, Heroic and repack games together, as **Browse** (rows by
-  category) or **All games** (every game as a **Grid** with a tile-size slider and an A–Z
-  jump strip while sorted by name, or a dense **List**). One header row: the count and what
+- **Library** — your Steam, Heroic and repack games together. It opens on
+  **Ready**: your installed games as a **Grid** under headings that follow the order (This
+  week, This month, Not played yet; decades, scores or letters in the others), with a jump
+  strip on the right and a tile-size slider, or as a dense **List**. PgUp and PgDn go from
+  heading to heading. A few categories sit under the games; the **Categories** tab has them
+  all, as rows. One header row: the count and what
   the filter shows as soft tags, then **Installed / Everything**, sort, **Filter** (View on a
   controller), the view switch and ⋮ (Pick for me, New shelf, hidden rows, Refresh). Filter
   opens a panel of everything your games have, each value with a live count: played,

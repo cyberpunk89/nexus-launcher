@@ -35,6 +35,25 @@ def keys(groups):
 
 
 class Keys(unittest.TestCase):
+    def test_shortcuts(self):
+        """w-269: pins first, then Favourites, collections and three For you
+        rules; none hidden, empty or twice."""
+        def cat(key, kind, n=1):
+            return C.Category(key=key, kind=kind, title=key, tip='', glyph='', color=None,
+                              games=tuple({'slug': str(i)} for i in range(n)))
+        groups = [C.Group('for_you', "For you", tuple(
+                      cat(f'smart:{k}', 'smart')
+                      for k in ('continue', 'unfinished', 'never', 'almost', 'short', 'coop'))),
+                  C.Group('yours', "Yours", (cat('fav', 'fav'), cat('col:A', 'collection'),
+                                             cat('col:B', 'collection', 0),
+                                             cat('user:1', 'shelf'))),
+                  C.Group('genres', "Genres", (cat('genre:RPG', 'genre'),))]
+        self.assertEqual([c.key for c in C.shortcuts(groups, ['genre:RPG', 'fav', 'gone'],
+                                                     ['smart:almost'])],
+                         ['genre:RPG', 'fav', 'col:A', 'smart:unfinished', 'smart:short',
+                          'smart:coop'])
+        self.assertEqual(len(C.shortcuts(groups, cap=2)), 2)
+
     def test_new_keys_never_collide_with_smart_prefixes(self):
         for key in (C.FAV, C.COL + 'Weekend', C.SRC + 'steam'):
             self.assertFalse(key.startswith(smart.KEY_PREFIXES), key)

@@ -22,7 +22,7 @@ from .theme import G, SP
 
 # The header's scope (prefs.owned_view).
 OWN_WORDS = {'installed': "Installed", 'all': "Everything"}
-VIEWS = (('home', G['shelves'], "Browse — rows by category"), ('grid', G['grid'], "Grid"),
+VIEWS = (('grid', G['grid'], "Grid"),
          ('list', G['list'], "List"))
 
 
@@ -65,8 +65,6 @@ class LibraryMixin:
         i = self.sort.findData(sort)
         if i >= 0:
             self.sort.setCurrentIndex(i)
-        if self._view == 'home':
-            self.set_view('grid', save=False)
         self._scope_to('all' if chip == 'owned' else 'installed')
         self.set_filter(facets.of_key(chip))
 
@@ -93,8 +91,6 @@ class LibraryMixin:
         bl = bar.row
         bl.setContentsMargins(SP['5'], SP['4'], SP['5'], 0)
         bl.setSpacing(SP['2'])
-        title = label("Library", "PageTitle")
-        bl.addWidget(title)
         # Soft tags (w-117): how many games show, and what the filter is.
         self.count_label = label("", "SoftTagAccent")
         bl.addWidget(self.count_label, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -163,7 +159,7 @@ class LibraryMixin:
         self.own_seg.setVisible(self.prefs.show_owned)
         # A narrow window or the game panel open: these go, in this order; ⋮
         # offers the last two meanwhile.
-        bar.gives = [self.filter_tag, self.size_slider, title, self.count_label,
+        bar.gives = [self.filter_tag, self.size_slider, self.count_label,
                      self.sort, self.view_seg]
 
         self.filter_pop = Popover(self.desk if hasattr(self, 'desk') else page, 520)
@@ -180,14 +176,14 @@ class LibraryMixin:
         self.facet_panel.foot_row.addWidget(self.btn_together)
         self.filter_pop.body.addWidget(self.facet_panel)
         FRIENDS.changed.connect(self._friends_changed)
-        # Pinned categories as tabs (w-100): Browse, the pins, All
-        # categories; shown with a pin, on Browse, a page and the hub alike.
+        # The Library's tabs: Ready · Categories │ the pinned categories
+        # (w-100, w-269), on its two views and on a category's page alike.
         # w-118: they ride in the top bar's page_tabs slot while the Library shows.
         self.cat_tabs = CategoryTabs(36)
         self.cat_tabs.wanted = False
         self.cat_tabs.picked.connect(self._cat_tab_picked)
         self.topbar.mount_page_tabs(self.LIBRARY, self.cat_tabs)
-        self._grid_view = self.prefs.view if self.prefs.view in ('grid', 'list') else 'grid'
+        self._grid_view = self.prefs.view         # Ready's: the grid or the list
         self._restore_library_state()
 
         self.views = QStackedWidget()
@@ -200,6 +196,13 @@ class LibraryMixin:
             self._wire_view(v)
             self.views.addWidget(v)
         self.home.see_all.connect(self._see_all)
+        # Ready's foot: a few categories as cards (w-269).
+        self.ready_foot = CategoryRow()
+        self.ready_foot.opened.connect(self._open_shelf_key)
+        self.ready_foot.card_menu.connect(self._smart_menu)
+        self.ready_foot.show_all.connect(lambda: self.set_view('home'))
+        self.library.set_foot(self.ready_foot)
+        self.ready_foot.hide()
         # A category's own page (w-98): one more view, outside _views (the
         # toolbar's view switch never picks it).
         self._cat_key: str | None = None
@@ -258,21 +261,30 @@ class LibraryMixin:
         return self._views[self._view]
 
     def _shown_view(self):
-        """The view on screen: Shelves give way to the grid while a search
-        or filter is on, so this isn't always `view`."""
+        """The view on screen (a category's page isn't `view`)."""
         return self.views.currentWidget()
 
     def set_view(self, key, save=True):
-        self._view = key if key in self._views else 'home'
-        if self._view != 'home':
-            self._grid_view = self._view          # All games opens the last of these
-        self.view_seg.set_current(self._view)
-        self.views.setCurrentWidget(self.view)
+        """Ready as the grid or the list, or 'home', the Categories tab.
+        The Library always opens on Ready, so only its two are saved."""
+        was, self._view = self.view, key if key in self._views else 'grid'
+        ready = self._view != 'home'
         self._lib_bar.want(self.size_slider, self._view == 'grid')
-        self._lib_bar.want(self.sort, self._view != 'home')
-        if save:
-            self.prefs.view = self._view
-            self.prefs.save()
+        for w in (self.sort, self.view_seg):
+            self._lib_bar.want(w, ready)
+        self.btn_filter.setVisible(ready)
+        if ready:
+            self._grid_view = self._view
+            self.view_seg.set_current(self._view)
+            if save:
+                self.prefs.view = self._view
+                self.prefs.save()
+        elif self.search.text():
+            self.search.clear()                   # it is Ready's, as the filter is
+        if not self._category_open():
+            self.views.setCurrentWidget(self.view)
+            if self.view is not was and self.views.isVisible():
+                settle_in(self.view)
         if self._games or save:
             self.apply_filter()
 
@@ -314,7 +326,10 @@ class LibraryMixin:
         value stands for (Play together, a shelf of yours), over it."""
         self._facets, self._lens = facets.clean(state), lens
         self._save_library_state()
-        self.apply_filter()
+        if self._view == 'home' and (self._facets or lens):
+            self.set_view(self._grid_view, save=False)      # Categories isn't filtered
+        else:
+            self.apply_filter()
 
     def _facet_toggled(self, group: str, value: str):
         self.set_filter(facets.toggle(self._facets, group, value), self._lens)
@@ -343,8 +358,9 @@ class LibraryMixin:
 
     def _restore_library_state(self):
         st = self.prefs.library_state
-        # All games starts on Name A-Z until a sort is chosen (w-116).
-        i = self.sort.findData(st.get('sort', 'name'))
+        # Ready reads by when you played, until another order is chosen.
+        # Coming from Browse as the first view, no order was on show.
+        i = self.sort.findData('played' if self.prefs.view_moved else st.get('sort', 'played'))
         if i >= 0:
             self.sort.blockSignals(True)
             self.sort.setCurrentIndex(i)
@@ -757,7 +773,11 @@ class LibraryMixin:
                                if self._load_error and not self._games else None, pending)
             return
         q = self.search.text().strip().lower()
-        state, lens = self._facets, self._lens
+        if q and self._view == 'home':
+            self.set_view(self._grid_view, save=False)      # a search lands on Ready
+            return
+        ready = self._view != 'home'
+        state, lens = (self._facets, self._lens) if ready else ({}, None)
         together = str(lens or '').startswith(smart.FRIENDS_KEY)
         self.btn_clear_filter.setVisible(bool(state or lens))
         self.btn_edit_shelf.setVisible(smart.is_user(lens) or together)
@@ -780,14 +800,8 @@ class LibraryMixin:
         self._facet_pool = pool
         games = facets.apply(pool, facts_now, state, linux=linux)
         self._shown_games = games                  # what "Surprise me" picks from here
-        # A search or filter reads better as a grid than as shelves.
-        if self._view == 'home' and (q or state or lens or self._scope() != 'installed'):
-            self.views.setCurrentWidget(self.library)
-            target = self.library
-        else:
-            self.views.setCurrentWidget(self.view)
-            target = self.view
-        self._lib_bar.want(self.sort, target is not self._views['home'])
+        target = self.view
+        self.views.setCurrentWidget(target)
         games[:] = categories.sort_games(games, self.sort.currentData(), self._smart_facts())
         if self._load_error and not self._games:
             empty = f"Couldn't load the library — {self._load_error}"
@@ -795,11 +809,17 @@ class LibraryMixin:
             empty = "Loading your library…"
         elif self._games and not games:
             empty = "No games match the search or filter."
+            if words and self._scope() != 'all' and self.prefs.show_owned \
+                    and any(found(g) for g in self._games if not g.get('hidden')):
+                empty = "No installed game matches. Everything has one that does."
         else:
             empty = None
         pending = [j for j in self.jobs.jobs if j.kind == 'install' and j.active]
         self._pending_ids = tuple(id(j) for j in pending)
-        n, total = len(games), len(facets.apply(mine, facts_now, {'show': state.get('show', [])}))
+        # "3 of 14" says what a filter left of the scope; without one,
+        # "14 of 219" says how much of it all is installed.
+        whole = mine if words or state or lens or not self.prefs.show_owned else self._games
+        n, total = len(games), len(facets.apply(whole, facts_now, {'show': state.get('show', [])}))
         self.count_label.setText(f"{n} of {total}" if n != total else
                                  f"{n} game{'s' if n != 1 else ''}")
         self._sync_filter_text()
@@ -816,6 +836,7 @@ class LibraryMixin:
                     target.set_groups(*self._browse_groups(games))
         elif target is self.library:
             self._sections = self._grid_sections(games)
+            self._sync_ready_foot(not (words or state or lens) and bool(games))
             target.set_games(games, empty, pending, self._sections)
         else:
             target.set_games(games, empty, pending)
@@ -824,6 +845,7 @@ class LibraryMixin:
         self._sync_index()
         self._sync_cat_tabs()
         self._refresh_home(empty, pending)
+        self._tell_view_moved()
 
     def _scope(self) -> str:
         """The header's Installed / Everything (Installed while owned games
@@ -943,8 +965,10 @@ from .input import focus_and_reveal  # noqa: E402
 from .jobs import cli_json  # noqa: E402
 from .letters import SectionIndex  # noqa: E402
 from .library import KeepPlace, LibraryView, ListView  # noqa: E402
+from .motion import settle_in  # noqa: E402
 from .popover import Popover  # noqa: E402
 from .setup import found_counts  # noqa: E402
+from .shelves import CategoryRow  # noqa: E402
 from .theatre import _search_norm  # noqa: E402
 from .tiles import GameTile  # noqa: E402
 from .topbar import CollectionChip  # noqa: E402

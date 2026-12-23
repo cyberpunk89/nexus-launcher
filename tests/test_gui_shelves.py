@@ -346,12 +346,14 @@ class UserShelves(unittest.TestCase):
         w._show_filter(key)
         self.assertEqual(w._lens, key)
         w._clear_filter()
+        w.set_view('home', save=False)
         self.assertEqual(self.divider().btn_hidden.text(), "1 hidden")
         w._unhide_smart(key)
         self.assertIn("Mine", self.rows())
         # Remove: gone everywhere, kept in the file, Undo brings it back.
         w._show_filter(key)
         w._remove_shelf(s['id'])
+        w.set_view('home', save=False)
         self.assertNotIn("Mine", self.rows())
         self.assertIsNone(w._lens)                      # what was on screen lets go of it
         self.assertTrue(self.saved()['smart_shelves'][0]['removed'])

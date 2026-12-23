@@ -1894,12 +1894,12 @@ class Pins(_Rich):
         return self.win.cat_tabs
 
     def test_strip_without_pins(self):
-        """w-116: Browse and All games are fixed tabs, so the strip shows
+        """w-269: Ready and Categories are fixed tabs, so the strip shows
         with no pin too."""
         w = self.win
         self.assertEqual(w.prefs.category_pins, [])
         self.assertFalse(self.tabs().isHidden())
-        self.assertEqual(self.tabs().keys(), ['browse', 'games', 'all'])
+        self.assertEqual(self.tabs().keys(), ['games', 'browse'])
         w.open_category('src:steam')
         self.assertEqual(self.tabs().current(), '')            # not pinned: no tab
         self.assertEqual(w.catpage.header.btn_pin.text(), "Pin")
@@ -1914,9 +1914,10 @@ class Pins(_Rich):
         self.assertEqual(w.prefs.category_pins, ['src:steam'])
         self.assertEqual(w.catpage.header.btn_pin.text(), "Pinned")
         self.assertFalse(self.tabs().isHidden())
-        self.assertEqual(self.tabs().keys(), ['browse', 'games', 'src:steam', 'all'])
+        self.assertEqual(self.tabs().keys(), ['games', 'browse', 'src:steam'])
         self.assertEqual(self.tabs().current(), 'src:steam')
-        self.assertEqual(self.tabs().button('browse').text(), "Browse")
+        self.assertEqual(self.tabs().button('games').text(), "Ready")
+        self.assertEqual(self.tabs().button('browse').text(), "Categories")
         w.close_category()
         self.assertFalse(self.tabs().isHidden())           # Browse keeps the strip
         self.assertEqual(self.tabs().current(), 'browse')
@@ -1935,7 +1936,7 @@ class Pins(_Rich):
                 w2._on_library({'games': win_games(), 'disks': []}, '')
                 w2.go(w2.LIBRARY)
                 self.pump()
-                self.assertEqual(w2.cat_tabs.keys(), ['browse', 'games', 'src:steam', 'all'])
+                self.assertEqual(w2.cat_tabs.keys(), ['games', 'browse', 'src:steam'])
             finally:
                 drop(w2)
 
@@ -1943,12 +1944,12 @@ class Pins(_Rich):
         w = self.win
         w.prefs.category_pins = ['fav', 'src:steam']
         w.apply_filter()
-        self.assertEqual(self.tabs().keys(), ['browse', 'games', 'fav', 'src:steam', 'all'])
+        self.assertEqual(self.tabs().keys(), ['games', 'browse', 'fav', 'src:steam'])
         w.open_category('src:steam')
         self.assertEqual(w.catpage.header.btn_pin.text(), "Pinned")
         w.catpage.header.btn_pin.click()
         self.assertEqual(w.prefs.category_pins, ['fav'])
-        self.assertEqual(self.tabs().keys(), ['browse', 'games', 'fav', 'all'])
+        self.assertEqual(self.tabs().keys(), ['games', 'browse', 'fav'])
         self.assertEqual(w.catpage.header.btn_pin.text(), "Pin")
         w.catpage.header.btn_pin.click()                   # and back, last
         self.assertEqual(w.prefs.category_pins, ['fav', 'src:steam'])
@@ -1983,17 +1984,17 @@ class Pins(_Rich):
         self.assertTrue(self.on_page('fav'))
         QApplication.processEvents()
 
-    def test_all_games_tab(self):
-        """w-116: All games is the second tab, a divider after it, and opens
-        the plain grid (sorted by name on a fresh start) with every game."""
+    def test_ready_is_first(self):
+        """w-269: Ready · Categories │ pins. Ready is the installed games,
+        by when they were played on a fresh start."""
         w = self.win
         w.prefs.category_pins = ['fav']
         w.apply_filter()
         tabs = self.tabs()
-        self.assertEqual(tabs.keys()[:2], ['browse', 'games'])
+        self.assertEqual(tabs.keys()[:2], ['games', 'browse'])
         self.assertIsNotNone(tabs.divider)
         lay = tabs.seg.layout()
-        self.assertEqual(lay.indexOf(tabs.divider), lay.indexOf(tabs.button('games')) + 1)
+        self.assertEqual(lay.indexOf(tabs.divider), lay.indexOf(tabs.button('browse')) + 1)
         w.open_category('fav')
         tabs.button('games').click()
         self.assertFalse(w._category_open())
@@ -2005,7 +2006,7 @@ class Pins(_Rich):
         tabs.button('browse').click()
         self.assertIs(w.views.currentWidget(), w.home)
         self.assertEqual(tabs.current(), 'browse')
-        w.set_view('list', save=False)                     # All games keeps the last of grid/list
+        w.set_view('list', save=False)                     # Ready keeps the last of grid/list
         tabs.button('browse').click()
         tabs.button('games').click()
         self.assertIs(w.views.currentWidget(), w.listview)
@@ -2051,13 +2052,108 @@ class Pins(_Rich):
         self.tabs().button('browse').click()
         self.assertTrue(w.letters.isHidden())
 
-    def test_all_categories_tab_opens_hub(self):
+    def test_library_opens_on_ready(self):
+        """w-269: a fresh window opens on the grid, When played, whatever was
+        on show last; one that used to open on Browse says so once."""
+        import tempfile
+        from pathlib import Path
+        for old, told in (({}, 0), ({'view': 'home', 'library_state': {'sort': 'name'}}, 1),
+                          ({'view': 'list'}, 0)):
+            with tempfile.TemporaryDirectory() as d:
+                path = Path(d) / 'library.json'
+                path.write_text(json.dumps(old))
+                with mock.patch.object(nx.LibraryPrefs, 'PATH', path), \
+                        mock.patch.object(nx.LibraryPrefs, 'save', self._saved[1]):
+                    w2 = nx.MainWindow()
+                    try:
+                        w2._facts_idx = facts_index()
+                        w2._sync_facts = lambda: False
+                        w2.toast = mock.Mock()
+                        w2.show()
+                        w2._on_library({'games': win_games(), 'disks': []}, '')
+                        w2.prefs.save()                 # before the Library was seen
+                        self.assertEqual(nx.LibraryPrefs().view_moved, bool(told))
+                        w2.go(w2.LIBRARY)
+                        self.pump()
+                        self.assertEqual(w2.cat_tabs.current(), 'games')
+                        self.assertIs(w2.views.currentWidget(),
+                                      w2.listview if old.get('view') == 'list' else w2.library)
+                        self.assertEqual(w2.sort.currentData(), 'played')
+                        self.assertEqual(w2.toast.call_count, told)
+                        w2.go(w2.HOME)
+                        w2.go(w2.LIBRARY)
+                        self.assertEqual(w2.toast.call_count, told)     # once
+                        w2.set_view('home')                             # not where it opens
+                        again = nx.LibraryPrefs()
+                        self.assertFalse(again.view_moved)
+                        self.assertEqual(again.view, old.get('view', 'x') == 'list'
+                                         and 'list' or 'grid')
+                    finally:
+                        drop(w2)
+
+    def test_ready_foot(self):
+        """Ready's foot: pins, Favourites, collections and three rules as
+        cards; not under a filter or a search; All opens Categories."""
+        w = self.win
+        w.prefs.category_pins = ['src:steam']
+        w.set_view('grid', save=False)
+        foot = w.ready_foot
+        self.assertFalse(foot.isHidden())
+        keys = [c.key for c in foot.strip.cards]
+        self.assertEqual(keys[0], 'src:steam')
+        self.assertIn('fav', keys)
+        self.assertNotIn('smart:never', keys)              # Ready's own section
+        w.set_filter({'store': ['steam']})
+        self.assertTrue(foot.isHidden())
+        w.set_filter({})
+        self.assertFalse(foot.isHidden())
+        foot.strip.cards[0].opened.emit(foot.strip.cards[0].key)
+        self.assertTrue(self.on_page('src:steam'))
+        w.close_category()
+        self.assertEqual(self.tabs().current(), 'games')
+        foot.kicker.btn_all.click()
+        self.assertEqual(self.tabs().current(), 'browse')
+
+    def test_a_filter_or_a_search_is_readys(self):
+        w = self.win
+        w.set_filter({'store': ['steam']})
+        self.assertEqual(self.tabs().current(), 'games')
+        self.assertFalse(w.btn_filter.isHidden())
+        self.tabs().button('browse').click()               # Categories shows it all
+        self.assertIs(w.views.currentWidget(), w.home)
+        self.assertTrue(w.btn_filter.isHidden())
+        self.assertTrue(w.btn_clear_filter.isHidden())
+        self.assertEqual(w.filter_tag.text(), "Installed · every store")
+        self.assertEqual({g['slug'] for g in w._shown_games}, {
+            g['slug'] for g in w._games if not g.get('hidden') and not g.get('dup_of')
+            and nx.is_installed(g)})
+        self.tabs().button('games').click()                # and Ready is still filtered
+        self.assertEqual(w._facets, {'store': ['steam']})
+        self.assertFalse(w.btn_clear_filter.isHidden())
+        w.set_filter({})
+        self.tabs().button('browse').click()
+        w.search.setText("a")
+        w.apply_filter()
+        self.assertEqual(self.tabs().current(), 'games')
+        self.tabs().button('browse').click()
+        self.assertEqual(w.search.text(), '')
+        self.assertEqual(self.tabs().current(), 'browse')
+
+    def test_pads_view_on_a_page_changes_the_pages_view(self):
+        w = self.win
+        w.open_category('src:steam')
+        was = w.catpage.view
+        w._pad_action('view')
+        self.assertNotEqual(w.catpage.view, was)
+        self.assertTrue(self.on_page('src:steam'))
+
+    def test_hub_is_under_categories(self):
         w = self.win
         w.prefs.category_pins = ['fav']
         w.apply_filter()
-        self.tabs().button('all').click()
+        w._open_hub()
         self.assertTrue(self.on_hub())
-        self.assertEqual(self.tabs().current(), 'all')
+        self.assertEqual(self.tabs().current(), 'browse')
         self.assertFalse(self.tabs().isHidden())
         self.tabs().button('fav').click()
         self.assertTrue(self.on_page('fav'))
@@ -2229,7 +2325,7 @@ class TheatreRows(_Theatre):
         w.set_theatre(False)
         w.go(w.LIBRARY)
         w.apply_filter()
-        self.assertEqual(w.cat_tabs.keys(), ['browse', 'games', 'col:Empty', 'fav', 'all'])
+        self.assertEqual(w.cat_tabs.keys(), ['games', 'browse', 'col:Empty', 'fav'])
         w.cat_tabs.button('col:Empty').click()
         self.assertTrue(self.on_page('col:Empty'))
         self.assertEqual(w.catpage.shown_games(), [])
@@ -2485,6 +2581,7 @@ class Header(_Rich):
 
     def test_restored_from_library_state(self):
         w = self.win
+        w.set_view('grid', save=False)
         w.prefs.library_state = {'sort': 'most', 'status': 'all', 'chip': 'steam'}
         w._restore_library_state()
         w.apply_filter()

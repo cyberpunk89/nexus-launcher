@@ -384,6 +384,40 @@ class CategoryStrip(ShelfRow):
         return next((c for c in self.cards if c.key == key), None)
 
 
+class CategoryRow(QWidget):
+    """One strip of category cards under its kicker, for the foot of another
+    view (w-269, the Library's first view). `opened(key)`, `card_menu(key,
+    where)`, `show_all()`."""
+    opened = pyqtSignal(str)
+    card_menu = pyqtSignal(str, QPoint)
+    show_all = pyqtSignal()
+
+    def __init__(self, title: str = "Categories"):
+        super().__init__()
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(SP['5'], SP['4'], SP['5'], SP['6'])
+        lay.setSpacing(SP['2'])
+        self.kicker = BrowseKicker('categories', title)
+        self.kicker.hub.connect(lambda _k: self.show_all.emit())
+        lay.addWidget(self.kicker)
+        self.strip: CategoryStrip | None = None
+
+    def set_cats(self, cats, total: int):
+        """`cats` as cards; "All `total` ›" in the kicker."""
+        old = self.strip
+        if old is None or old.scale != LOOK['scale']:
+            self.strip = CategoryStrip('categories', 'poster')
+            self.strip.opened.connect(self.opened)
+            self.strip.card_menu.connect(self.card_menu)
+            self.layout().addWidget(self.strip)
+            if old is not None:
+                old.hide()
+                old.deleteLater()
+        self.kicker.set_count(total, len(cats))
+        self.kicker.set_look('accent')
+        self.strip.set_cats(cats, 'accent')
+
+
 # Browse's groups (w-115): the colour of each kicker's disc and spines, and
 # the line under its title. Yours takes its first row's colour.
 GROUP_ROLE = {'for_you': 'col_mint', 'eras': 'accent', 'genres': 'col_sky',
@@ -404,7 +438,7 @@ class BrowseKicker(QWidget):
     hub = pyqtSignal(str)
     new_shelf = pyqtSignal()                 # Yours' New shelf (w-117)
 
-    LINKS = ('for_you', 'genres', 'studios')
+    LINKS = ('for_you', 'genres', 'studios', 'categories')
 
     def __init__(self, gkey: str, title: str):
         super().__init__()
@@ -419,7 +453,7 @@ class BrowseKicker(QWidget):
         self.disc.setFixedSize(34, 34)
         dl = QHBoxLayout(self.disc)
         dl.setContentsMargins(0, 0, 0, 0)
-        self.glyph = icon_label(categories.GROUP_GLYPH.get(gkey, G['library']), 18,
+        self.glyph = icon_label(categories.GROUP_GLYPH.get(gkey, G['shelves']), 18,
                                 P['subtext'])
         dl.addWidget(self.glyph, 0, Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self.disc, 0, Qt.AlignmentFlag.AlignVCenter)
