@@ -449,7 +449,7 @@ class Report(unittest.TestCase):
                                     'finish_s': 1.0})
         got = torrent.load_stats()
         self.assertEqual([x['at'] for x in got], list(range(5, 55)))
-        self.assertEqual([f.name for f in self.d.glob('stats.json*')],
+        self.assertEqual(sorted(f.name for f in self.d.glob('stats.json*')),
                          ['stats.json', 'stats.json.lock'])        # no .tmp left behind
         # Junk is no history; the next sample starts clean.
         (self.d / 'stats.json').write_text('{nope')
