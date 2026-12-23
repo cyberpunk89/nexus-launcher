@@ -28,7 +28,7 @@ class File(unittest.TestCase):
         self.assertEqual((ev.name, ev.game), ("Showtime", "Stranger Than Heaven"))
         self.assertEqual((ev.start, ev.end, ev.release),
                          (date(2027, 1, 7), date(2027, 1, 29), date(2027, 1, 15)))
-        self.assertIsNone(ev.appid)
+        self.assertEqual(ev.appid, 4260840)
         self.assertEqual([lk['key'] for lk in ev.looks], ['showroom', 'poster'])
         self.assertEqual([t['key'] for t in ev.themes], ['showroom', 'poster'])
         self.assertIn('{game}', ev.offer)
@@ -48,6 +48,19 @@ class File(unittest.TestCase):
                          ('countdown', 'record', 'vertical'))
         self.assertTrue(k['play_ticket'] and k['jp_accents'])
         self.assertFalse(k['sounds'] or k['confetti'])
+
+    def test_the_light_look_wears_the_seal(self):
+        self.assertEqual(events.resolve_knobs(showtime(), {}, 'showroom')['logo'], 'vertical')
+        self.assertEqual(events.resolve_knobs(showtime(), {}, 'poster')['logo'], 'seal')
+
+    def test_the_tour(self):
+        ev = showtime()
+        self.assertEqual([(s['place'], s['year']) for s in ev.stops],
+                         [("Kokura", 1915), ("Kure", 1929), ("Osaka", 1943), ("Atami", 1951),
+                          ("Tokyo", 1965)])
+        nights = [events.stop_on(ev, date(2027, 1, d)) for d in range(7, 30)]
+        self.assertEqual(nights, sorted(nights))
+        self.assertTrue(all(nights.count(i) in (4, 5) for i in range(5)))
 
     def test_themes_and_looks_register_and_read_well(self):
         for key, kind in (('showroom', 'dark'), ('poster', 'light')):

@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import event_art as art  # noqa: E402
 
 FPS, SECONDS = 30, 5.6
-SIZE = (1280, 800)
+SIZE = (1600, 1000)
 LENS, SENSOR = 45, 36
 # When things happen, in seconds
 TEAR, FREE = 1.0, 1.45                          # the stub starts to tear; it is off
@@ -101,6 +101,12 @@ def add_scraps(frame: Matrix, height: float) -> list:
     return out
 
 
+def riding(names) -> list:
+    """The objects of these parts with the letters that stand on them, and where they rest."""
+    return [(o, o.matrix_world.copy()) for o in bpy.data.objects
+            if o.name in names or o.get('on') in names]
+
+
 def key(target, path: str, value, frame: int, index: int = -1) -> None:
     if index < 0:
         setattr(target, path, value)
@@ -134,6 +140,7 @@ def build(parts: list, cpu: bool):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.preferences.addon_enable(module='cycles')
     scene = bpy.context.scene
+    art.reword(parts)
     for part in parts:
         art.add_part(part, 'on')
     art.add_lettering(parts)
@@ -164,8 +171,12 @@ def build(parts: list, cpu: bool):
     scraps = add_scraps(frame, height)
     n2, right2, up2, _l, _h, at2 = art.face(named['ticket.card'])
     foot_frame = Matrix.Translation(at2(0.5, 0)) @ Matrix(np.column_stack((right2, up2, n2)).tolist()).to_4x4()
-    card_parts = [o for o in objects if o.name in ('ticket.card', 'ticket.letters', 'ticket.border')
-                  or o.name.startswith('No. ')]
+    bpy.context.view_layer.update()
+    stub, card_parts = riding(STUB), riding(('ticket.card', 'ticket.letters', 'ticket.border'))
+    turning = []
+    for thing, pieces in SPIN.items():
+        v = named[f'{thing}.disc']['v']
+        turning.append((Vector((v.min(0) + v.max(0)) / 2), riding([f'{thing}.{p}' for p in pieces])))
 
     cam = bpy.data.cameras.new('camera')
     cam.lens, cam.sensor_width, cam.clip_end = LENS, SENSOR, 1000
@@ -189,20 +200,14 @@ def build(parts: list, cpu: bool):
         eye.rotation_mode = 'QUATERNION'
         key(eye, 'rotation_quaternion', (target - pos).to_track_quat('-Z', 'Y'), f)
         key(cam.dof, 'focus_distance', dist, f)
-        for name in STUB:
-            objects[name].rotation_mode = 'QUATERNION'
-            place, turn, _ = stub_at(t, frame).decompose()
-            key(objects[name], 'location', place, f)
-            key(objects[name], 'rotation_quaternion', turn, f)
-            key(objects[name], 'hide_render', t > FREE + 0.95, f)
-        for obj in card_parts:
-            if f == 0:
-                obj['rest'] = [x for row in obj.matrix_world for x in row]
-            rest = Matrix([obj['rest'][i:i + 4] for i in range(0, 16, 4)])
-            loc, rot, _ = (recoil_at(t, foot_frame) @ rest).decompose()
-            obj.rotation_mode = 'QUATERNION'
-            key(obj, 'location', loc, f)
-            key(obj, 'rotation_quaternion', rot, f)
+        for move, things in ((stub_at(t, frame), stub), (recoil_at(t, foot_frame), card_parts)):
+            for obj, rest in things:
+                place, turn, _ = (move @ rest).decompose()
+                obj.rotation_mode = 'QUATERNION'
+                key(obj, 'location', place, f)
+                key(obj, 'rotation_quaternion', turn, f)
+        for obj, _rest in stub:
+            key(obj, 'hide_render', t > FREE + 0.95, f)
         s = t - TEAR - 0.25
         for obj, start, speed, spin in scraps:
             u = max(0.0, s)
@@ -221,16 +226,19 @@ def build(parts: list, cpu: bool):
         key(spot, 'energy', SPOT * (1 - 0.85 * ramp(t, SWING + 0.3, 1.2)), f)
         key(bulbs, 'default_value', max(0.0, min(1.0, (t - FOOT) / 0.75)), f)
         key(back.inputs['Strength'], 'default_value', blend(0.008 + 0.03 * ramp(t, SWING, 0.9), 0.22, up_), f)
-        for thing, pieces in SPIN.items():
-            v = named[f'{thing}.disc']['v']
-            c = Vector((v.min(0) + v.max(0)) / 2)
-            turn = Matrix.Rotation(-3.49 * max(0.0, t - FOOT), 4, 'Z')          # 33 1/3 a minute
-            for piece in pieces:
-                obj = objects.get(f'{thing}.{piece}')
-                if obj is not None:
-                    key(obj, 'location', c - turn.to_3x3() @ c, f)
-                    key(obj, 'rotation_euler', turn.to_euler(), f)
+        turn = Matrix.Rotation(-3.49 * max(0.0, t - FOOT), 4, 'Z')              # 33 1/3 a minute
+        for c, things in turning:
+            for obj, rest in things:
+                place, way, _ = (Matrix.Translation(c) @ turn @ Matrix.Translation(-c) @ rest).decompose()
+                obj.rotation_mode = 'QUATERNION'
+                key(obj, 'location', place, f)
+                key(obj, 'rotation_quaternion', way, f)
 
+    return scene, ready(scene, cpu)
+
+
+def ready(scene, cpu: bool) -> str:
+    """A film's render settings; returns the graphics card's name, '' for the processor."""
     # The worn look is what costs time; over many samples and frames less will do
     for mat in bpy.data.materials:
         for node in mat.node_tree.nodes if mat.node_tree else ():
@@ -248,16 +256,17 @@ def build(parts: list, cpu: bool):
     scene.render.image_settings.color_mode = 'RGBA'
     scene.render.fps = FPS
     scene.render.use_persistent_data = True
-    return scene, device
+    return device
 
 
-def main(argv: list) -> None:
+def shoot(argv: list, build, seconds: float, usage: str) -> None:
+    """The command line of a film: `build(parts, cpu)` gives the scene and the device."""
     def option(name, default):
         return argv[argv.index(name) + 1] if name in argv else default
-    first, last = map(int, option('--frames', f'0-{round(FPS * SECONDS)}').split('-'))
+    first, last = map(int, option('--frames', f'0-{round(FPS * seconds)}').split('-'))
     step, draft = int(option('--step', '1')), '--draft' in argv
     if len(argv) < 2 or argv[0].startswith('--'):
-        sys.exit(__doc__)
+        sys.exit(usage)
     out = Path(argv[1]).resolve()
     out.mkdir(parents=True, exist_ok=True)
     scene, device = build(art.load(Path(argv[0]).resolve()), '--cpu' in argv)
@@ -271,4 +280,4 @@ def main(argv: list) -> None:
 
 
 if __name__ == '__main__':
-    main(sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else [])
+    shoot(sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else [], build, SECONDS, __doc__)

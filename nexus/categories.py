@@ -4,10 +4,12 @@ as one model the category page, Browse and Theatre share. Pure functions
 over plain dicts, no Qt (Theatre and the Ribbon import it too).
 
 Keys: the smart keys of nexus/smart.py (`smart:<rule>`, `genre:<name>`,
-`user:<id>`) plus five of its own, which never start like a smart key:
+`user:<id>`) plus six of its own, which never start like a smart key:
 `fav` (your favourites), `col:<name>` (a collection; the name may hold
 ':', so it is everything after the prefix), `src:<source>` (a store), and
-`dev:<id>` / `pub:<id>` (a studio, kinds 'developer' / 'publisher').
+`dev:<id>` / `pub:<id>` (a studio, kinds 'developer' / 'publisher'), and
+`era:<decade>` (the games of a decade; only while PrefsView.eras is on: a
+theme event's `era_shelf` knob).
 Play together's `friends:` keys stay a filter, not a category.
 
 Studios (w-112), from the facts index's `developers` / `publishers`:
@@ -38,12 +40,15 @@ from .smart import USER
 
 FAV, COL, SRC = 'fav', 'col:', 'src:'
 DEV, PUB = 'dev:', 'pub:'
+ERA = 'era:'
+ERA_FIRST = 1980             # everything older is one category, `era:old`
 STUDIO_KINDS = ('developer', 'publisher')
 STUDIO_DEFAULT = 'dev'       # the studios group lists developers unless told 'pub'
 STUDIO_MIN = 2               # games a studio needs for the hub and a page
 STORE_KEYS = tuple(k for k, _t in smart.STORES)
 # The groups, in the order every place shows them.
-GROUPS = (('for_you', "For you"), ('yours', "Yours"), ('genres', "Genres"),
+GROUPS = (('for_you', "For you"), ('yours', "Yours"), ('eras', "Decades"),
+          ('genres', "Genres"),
           ('studios', "Studios"), ('stores', "Stores"))
 # The Library's sort keys (SORT_MENU gives their words); w-265 added the facts ones.
 SORTS = ('played', 'name', 'most', 'added', 'size', 'release', 'score', 'length')
@@ -68,7 +73,8 @@ STORE_GLYPH = {'nexus': 'folder', 'steam': 'steam', 'heroic': 'wine', 'epic': 'l
                'gog': 'library'}
 STUDIO_GLYPH = {'developer': COLLECTION_ICONS['users'], 'publisher': COLLECTION_ICONS['rocket']}
 # Each group's glyph character (Browse's jump chips).
-GROUP_GLYPH = {'for_you': ICONS['sparkles'], 'yours': ICONS['star'], 'genres': ICONS['grid'],
+GROUP_GLYPH = {'for_you': ICONS['sparkles'], 'yours': ICONS['star'],
+               'eras': ICONS['history'], 'genres': ICONS['grid'],
                'studios': COLLECTION_ICONS['users'], 'stores': ICONS['folder']}
 
 
@@ -77,18 +83,20 @@ class PrefsView:
     """What the model needs from library.json and the platform, as plain
     values: collection names in order, their looks ({name: {'icon',
     'color'}}), your shelves (smart.clean_shelf dicts), whether repacks are
-    on (config) and whether Heroic is (features.has('heroic'))."""
+    on (config), whether Heroic is (features.has('heroic')) and whether games
+    are grouped by decade."""
     collections: tuple = ()
     looks: dict = field(default_factory=dict)
     shelves: tuple = ()
     repacks: bool = True
     heroic: bool = False
+    eras: bool = False
 
 
 @dataclass(frozen=True)
 class Category:
     key: str
-    kind: str                 # smart, genre, fav, collection, shelf, store, developer, publisher
+    kind: str                 # smart, genre, fav, collection, shelf, store, developer, publisher, era
     title: str
     tip: str
     glyph: str                # the glyph character
@@ -134,12 +142,12 @@ class StudioFacts:
 
 _PREFIX_KINDS = (('smart:', 'smart'), ('genre:', 'genre'), (USER, 'shelf'),
                  (COL, 'collection'), (SRC, 'store'), (DEV, 'developer'),
-                 (PUB, 'publisher'))
+                 (PUB, 'publisher'), (ERA, 'era'))
 
 
 def kind_of(key) -> str | None:
-    """'smart', 'genre', 'shelf', 'fav', 'collection', 'store', 'developer'
-    or 'publisher'; None for anything else (a Play together key, a bad one)."""
+    """'smart', 'genre', 'shelf', 'fav', 'collection', 'store', 'developer',
+    'publisher' or 'era'; None for anything else (a Play together key, a bad one)."""
     if not isinstance(key, str):
         return None
     if key == FAV:
@@ -319,6 +327,25 @@ def raw_names(cat: Category, facts) -> list[str]:
                    if studio_id(n) == sid})
 
 
+# ---- decades ----
+def era_key(fact) -> str | None:
+    """The `era:` key of a game's release year, None when it isn't known."""
+    y = _year(fact)
+    if y is None:
+        return None
+    return f'{ERA}{y // 10 * 10}' if y >= ERA_FIRST else f'{ERA}old'
+
+
+def _era_words(key: str) -> tuple[str, str] | None:
+    """(title, tip) of an `era:` key, None for one that isn't a decade."""
+    era = key[len(ERA):]
+    if era == 'old':
+        return f"Before {ERA_FIRST}", f"Games that came out before {ERA_FIRST}"
+    if not re.fullmatch(r'[12]\d\d0', era) or int(era) < ERA_FIRST:
+        return None
+    return f"{era}s", f"Games that came out from {era} to {int(era) + 9}"
+
+
 def category(key, games, facts, prefs: PrefsView, linux: bool = False, friends=None,
              now: datetime | None = None, keep_empty: bool = False,
              index: dict | None = None) -> Category | None:
@@ -377,6 +404,12 @@ def category(key, games, facts, prefs: PrefsView, linux: bool = False, friends=N
         if len(hit) < STUDIO_MIN and not keep_empty:
             return None
         return _studio_category(role, sid, hit, facts)
+    elif kind == 'era':
+        words = _era_words(key) if prefs.eras else None
+        if words is None:
+            return None
+        hit = _by_played(g for g in games if era_key(facts.get(g.get('slug'))) == key)
+        (title, tip), glyph = words, GROUP_GLYPH['eras']
     else:
         src = key[len(SRC):]
         if not _store_ok(src, prefs):
@@ -400,9 +433,16 @@ def _keys(games, facts, prefs: PrefsView, linux: bool,
     return [('for_you', smart.rule_keys(linux)),
             ('yours', [FAV] + [COL + n for n in prefs.collections]
              + [USER + s['id'] for s in prefs.shelves if not s.get('removed')]),
+            ('eras', _era_keys(games, facts) if prefs.eras else []),
             ('genres', [f'genre:{name}' for name, _n in genres]),
             ('studios', [_ROLE_PREFIX[role] + sid for sid, _n in found]),
             ('stores', [SRC + k for k in STORE_KEYS])]
+
+
+def _era_keys(games, facts) -> list[str]:
+    """The decades with a game, oldest first."""
+    found = {era_key((facts or {}).get(g.get('slug'))) for g in games} - {None}
+    return sorted(found, key=lambda k: (k != ERA + 'old', k))
 
 
 def _genre_counts(games, facts) -> dict:
@@ -418,7 +458,8 @@ def categories(games, facts, prefs: PrefsView, linux: bool = False, friends=None
                now: datetime | None = None, studios: str = STUDIO_DEFAULT) -> list[Group]:
     """Every category with a game (and your shelves, even empty), grouped:
     For you (the smart rules), Yours (favourites, collections, shelves),
-    Genres (most games first), Studios (developers, or publishers with
+    Decades (oldest first, only with prefs.eras), Genres (most games first),
+    Studios (developers, or publishers with
     studios='pub'; STUDIO_MIN games, most first), Stores. Empty groups are
     left out."""
     now = now or datetime.now()
@@ -451,18 +492,20 @@ def any_category(games, facts, prefs: PrefsView, linux: bool = False, friends=No
 _MIN_KINDS = ('smart', 'genre') + STUDIO_KINDS
 
 
-def browse(groups, hidden=(), caps=None) -> list[Group]:
+def browse(groups, hidden=(), caps=None, rows: bool = False) -> list[Group]:
     """What Browse shows of `groups` (categories()): none of the `hidden`
     keys, a smart rule, genre or studio only with smart.MIN_GAMES games, at most
     `caps[group]` rows (CAPS by default; `more` counts the rest), empty
     groups left out. The groups given are not changed: the hub shows them
-    all."""
+    all. `rows`: every category gets a row of its own (Theatre), so a decade
+    needs smart.MIN_GAMES too; on a card one game is enough."""
     caps = CAPS if caps is None else caps
     hidden = set(hidden or ())
+    least = _MIN_KINDS + (('era',) if rows else ())
     out = []
     for g in groups:
         cats = [c for c in g.cats if c.key not in hidden
-                and (c.kind not in _MIN_KINDS or len(c.games) >= smart.MIN_GAMES)]
+                and (c.kind not in least or len(c.games) >= smart.MIN_GAMES)]
         cap = caps.get(g.key)
         more = 0
         if cap is not None and len(cats) > cap:

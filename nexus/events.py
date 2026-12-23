@@ -33,7 +33,13 @@ File format (see festive.toml):
                        status = "dawn" | "latte" for a light theme's status colours)
     [[looks]]          Looks it adds (key, name, theme, accent, partner, glow,
                        corners, snow); the first is the one "Try it" applies
+    [looks.knobs]      optional, under a [[looks]]: this Look's own value for a
+                       knob [knobs] lists too (another logo on the light Look);
+                       the user's own choice still wins, on every Look
     [knobs]            the event's own value for each knob in KNOBS it supports
+    [[stops]]          optional: the places a tour calls at (place, year), in
+                       order. They share the window's days evenly (stop_on);
+                       shown while the `tour` knob is on
     [jp]               optional Japanese strings for the jp_accents knob (plain
                        text, drawn small in FONTS.jp while the event is worn and
                        the knob is on): `kicker` above the Home widget's heading,
@@ -68,10 +74,13 @@ KNOBS = {
     'home_widget':  ('none', ('none', 'advent', 'countdown')),
     'widget_art':   ('sleeve', ('sleeve', 'plaque', 'crown', 'player')),   # the countdown's art
     'theatre_bg':   ('none', ('none', 'record', 'nave')),
+    'theatre_intro': (False, (False, True)),     # theatre.webm, once each time Nexus runs
     'play_ticket':  (False, (False, True)),
     'play_style':   ('plain', ('plain', 'drip')),         # Play's own look (w-238)
     'jp_accents':   (False, (False, True)),
     'logo':         ('default', ('default', 'vertical', 'seal', 'drip')),
+    'era_shelf':    (False, (False, True)),      # the Library's games by decade
+    'tour':         (False, (False, True)),      # [[stops]]: tonight's place
     'sounds':       (False, (False, True)),
     'confetti':     (False, (False, True)),
 }
@@ -81,6 +90,7 @@ _HEX = re.compile(r'#[0-9a-fA-F]{6}')
 _MD = re.compile(r'(\d\d)-(\d\d)')
 PALETTE = ('base', 'surface', 'overlay', 'overlay_hi', 'text', 'subtle', 'muted')
 LOOK_FIELDS = ('theme', 'accent', 'partner', 'glow', 'corners')
+MAX_STOPS = 12
 STATUS_SETS = ('dark', 'dawn', 'latte')
 JP_KEYS = ('kicker', 'resume')
 LEGACY_KEY = 'festive'            # the event the old `season` block belongs to
@@ -92,7 +102,7 @@ class Event:
     name: str
     start: object             # (month, day) every year, or a date (fixed range)
     end: object               # the last day, same kind as start
-    looks: tuple = ()         # dicts: key, name, theme, accent, partner, glow, corners, snow
+    looks: tuple = ()         # dicts: key, name, theme, accent, partner, glow, corners, snow, knobs
     themes: tuple = ()        # dicts: key, name, the PALETTE colours, kind, status
     knobs: dict = field(default_factory=dict)
     game: str | None = None
@@ -103,6 +113,7 @@ class Event:
     jp: dict = field(default_factory=dict)    # JP_KEYS -> short Japanese text (jp_accents)
     priority: int = 0                 # higher wins inside its window (w-238)
     free: bool = False                # free-to-play: no price, Wishlist / Install / Play
+    stops: tuple = ()                 # dicts: place, year (the `tour` knob)
     font: str | None = None           # bundled display face name (assets/fonts/<font>.ttf)
 
     @property
@@ -159,10 +170,16 @@ def _parse(raw: dict, fname: str) -> Event:
     if not isinstance(name, str) or not name.strip():
         raise ValueError("no name")
     start, end = _dates(raw.get('start'), raw.get('end'))
-    looks = tuple(_look(lk) for lk in _tables(raw, 'looks'))
+    looks = tuple(_look(lk, fname) for lk in _tables(raw, 'looks'))
     if not looks:
         raise ValueError("no [[looks]]")
     themes = tuple(_theme(t) for t in _tables(raw, 'themes'))
+    knobs = _knobs(raw.get('knobs'), fname)
+    for lk in looks:
+        for k in [k for k in lk['knobs'] if k not in knobs]:
+            log.warning("event file %s: look %s sets the knob %s, which [knobs] doesn't list",
+                        fname, lk['key'], k)
+            del lk['knobs'][k]
     texts = {}
     for k, default in (('offer', OFFER_TEXT), ('restored', RESTORED_TEXT)):
         v = raw.get(k, default)
@@ -174,12 +191,13 @@ def _parse(raw: dict, fname: str) -> Event:
             raise ValueError(f"{k} has a bad {{field}}: {e!r}") from None
         texts[k] = v
     return Event(key, name.strip(), start, end, looks, themes,
-                 _knobs(raw.get('knobs'), fname), _game(raw.get('game'), fname), **texts,
+                 knobs, _game(raw.get('game'), fname), **texts,
                  appid=_appid(raw.get('appid'), fname),
                  release=_release(raw.get('release'), fname),
                  jp=_jp(raw.get('jp'), fname),
                  priority=_priority(raw.get('priority'), fname),
                  free=_free(raw.get('free'), fname),
+                 stops=_stops(raw.get('stops'), fname),
                  font=_font(raw.get('font'), fname))
 
 
@@ -249,7 +267,7 @@ def _named(t: dict, what: str) -> dict:
     return {'key': key, 'name': name.strip()}
 
 
-def _look(t: dict) -> dict:
+def _look(t: dict, fname: str) -> dict:
     out = _named(t, 'look')
     for k in LOOK_FIELDS:
         if not isinstance(t.get(k), str):
@@ -258,6 +276,7 @@ def _look(t: dict) -> dict:
     if not isinstance(t.get('snow', False), bool):
         raise ValueError(f"look {out['key']}: snow is true or false")
     out['snow'] = t.get('snow', False)
+    out['knobs'] = _knobs(t.get('knobs'), fname)
     return out
 
 
@@ -307,11 +326,31 @@ def _jp(raw, fname) -> dict:
     return out
 
 
+def _plain(raw, limit: int) -> str:
+    """`raw` as one line of plain text, '' when it isn't that."""
+    text = ' '.join(raw.split()) if isinstance(raw, str) and raw.isprintable() else ''
+    return text if len(text) <= limit and not any(c in text for c in '<>&') else ''
+
+
+def _stops(raw, fname) -> tuple:
+    """The [[stops]]: a place (plain text) and a year each; a bad one is left
+    out with a log line."""
+    out = []
+    for t in raw if isinstance(raw, list) else ():
+        place = _plain(t.get('place'), 24) if isinstance(t, dict) else ''
+        year = t.get('year') if place else None
+        if type(year) is int and 1000 <= year <= 9999:
+            out.append({'place': place, 'year': year})
+        else:
+            log.warning("event file %s: stop %r ignored", fname, t)
+    return tuple(out[:MAX_STOPS])
+
+
 def _game(raw, fname) -> str | None:
     if raw is None:
         return None
-    text = ' '.join(raw.split()) if isinstance(raw, str) and raw.isprintable() else ''
-    if not text or len(text) > 80 or any(c in text for c in '<>&'):
+    text = _plain(raw, 80)
+    if not text:
         log.warning("event file %s: game must be a plain title, ignored", fname)
         return None
     return text
@@ -379,6 +418,16 @@ def end_text(ev: Event) -> str:
     return f"{day} {MONTHS[month - 1]}"
 
 
+def stop_on(ev: Event, today: date) -> int | None:
+    """Which of the event's stops (an index) the tour is at `today`: the
+    window's days shared evenly, in order. None outside it or without any."""
+    if not ev.stops or status(ev, today) != 'now':
+        return None
+    first = _on(window_id(ev, today), ev.start) if ev.recurring else ev.start
+    days = (window_end(ev, today) - first).days + 1
+    return min(len(ev.stops) - 1, (today - first).days * len(ev.stops) // days)
+
+
 # --- Knobs -------------------------------------------------------------------
 
 NEUTRAL = ('none', 'off', 'default', 'plain', False)   # a knob's "nothing of the event's"
@@ -387,25 +436,27 @@ ALL_LEVELS = ('background_strength',)                  # knobs that keep every v
 
 def knob_choices(ev: Event, k: str) -> tuple:
     """The values the user may pick for knob `k` under this event: the
-    knob's neutral value and the one the event's file sets, in KNOBS order,
-    never another event's values (w-238). Background strength keeps all its
+    knob's neutral value and the ones the event's file sets (for the event
+    or for one of its Looks), in KNOBS order, never another event's values (w-238). Background strength keeps all its
     levels. Empty for a knob the event doesn't list."""
     if k not in ev.knobs or k not in KNOBS:
         return ()
     vals = KNOBS[k][1]
     if k in ALL_LEVELS:
         return tuple(vals)
-    mine = ev.knobs[k]
-    return tuple(v for v in vals if v in NEUTRAL or v == mine)
+    mine = [ev.knobs[k]] + [lk['knobs'][k] for lk in ev.looks if k in lk.get('knobs', ())]
+    return tuple(v for v in vals if v in NEUTRAL or v in mine)
 
 
-def resolve_knobs(ev: Event, user) -> dict:
-    """Every knob's value: the default, then the event's, then the user's.
+def resolve_knobs(ev: Event, user, look: str | None = None) -> dict:
+    """Every knob's value: the default, then the event's, then the Look's
+    (`look`, its key; the event's first when None), then the user's.
     A user value only counts for a knob the event supports and only when it
     is one of that event's choices (knob_choices)."""
     user = user if isinstance(user, dict) else {}
     out = {k: spec[0] for k, spec in KNOBS.items()}
-    for k, v in ev.knobs.items():
+    lk = next((x for x in ev.looks if x['key'] == look), ev.looks[0] if ev.looks else {})
+    for k, v in {**ev.knobs, **lk.get('knobs', {})}.items():
         out[k] = v
         u = user.get(k)
         if _valid_knob(k, u) and any(u is c or (type(u) is type(c) and u == c)

@@ -24,6 +24,7 @@ from datetime import date
 
 from nexus import __version__, events, gamedb, localdeals, platform, stats, updates
 from nexus.features import has
+from nexus.platform import profile
 
 from .accounts import friends_problem, friends_status_text
 from .common import ATTRACT_MINUTES, CONFIG_PATH, HOME, INSTALL_BASE_DEFAULT, VOLUME_STEPS
@@ -2686,7 +2687,7 @@ class SettingsPage(QWidget):
 
     # ---- Special events (w-226) ----
     def _today(self) -> date:
-        return self._ev_state['today'] or date.today()
+        return self._ev_state['today'] or profile.today()
 
     def _event(self, key: str):
         return next((e for e in self._ev_state['cat'] if e.key == key), None)
@@ -2736,7 +2737,7 @@ class SettingsPage(QWidget):
             sec = self.groups[f'events.{key}']
             for ev, line, can_open in items:
                 entry = st['block']['by_key'].get(ev.key) or {}
-                knobs = events.resolve_knobs(ev, entry.get('knobs'))
+                knobs = seasons.knobs_for(ev, self.appearance.ap, entry.get('knobs'))
                 words = ' '.join(filter(None, [ev.game] + ([r.title for r in panel_rows(
                     ev, knobs)] if can_open else [])))
                 row = sec.add(EventCard(ev, key, line, knobs=knobs, worn=ev.key == worn,
@@ -2753,7 +2754,7 @@ class SettingsPage(QWidget):
     def _load_event_page(self, ev):
         st = self._ev_state
         entry = st['block']['by_key'].get(ev.key) or {}
-        knobs = events.resolve_knobs(ev, entry.get('knobs'))
+        knobs = seasons.knobs_for(ev, self.appearance.ap, entry.get('knobs'))
         got = seasons.worn(self.appearance.ap, st['block'], st['cat'])
         self.event_page.load(ev, knobs, events.status(ev, self._today()),
                              got is not None and got[0].key == ev.key,
@@ -2779,6 +2780,9 @@ class SettingsPage(QWidget):
             return
         if what == 'try':
             win.try_season(ev, self._today())
+        elif what == 'intro':
+            win.play_intro(ev)
+            return
         elif what == 'use':
             win.set_appearance({**win.prefs.appearance, **seasons.season_look(ev)})
         elif what == 'back':
@@ -2801,13 +2805,13 @@ class SettingsPage(QWidget):
         if ev is not None and ctl is not None:     # the strength row follows the background
             entry = st['block']['by_key'].get(key) or {}
             from .event_panel import STRENGTH_ON
-            ctl.setEnabled(events.resolve_knobs(ev, entry.get('knobs'))['background']
+            ctl.setEnabled(seasons.knobs_for(ev, self.appearance.ap, entry.get('knobs'))['background']
                            in STRENGTH_ON)
         if ev is not None:                          # "what it changes" follows the knobs
             from .event_panel import what_it_changes
             entry = st['block']['by_key'].get(key) or {}
             self.event_page.changes.setText(
-                what_it_changes(ev, events.resolve_knobs(ev, entry.get('knobs'))))
+                what_it_changes(ev, seasons.knobs_for(ev, self.appearance.ap, entry.get('knobs'))))
 
     # ---- Overview ----
     def _appearance_changed(self, _ap: dict):

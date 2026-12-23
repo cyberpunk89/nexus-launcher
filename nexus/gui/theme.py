@@ -308,7 +308,8 @@ LOOK = {'glow': 1.0, 'art_tint': True, 'light': False, 'scale': 1.0,   # read by
 # MainWindow._sync_event keeps it; with no event worn the key is None and the
 # knobs are the defaults.
 EVENT = {'key': None, 'knobs': {k: spec[0] for k, spec in events.KNOBS.items()},
-         'jp': {}}                # the worn event's [jp] strings while jp_accents is on
+         'jp': {},                # the worn event's [jp] strings while jp_accents is on
+         'tour': None}            # the worn event itself while its tour knob is on
 
 
 def event_piece(knob: str, value) -> bool:
@@ -323,6 +324,14 @@ def jp_text(key: str) -> str:
     """The worn event's Japanese `kicker` or `resume` string, '' when none
     is worn or jp_accents is off."""
     return EVENT['jp'].get(key, '')
+
+
+def tour_now(today) -> tuple[int, tuple] | None:
+    """(tonight's stop, every stop) of the worn event's tour, or None: no
+    event worn, no tour, or its window is over."""
+    ev = EVENT.get('tour')
+    at = events.stop_on(ev, today) if ev is not None else None
+    return None if at is None else (at, ev.stops)
 
 
 def is_light() -> bool:
@@ -1323,6 +1332,7 @@ def build_stylesheet(scale: float = 1.0) -> str:
         color: $on_art; }
     #Theatre[art="true"] QPushButton#TabItem:checked,
     #TheatreDetails QPushButton#TabItem:checked { color: $on_art; font-weight: 600; }
+    #Theatre QLabel#TheatreClock[art="true"], #TheatreDetails QLabel#TheatreClock { color: $on_art; }
     #Theatre #ShelfTitle { font-size: ${fs_lg}px; }
     QLabel#TheatreMeta { color: $on_art; font-size: ${fs_lg}px; font-weight: 500; }
     QLabel#TheatreAbout { color: $on_art; font-size: ${fs_base}px; }

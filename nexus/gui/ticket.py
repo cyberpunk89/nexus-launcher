@@ -16,13 +16,24 @@ from PyQt6.QtGui import (QBrush, QColor, QFont, QFontMetrics, QIcon, QLinearGrad
                          QPainterPath, QPen, QTransform)
 from PyQt6.QtWidgets import QPushButton, QWidget
 
+from nexus.platform import profile
+
 from .gameinfo import session_minutes
 from .motion import flash_on_press, level, tween
-from .theme import EVENT, event_piece, FONTS, GRAD, MS, P, R
+from .theme import EVENT, event_piece, FONTS, GRAD, MS, P, R, tour_now
 
 Face = namedtuple('Face', 'label stub role name')
 
 ADMIT = "ADMIT ONE"
+
+
+def admit_text() -> str:
+    """What the Play ticket's stub says: ADMIT ONE, or tonight's town
+    while the worn event is on tour ("KURE"; the year wouldn't fit)."""
+    tour = tour_now(profile.today())
+    if tour is None:
+        return ADMIT
+    return tour[1][tour[0]]['place'].upper()
 
 
 def ticket_face(kind: str, playing: bool, started: datetime | None, now: datetime,
@@ -32,7 +43,7 @@ def ticket_face(kind: str, playing: bool, started: datetime | None, now: datetim
     stub is the torn-off half and says how long the session has run."""
     if kind == 'play':
         if not playing:
-            return Face("Play", ADMIT, 'accent', "Play")
+            return Face("Play", admit_text(), 'accent', "Play")
         mins = session_minutes({'playing': True, 'session_start': started}, now)
         if mins is None:
             return Face("NOW PLAYING", '', 'accent', "Now playing")
@@ -253,7 +264,8 @@ class TicketButton(QPushButton):
         px = max(10.0, self.font().pixelSize() if self.font().pixelSize() > 0 else 0.34 * h)
         px = max(px, 0.36 * h)
         icon = self.icon()
-        isz = self.iconSize().width() if not icon.isNull() else 0
+        # (no Play icon on a game that runs: it is the disabled one, grey)
+        isz = self.iconSize().width() if not icon.isNull() and face.label != NOW_PLAYING else 0
         gap = 0.3 * isz if isz else 0.0
         f = self._font(px, True)
         while px > 9 and QFontMetrics(f).horizontalAdvance(face.label) + isz + gap > area.width():
@@ -392,9 +404,11 @@ class TicketButton(QPushButton):
         w, h = float(self.width()), float(self.height())
         pt = QPainter(self)
         pt.setRenderHint(QPainter.RenderHint.Antialiasing)
+        # A running game's button is disabled (nothing to press), not greyed out.
         enabled = self.isEnabled()
-        fill = _tint(face.role) if enabled else QColor(P['surface_2'])
-        ink = QColor(P['on_accent'] if enabled else P['muted'])
+        lit = enabled or face.label == NOW_PLAYING
+        fill = _tint(face.role) if lit else QColor(P['surface_2'])
+        ink = QColor(P['on_accent'] if lit else P['muted'])
         if enabled and self.isDown():
             fill = fill.darker(115)
         elif enabled and self.underMouse():
@@ -416,7 +430,7 @@ class TicketButton(QPushButton):
                 tr.translate(mx, my + 2 * t).rotate(6 * t).scale(1 - 0.1 * t, 1 - 0.1 * t).translate(-mx, -my)
                 pt.setTransform(tr, True)
             else:
-                pt.setOpacity(1.0 - 0.55 * t)
+                pt.setOpacity(1.0 - 0.2 * t)
             pt.fillPath(stub, fill.darker(112))
             pen = QPen(ink, 1.2, Qt.PenStyle.CustomDashLine)
             pen.setDashPattern([2.0, 2.5])

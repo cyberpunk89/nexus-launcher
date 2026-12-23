@@ -169,6 +169,36 @@ class Groups(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
+class Decades(unittest.TestCase):
+    """`era:` categories: only while PrefsView.eras is on (an event's knob)."""
+    def setUp(self):
+        self.games = [game('a', 5, 1), game('b', 0, None), game('c', 9, 2), game('d', 0, None),
+                      game('e', 0, None)]
+        self.facts = {'a': {'year': 1998}, 'b': {'year': 1991}, 'c': {'year': 2024},
+                      'd': {'year': 1976}, 'e': {'year': None}}
+
+    def test_a_group_by_decade_oldest_first(self):
+        groups = C.categories(self.games, self.facts, prefs(eras=True), now=NOW)
+        eras = next(g for g in groups if g.key == 'eras')
+        self.assertEqual([(c.key, c.title, len(c.games)) for c in eras.cats],
+                         [('era:old', "Before 1980", 1), ('era:1990', "1990s", 2),
+                          ('era:2020', "2020s", 1)])
+        self.assertEqual([g['slug'] for g in eras.cats[1].games], ['a', 'b'])   # last played
+        shown = next(g for g in C.browse(groups, hidden=['era:old']) if g.key == 'eras')
+        self.assertEqual([c.key for c in shown.cats], ['era:1990', 'era:2020'])  # one game is enough
+        self.assertNotIn('eras', [g.key for g in C.browse(groups, rows=True)])   # not for a row
+
+    def test_off_there_is_no_group_and_no_page(self):
+        self.assertNotIn('eras', [g.key for g in C.categories(self.games, self.facts, prefs())])
+        self.assertIsNone(C.category('era:1990', self.games, self.facts, prefs(), keep_empty=True))
+        self.assertTrue(C.is_key('era:1990'))                  # a hidden row is remembered
+
+    def test_not_a_decade(self):
+        for key in ('era:1995', 'era:1970', 'era:x', 'era:20100', 'era:'):
+            self.assertIsNone(C.category(key, self.games, self.facts, prefs(eras=True),
+                                         keep_empty=True), key)
+
+
 class Page(unittest.TestCase):
     def setUp(self):
         self.games, self.facts = library()

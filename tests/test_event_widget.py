@@ -320,12 +320,48 @@ class Player(Case):
         for size in ('small', 'wide'):
             w = self.make(self.hub(), size)
             self.assertIsNotNone(self.art(w), size)
-            self.assertIn("12 days to go", self.texts(w))
+            self.assertIn("12" if size == 'wide' else "12 days to go", self.texts(w))
             self.assertEqual(self.cta(w).face().label, "Pre-order")
+
+    def test_the_days_are_a_big_number_on_the_wide_card(self):
+        w = self.make(self.hub(), 'wide')
+        big = w.findChild(QLabel, "ShowDays")
+        self.assertEqual(big.text(), "12")
+        self.assertIn("days to go", self.texts(w))
+        self.assertEqual(big.parentWidget().accessibleName(), "12 days to go")
+        self.assertIsNone(self.make(self.hub(), 'small').findChild(QLabel, "ShowDays"))
 
     def test_the_sleeve_stands_beside_it_only_on_a_wide_card(self):
         self.assertGreater(self.art(self.make(self.hub(), 'wide'))._sw, 0)
         self.assertEqual(self.art(self.make(self.hub(), 'small'))._sw, 0)
+
+    def test_the_sleeves_sun_rises_day_by_day(self):
+        self.assertEqual([EW.sleeve_picture('showtime', d) for d in (40, 7, 1, 0, -3, None)],
+                         ['record-sleeve-7', 'record-sleeve-7', 'record-sleeve-1',
+                          'record-sleeve', 'record-sleeve', 'record-sleeve'])
+        self.assertEqual(EW.sleeve_picture('vespers', 5), 'record-sleeve')     # none of its own
+        self.assertEqual(self.art(self.make(self.hub(), 'wide')).cover, 'record-sleeve-7')
+
+    def test_tonights_stop_on_the_card(self):
+        import dataclasses
+        hub = self.hub()
+        stops = tuple({'place': p, 'year': 1900 + i} for i, p in enumerate(("Ona", "Twill")))
+        ev = dataclasses.replace(hub._events_cat[0], stops=stops, start=date(2027, 1, 30),
+                                 end=date(2027, 2, 2))
+        w = self.make(hub)
+        self.assertIsNone(w.findChild(EW.TourLine))
+        before = w.signature(hub)
+        with mock.patch.dict(EVENT, {'tour': ev}):
+            self.assertNotEqual(w.signature(hub), before)
+            w = self.make(hub)
+            line = w.findChild(EW.TourLine)
+            self.assertEqual((line.at, line.accessibleName()), (0, "Tonight: Ona, 1900"))
+            line.grab()
+            hub.dashboard.feed.data = {'today': '2027-02-01'}
+            w = self.make(hub)
+            self.assertIn("Tonight: Twill, 1901", self.texts(w))
+            hub.dashboard.feed.data = {'today': '2027-02-03'}           # the event is over
+            self.assertIsNone(self.make(hub).findChild(EW.TourLine))
 
     def test_without_the_pictures_it_is_the_drawn_sleeve(self):
         with mock.patch.object(EW.RecordPlayer, 'ready', staticmethod(lambda _e: False)):
@@ -400,8 +436,11 @@ class Pictures(unittest.TestCase):
     def test_an_events_pictures_stay_under_a_megabyte(self):
         root = Path(__file__).resolve().parents[1] / 'assets' / 'events'
         for folder in root.iterdir():
-            size = sum(f.stat().st_size for f in folder.rglob('*') if f.is_file())
+            files = [f for f in folder.rglob('*') if f.is_file()]
+            size = sum(f.stat().st_size for f in files if f.suffix != '.webm')
             self.assertLess(size, 1_000_000, folder.name)
+            film = sum(f.stat().st_size for f in files if f.suffix == '.webm')
+            self.assertLess(film, 3_500_000, folder.name)      # the intro and Theatre's
 
     def test_a_missing_picture_is_none(self):
         from nexus.gui import effects

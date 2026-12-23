@@ -6,7 +6,6 @@ import shutil
 import subprocess
 import sys
 import time
-from datetime import date
 
 from PyQt6.QtCore import pyqtSignal, QObject, QRectF, Qt, QTimer
 from PyQt6.QtGui import QFont, QIcon, QPainter, QPixmap
@@ -16,6 +15,7 @@ from PyQt6.QtWidgets import QApplication
 from nexus import instance as instance_mod, paths as NX, platform
 from nexus.features import has
 from nexus.instance import INSTANCE, INSTANCE_MAX
+from nexus.platform import profile
 from nexus.report import crash
 
 from . import seasons
@@ -348,7 +348,7 @@ def main():
     app.setDesktopFileName(NX.APP_ID)
     resolve_fonts()                       # before anything reads FONTS.ui
     prefs = LibraryPrefs()
-    look_back = seasons.settle_prefs(prefs, date.today())   # w-176/w-197: before the stylesheet,
+    look_back = seasons.settle_prefs(prefs, profile.today())   # w-176/w-197: before the stylesheet,
     apply_appearance(prefs.appearance)            # so the restore costs no second restyle
     base = QFont(FONTS.ui)
     base.setPixelSize(scaled(FS['sm']))

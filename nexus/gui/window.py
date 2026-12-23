@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (QApplication, QMainWindow, QSplitter, QSplitterHand
 
 from nexus import __version__, events, freebies, gamedb, localdeals, paths as NX, platform, stats
 from nexus.features import has
+from nexus.platform import profile
 
 from .. import smart, updates
 from .common import alive, CONFIG_PATH, HOME
@@ -164,6 +165,8 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         details panel, the activity strip, overlays and the hint bar."""
         central = GradientBackground()
         self.background = central
+        self.intro = None                            # a theme event's intro while it plays
+        self._theatre_intros = set()                 # events whose Theatre intro was seen
         # In the window from the start: set last, moving the finished tree of
         # ~2000 widgets in re-styled every one of them (~0.1 s at start-up).
         self.setCentralWidget(central)
@@ -308,7 +311,7 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self._event_day: date | None = None         # check_events' last day (w-238)
         self._event_timer = QTimer(self)            # a Nexus left running in the tray
         self._event_timer.setInterval(30 * 60 * 1000)
-        self._event_timer.timeout.connect(lambda: self.check_events(date.today()))
+        self._event_timer.timeout.connect(lambda: self.check_events(profile.today()))
         self.cursor_hider = CursorHider(self)
         self.hints = HintBar()
         outer_root.addWidget(self.hints)
@@ -505,8 +508,8 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         self.reload_library()
         self._note_version(used_before)
         if not self._first_run and not os.environ.get('NEXUS_NO_SETUP'):
-            QTimer.singleShot(2500, lambda: alive(self) and self.offer_season(date.today()))
-            self._event_day = date.today()          # start-up did the restore (app.py)
+            QTimer.singleShot(2500, lambda: alive(self) and self.offer_season(profile.today()))
+            self._event_day = profile.today()          # start-up did the restore (app.py)
             self._event_timer.start()
         if not self._first_run:                 # setup must not write library.json (w-15)
             self.prefs.starts += 1
@@ -946,6 +949,7 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         EVENT['key'] = got[0].key if got else None
         EVENT['knobs'] = got[1] if got else {k: spec[0] for k, spec in events.KNOBS.items()}
         EVENT['jp'] = dict(got[0].jp) if got and EVENT['knobs'].get('jp_accents') else {}
+        EVENT['tour'] = got[0] if got and EVENT['knobs'].get('tour') else None
         from .theme import load_event_fonts
         load_event_fonts(EVENT['knobs'] if got else None,  # w-225: lazily, once each
                          got[0].font if got else None)
@@ -976,6 +980,11 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
             if hero._keys['art'] is not None:
                 hero._load(hero._keys['art'][0])
         self._sync_effects()
+        eras = bool(EVENT['knobs'].get('era_shelf'))       # the Library's Decades row
+        if eras != getattr(self, '_eras_on', False):
+            self._eras_on = eras
+            if getattr(self, '_loaded', False):            # not there yet at the start
+                self.apply_filter()
 
     def _place_event_card(self, ev):
         """An event with a Home widget, worn for the first time (Try it, Use
@@ -1007,7 +1016,14 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         mine = {k: v for k, v in knobs.items() if k in ev.knobs and events._valid_knob(k, v)}
         block = self.prefs.events
         entry = block['by_key'].get(key) or {'offered': None, 'tried': False, 'knobs': {}}
-        entry = {**entry, 'knobs': {**entry['knobs'], **mine}}
+        kept = {**entry['knobs'], **mine}
+        # A knob the Looks set for themselves: picking what this Look has
+        # anyway means "as the Look has it", so the other Look keeps its own.
+        own = seasons.knobs_for(ev, self.prefs.appearance, {})
+        for k in mine:
+            if any(k in lk.get('knobs', ()) for lk in ev.looks) and mine[k] == own[k]:
+                del kept[k]
+        entry = {**entry, 'knobs': kept}
         self.prefs.events = {**block, 'by_key': {**block['by_key'], key: entry}}
         self.prefs.save()
         self._sync_event()
@@ -1428,8 +1444,49 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         return bool(text) or offered
 
     def try_season(self, s, today: date):
+        intro = self.cover_intro(s)             # over the page before it changes its look
         self.prefs.events = seasons.after_try(self.prefs.events, self.prefs.appearance, s, today)
         self.set_appearance({**self.prefs.appearance, **seasons.season_look(s)})
+        if intro is not None:
+            QTimer.singleShot(0, lambda: alive(intro) and intro.play())
+
+    def cover_intro(self, s, show=None, record=None):
+        """The event's intro, covering the window and ready to play(); None when
+        there is nothing to show or this isn't the moment (gui/intro.py)."""
+        from . import intro
+        show = show or intro.OPENING
+        if self.intro is not None or not intro.has_intro(s, show) or not intro.allowed(show) \
+                or not self.isVisible() or self.isMinimized() or now_playing(self._games) is not None:
+            return None
+        self.intro = intro.IntroOverlay(self.background, s, show, record)
+        self.intro.finished.connect(self._intro_over)
+        self.intro.cover()
+        self.focus_ring.update()                # it draws above everything: not over this
+        return self.intro
+
+    def _intro_over(self):
+        self.intro = None
+        self.focus_ring.update()
+        self.toasts.raise_()
+
+    def cover_theatre_intro(self):
+        """Theatre's own intro (its knob on, the event's look worn), covering the
+        window before the switch: once each time Nexus runs. None: just open."""
+        from . import intro
+        key = EVENT.get('key')
+        if not key or key in self._theatre_intros or not EVENT['knobs'].get('theatre_intro'):
+            return None
+        ev = next((e for e in self._events_cat if e.key == key), None)
+        over = self.cover_intro(ev, intro.THEATRE, self.record_place)
+        if over is not None:
+            self._theatre_intros.add(key)
+        return over
+
+    def play_intro(self, s):
+        """Settings › Special events, "Replay the intro"."""
+        over = self.cover_intro(s)
+        if over is not None:
+            over.play()
 
     def show_whats_new(self):
         """This version's notes as cards in the sheet, with the full release
@@ -1715,7 +1772,7 @@ from .deals import action_items, DealsPage  # noqa: E402
 from .downloads import IN_LIBRARY  # noqa: E402
 from .details import DetailsPanel  # noqa: E402
 from .downloads import DownloadsPage  # noqa: E402
-from .gameinfo import is_installed  # noqa: E402
+from .gameinfo import is_installed, now_playing  # noqa: E402
 from .input import (ControllerInput, focus_and_reveal, FocusRing, HintBar,  # noqa: E402
     install_input_mode, SpatialNav)
 from .install import InstallPage, RepackWatcher  # noqa: E402

@@ -18,7 +18,10 @@ texts sit beside the files in `assets/fonts/`.
 
 `assets/events/<event>/` holds pictures of original 3D models, rendered with
 Blender by `tools/event_art.py` (part of Nexus, MIT). No game art. The words on
-them are set in Oswald, listed above.
+them are set in Oswald, listed above. An event's intro (`intro.webm`, a silent VP9
+film, and `intro.webp`, its last picture) shows the same models:
+`tools/event_intro.py` renders the frames, `tools/event_film.py` makes the film.
+Theatre's own (`theatre.webm`) is made the same way with `tools/event_theatre.py`.
 
 ## Theme event masks
 

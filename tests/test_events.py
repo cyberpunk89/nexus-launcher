@@ -158,6 +158,30 @@ class Parse(unittest.TestCase):
         self.assertIsNone(ev.release)
 
 
+class Stops(unittest.TestCase):
+    STOPS = ''.join(f'[[stops]]\nplace = "{p}"\nyear = {y}\n'
+                    for p, y in (("Ona", 1901), ("Twill", 1920), ("Trey", 1950)))
+
+    def test_the_days_are_shared_in_order(self):
+        ev = one(event_toml(start='2027-02-10', end='2027-02-16', extra=self.STOPS))   # 7 days
+        self.assertEqual(ev.stops[1], {'place': "Twill", 'year': 1920})
+        got = [events.stop_on(ev, date(2027, 2, d)) for d in range(9, 18)]
+        self.assertEqual(got, [None, 0, 0, 0, 1, 1, 2, 2, None])
+
+    def test_over_the_new_year(self):
+        ev = one(event_toml(start='12-30', end='01-04', extra=self.STOPS))
+        got = [events.stop_on(ev, d) for d in (date(2026, 12, 30), date(2027, 1, 1),
+                                               date(2027, 1, 4), date(2027, 1, 5))]
+        self.assertEqual(got, [0, 1, 2, None])
+
+    def test_a_bad_stop_is_left_out(self):
+        bad = '[[stops]]\nplace = "<b>"\nyear = 1900\n[[stops]]\nplace = "Ona"\nyear = "x"\n'
+        with self.assertLogs('nexus.events', 'WARNING'):
+            ev = one(event_toml(extra=bad))
+        self.assertEqual(ev.stops, ())
+        self.assertIsNone(events.stop_on(ev, date(2027, 2, 12)))
+
+
 class Knobs(unittest.TestCase):
     EV = events.Event('k', "K", (1, 1), (1, 2), FIXED.looks,
                       knobs={'background': 'snow', 'confetti': True, 'logo': 'seal'})
@@ -177,6 +201,28 @@ class Knobs(unittest.TestCase):
                          ('snow', True, 'seal'))
         self.assertEqual(events.resolve_knobs(self.EV, 'junk'),
                          events.resolve_knobs(self.EV, {}))
+
+    def test_a_look_may_have_its_own_value(self):
+        looks = '''[[looks]]
+key = "%s"
+name = "N"
+theme = "nexus"
+accent = "gold"
+partner = "none"
+glow = "subtle"
+corners = "sharp"
+'''
+        with self.assertLogs('nexus.events', 'WARNING') as logs:
+            ev = one('key = "t"\nname = "T"\nstart = "01-01"\nend = "01-02"\n' + looks % 'dark'
+                     + looks % 'light' + '[looks.knobs]\nlogo = "seal"\nsounds = true\n'
+                     + '[knobs]\nlogo = "vertical"\n')
+        self.assertIn('sounds', logs.output[0])                 # not in [knobs]: no such choice
+        self.assertEqual([lk['knobs'] for lk in ev.looks], [{}, {'logo': 'seal'}])
+        for look, want in ((None, 'vertical'), ('dark', 'vertical'), ('light', 'seal')):
+            self.assertEqual(events.resolve_knobs(ev, {}, look)['logo'], want)
+            self.assertEqual(events.resolve_knobs(ev, {'logo': 'default'}, look)['logo'],
+                             'default')                         # the user's wins on every Look
+        self.assertEqual(events.knob_choices(ev, 'logo'), ('default', 'vertical', 'seal'))
 
     def test_background_presets_validate(self):
         spec = events.KNOBS['background']

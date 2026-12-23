@@ -8,20 +8,24 @@ texture, or snow), with the name in the event's display face, its Looks as
 chips and a small window drawn in the Look (`ThemeSample`). Under it, in the
 app's theme, a line of what the event changes and its actions.
 
-  now     banner (tall) + sample + footer: highlights, Try it / Wearing, Open ›
+  now     banner (tall) + sample, or the event's own stage picture
+          (assets/events/<key>/stage.webp) in its place + footer: highlights, Try it / Wearing, Open ›
   coming  short banner, a teaser: when it opens, the game, "In N days"
   past    a quiet row: a motif strip, name and dates, Use this look / Open ›
 
 A SettingRow underneath, so search, links and flashing work as on every row;
 `title` is the name and `desc` the line under it."""
 
+import math
 from datetime import date
 
 from PyQt6.QtCore import pyqtSignal, QPointF, QRectF, Qt
-from PyQt6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import (QBrush, QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen,
+    QRadialGradient)
 from PyQt6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
 from nexus import events
+from nexus.platform import profile
 
 from . import effects, snow
 from .art import ART
@@ -44,9 +48,11 @@ PHRASES = {
     ('home_widget', 'advent'): "the Advent widget on Home",
     ('home_widget', 'countdown'): "a countdown on Home",
     ('theatre_bg', 'record'): "a record in Theatre", ('theatre_bg', 'nave'): "the nave in Theatre",
+    ('theatre_intro', True): "an intro in Theatre",
     ('play_style', 'drip'): "a drip on Play", ('play_ticket', True): "a ticket Play button",
     ('logo', 'drip'): "a dripping logo", ('logo', 'vertical'): "a Japanese wordmark",
     ('logo', 'seal'): "a seal wordmark", ('jp_accents', True): "Japanese accents",
+    ('era_shelf', True): "your Library by decade", ('tour', True): "a town a night",
     ('confetti', True): "confetti when a game starts", ('sounds', True): "event sounds",
 }
 
@@ -110,11 +116,13 @@ def _rounded(rect: QRectF, r: float) -> QPainterPath:
 class EventBanner(QWidget):
     """The event's colours, its art or motif, and a scrim on the left so the
     words on it read. Children (the words, the sample) are laid on top."""
+    STAGE = 0.94                  # the stage picture's height, as a share of the banner's
 
-    def __init__(self, ev, height: int, art: bool = True):
+    def __init__(self, ev, height: int, art: bool = True, stage: bool = False):
         super().__init__()
         self.ev, self.pal, self.kind = ev, palette(ev), motif(ev)
-        self.url = steam_hero_url(ev.appid) if art else None
+        self.stage = stage and effects.art_image(ev.key, 'stage', 64) is not None
+        self.url = steam_hero_url(ev.appid) if art and not self.stage else None
         self._path = None
         self._pm = None
         self._asked = False
@@ -126,6 +134,10 @@ class EventBanner(QWidget):
 
     def art_shown(self) -> bool:
         return self._pm is not None and not LOOK['contrast']
+
+    def stage_shown(self) -> bool:
+        """The event's own rendered stage stands on the right."""
+        return self.stage and not LOOK['contrast']
 
     def showEvent(self, e):
         super().showEvent(e)
@@ -215,7 +227,25 @@ class EventBanner(QWidget):
         clear.setAlpha(0)
         g.setColorAt(1.0, clear)
         pt.fillRect(rect, QBrush(g))
+        if self.stage_shown() and self.width() >= scaled(NARROW):
+            self._paint_stage(pt, rect)
         pt.end()
+
+    def _paint_stage(self, pt, rect):
+        """The lit stage, standing on the banner's lower edge in a warm pool
+        of light."""
+        h = rect.height() * self.STAGE
+        img = effects.art_image(self.ev.key, 'stage', math.ceil(h * max(1.0, self.devicePixelRatioF())))
+        w = h * img.width() / img.height()
+        at = QRectF(rect.right() - w - scaled(SP['5']), rect.bottom() - h, w, h)
+        glow = QRadialGradient(at.center(), w * 0.62)
+        c = QColor(self.pal['accent'])
+        for stop, alpha in ((0.0, 0.34), (0.55, 0.12), (1.0, 0.0)):
+            c.setAlphaF(alpha)
+            glow.setColorAt(stop, c)
+        pt.fillRect(rect, QBrush(glow))
+        pt.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        pt.drawImage(at, img)
 
     def _paint_motif(self, pt, rect):
         if self.kind == 'snow':
@@ -355,7 +385,7 @@ class EventCard(SettingRow):
 
     def __init__(self, ev, state: str, line: str, *, knobs: dict, worn: bool = False,
                  today: date | None = None, keywords: str = ''):
-        today = today or date.today()
+        today = today or profile.today()
         self.ev, self.state, self.line = ev, state, line
         sub = self.subline(ev, state, today)
         super().__init__(ev.name, sub, None, keywords=f"{line} {keywords}", key=ev.key)
@@ -408,7 +438,7 @@ class EventCard(SettingRow):
 
     def _build_banner(self, outer, state, today):
         ev, p = self.ev, self.pal
-        self.banner = EventBanner(ev, NOW_H if state == 'now' else COMING_H)
+        self.banner = EventBanner(ev, NOW_H if state == 'now' else COMING_H, stage=state == 'now')
         self.banner.round_top_only = state == 'now'
         outer.addWidget(self.banner)
         row = QHBoxLayout(self.banner)
@@ -436,6 +466,7 @@ class EventCard(SettingRow):
         if state == 'now':
             self.sample = ThemeSample(ev)
             row.addWidget(self.sample, 0, Qt.AlignmentFlag.AlignVCenter)
+            self.sample.setVisible(not self.banner.stage_shown())
         else:
             n = days_to(ev, today)
             self.pill = label("Tomorrow" if n == 1 else f"In {n} days", "EventPill")
@@ -508,7 +539,8 @@ class EventCard(SettingRow):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         if self.sample is not None:
-            self.sample.setVisible(self.width() >= scaled(NARROW))
+            self.sample.setVisible(self.width() >= scaled(NARROW)
+                                   and not self.banner.stage_shown())
 
     def mouseDoubleClickEvent(self, e):
         if self.state != 'coming':

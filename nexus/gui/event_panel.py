@@ -17,7 +17,9 @@ from PyQt6.QtGui import QColor, QPainter, QPainterPath
 from PyQt6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
 from nexus import events
+from nexus.platform import profile
 
+from . import intro
 from .settings import SegmentedControl, SettingRow, SettingsSection, Switch
 from .theme import G, P, scaled, SP, THEMES
 from .widgets import crumb_row, label
@@ -41,6 +43,8 @@ LABELS = {
                     'player': "Record player"}),
     'theatre_bg': ("Theatre background", "What Theatre shows behind the games.",
                    {'none': "None", 'record': "Record", 'nave': "Nave"}),
+    'theatre_intro': ("Theatre intro", "A short film the first time Theatre opens after Nexus "
+                      "starts. Any button skips it.", None),
     'play_ticket': ("Ticket Play button", "Play (and Buy) drawn as a ticket.", None),
     'play_style': ("Play button", "A drip under Play when you point at it, and drips along "
                    "the top of Home's Stage. Plain takes both off.",
@@ -48,6 +52,10 @@ LABELS = {
     'jp_accents': ("Japanese accents", "A few headings with Japanese lettering.", None),
     'logo': ("Logo", "How the Nexus wordmark is drawn.",
              {'default': "Default", 'vertical': "Vertical", 'seal': "Seal", 'drip': "Drip"}),
+    'era_shelf': ("Library by decade", "A Library row with your games by the decade they "
+                  "came out.", None),
+    'tour': ("On tour", "The town the show plays tonight, on the Home card and the Play "
+             "ticket.", None),
     'sounds': ("Event sounds", "Sounds that belong to the event.", None),
     'confetti': ("Confetti", "A burst when you start a game.", None),
 }
@@ -180,8 +188,7 @@ def game_line(ev, today=None) -> str:
     for a yearly event): which game the event was made for."""
     if not ev.game:
         return ""
-    from datetime import date
-    today = today or date.today()
+    today = today or profile.today()
     if ev.release and ev.release > today:
         return f" · For {ev.game}, out {ev.release.day} {events.MONTHS[ev.release.month - 1]}"
     return f" · For {ev.game}"
@@ -195,9 +202,9 @@ def dates_line(ev, today=None) -> str:
 class EventPage(QWidget):
     """The event's page: crumb, name, dates, Looks, what it changes, the
     action and the Customise panel. Actions go out as `act('try'|'use'|
-    'back')`; the window applies them."""
+    'back'|'intro')`; the window applies them."""
     back = pyqtSignal()
-    act = pyqtSignal(str, str)           # (event key, 'try' | 'use' | 'back')
+    act = pyqtSignal(str, str)           # (event key, 'try' | 'use' | 'back' | 'intro')
     knob = pyqtSignal(str, str, object)  # (event key, knob, value)
 
     def __init__(self):
@@ -228,8 +235,10 @@ class EventPage(QWidget):
         self.btn.clicked.connect(self._act)
         self.btn_back = QPushButton("Back to my look")
         self.btn_back.clicked.connect(lambda: self.act.emit(self.ev.key, 'back'))
+        self.btn_intro = QPushButton("Replay the intro")
+        self.btn_intro.clicked.connect(lambda: self.act.emit(self.ev.key, 'intro'))
         self.state = label("", "Muted")
-        for w in (self.btn, self.btn_back, self.state):
+        for w in (self.btn, self.btn_back, self.btn_intro, self.state):
             acts.addWidget(w)
         acts.addStretch(1)
         outer.addLayout(acts)
@@ -270,6 +279,7 @@ class EventPage(QWidget):
         self.state.setText("Using it" if using else "")
         self.state.setVisible(using)
         self.btn_back.setVisible(using and can_back)
+        self.btn_intro.setVisible(using and intro.has_intro(ev) and intro.allowed())
         self.panel.load(ev, knobs)
 
     def _act(self):

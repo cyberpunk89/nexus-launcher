@@ -736,7 +736,8 @@ class TheatreView(QWidget):
         lay.setContentsMargins(SP['8'] * 2, SP['6'], SP['8'] * 2, 0)
         lay.setSpacing(SP['4'])
         top = QHBoxLayout()
-        top.addWidget(Wordmark("Nexus", 30))
+        self.wordmark = Wordmark("Nexus", 30)
+        top.addWidget(self.wordmark)
         top.addSpacing(SP['6'])
         # The Ribbon's open page (Discover, Downloads): its name by the wordmark.
         self.crumb = label("", "TheatreClock")
@@ -1244,7 +1245,7 @@ class TheatreView(QWidget):
         self._cat_pool, self._cat_pv = [g for g in pool if not g.get('dup_of')], cp.view
         self._cat_groups = categories.categories(self._cat_pool, self.facts, cp.view,
                                                  has('proton'), FRIENDS.public_ids())
-        browse = categories.browse(self._cat_groups, cp.hidden)
+        browse = categories.browse(self._cat_groups, cp.hidden, rows=True)
         if self.lib_state.get('view') != 'all' and browse:
             self._fill_grid([])
             self._fill_rows(browse)
@@ -1701,6 +1702,10 @@ class TheatreView(QWidget):
             for b in (*self.tabs.buttons(), *self.lib_tabs.buttons()):  # #Theatre[art] rules
                 b.style().unpolish(b)
                 b.style().polish(b)
+            self.wordmark.set_on_art(on)
+            self.clock.setProperty('art', on)
+            self.clock.style().unpolish(self.clock)
+            self.clock.style().polish(self.clock)
         self.update()
 
     def paintEvent(self, ev):
@@ -1719,12 +1724,13 @@ class TheatreView(QWidget):
         if cur is None and prev is None:
             return
         pt = QPainter(self)
-        pt.setOpacity(self.art_alpha)
+        dim = self._art_dim()
+        pt.setOpacity(dim)
         y = -self.home.verticalScrollBar().value()
         if prev is not None and h._fade < 1.0:
             pt.drawPixmap(0, y, self._masked(prev, w, ht))
         if cur is not None:
-            pt.setOpacity(self.art_alpha * (h._fade if prev is not None else 1.0))
+            pt.setOpacity(dim * (h._fade if prev is not None else 1.0))
             pt.drawPixmap(0, y, self._masked(cur, w, ht))
             pt.setOpacity(1.0)
         pt.end()
@@ -1738,11 +1744,24 @@ class TheatreView(QWidget):
             self.art_alpha = a
             self.update()
 
+    def _art_dim(self) -> float:
+        """The whole picture's opacity. A light look dims it on the right only
+        (_masked): dimmed on the left, the pale page came through under the
+        white text."""
+        return 1.0 if LOOK['light'] else self.art_alpha
+
+    # The fade at the bottom, from the foot up. A light look's is over sooner:
+    # the shelf title below is dark text and needs the page behind it.
+    ART_FADE = ((0.0, 0.0), (0.35, 0.45), (0.6, 1.0), (1.0, 1.0))
+    ART_FADE_LIGHT = ((0.0, 0.0), (0.36, 0.05), (0.56, 1.0), (1.0, 1.0))
+
     def _masked(self, frame: QPixmap, w: int, h: int) -> QPixmap:
         """The spotlight frame with its left scrim (the text side) and its
         fade at the bottom baked in, so a repaint (scrolling, the cross-fade)
         is one or two pixmap draws. Kept for the last few frames."""
-        key = (frame.cacheKey(), w, h, P['scrim'])
+        light = LOOK['light']
+        side = self.art_alpha if light else 1.0
+        key = (frame.cacheKey(), w, h, P['scrim'], light, side)
         hit = self._masks.get(key)
         if hit is not None:
             return hit
@@ -1760,9 +1779,14 @@ class TheatreView(QWidget):
         # Keep the art's alpha: opaque at the top, gone at the bottom.
         pt.setCompositionMode(QPainter.CompositionMode.CompositionMode_DestinationIn)
         g = QLinearGradient(0.0, float(h), 0.0, 0.0)
-        for at, a in ((0.0, 0.0), (0.35, 0.45), (0.6, 1.0), (1.0, 1.0)):
+        for at, a in self.ART_FADE_LIGHT if light else self.ART_FADE:
             c = QColor(0, 0, 0); c.setAlphaF(a); g.setColorAt(at, c)
         pt.fillRect(r, QBrush(g))
+        if side < 1.0:                            # an event's record shows on the right
+            g = QLinearGradient(0.0, 0.0, float(w), 0.0)
+            for at, a in ((0.0, 1.0), (0.45, 1.0), (0.8, side), (1.0, side)):
+                c = QColor(0, 0, 0); c.setAlphaF(a); g.setColorAt(at, c)
+            pt.fillRect(r, QBrush(g))
         pt.end()
         if len(self._masks) >= 3:                 # a cross-fade needs two; a resize makes many
             self._masks.pop(next(iter(self._masks)))

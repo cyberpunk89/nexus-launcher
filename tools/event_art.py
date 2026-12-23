@@ -28,7 +28,9 @@ LABEL = ('player.label', 'player.label_sun', 'player.label_ink')
 #        longest side in px; stage lights: on, off or None for a lone prop;
 #        and maybe: without = parts left out, cut = parts that only punch a hole,
 #        spins = the disc whose place in the picture goes to NAME.json,
-#        flat = seen from straight above in its own colours)
+#        flat = seen from straight above in its own colours,
+#        sun = how much of the sleeve's sun is up over the band, 0..1)
+SLEEVE = {'without': ('sleeve.stand', 'sleeve.disc', 'sleeve.label')}
 SCENES = {
     'stage-lit': (None, 0, 9, 1600, 'on'),
     'stage-dark': (None, 0, 9, 1600, 'off'),
@@ -41,8 +43,12 @@ SCENES = {
     'record-player-front': (('player',), -34, 30, 720, None,
                             {'cut': ('player.disc', 'player.mat', 'player.platter', *LABEL)}),
     'record-label': (('player',), 0, 89.9, 256, None, {'only': LABEL, 'flat': True}),
-    'record-sleeve': (('sleeve',), -26, 14, 560, None,
-                      {'without': ('sleeve.stand', 'sleeve.disc', 'sleeve.label')}),
+    'record-sleeve': (('sleeve',), -26, 14, 560, None, SLEEVE),
+    # The same sleeve with so many days to go: its sun rises to the whole one
+    **{f'record-sleeve-{days}': (('sleeve',), -26, 14, 560, None,
+                                 {**SLEEVE, 'sun': round(1 - days * 0.12, 2)})
+       for days in range(1, 8)},
+    'stage': (None, 0, 9, 1100, 'on'),              # Settings' banner
     'mic': (('mic',), -18, 8, 720, None),
     'ticket': (('ticket', 'lacquer'), -20, 12, 720, None),
     'gramophone': (('gramophone', 'tansu'), -28, 16, 720, None),
@@ -72,14 +78,25 @@ LETTERING = [
     ('radio_dial', 'C', 10, (0.765, 0.315), '#f5ead6'),
 ]
 
-# The model's own words are in a typeface we have no licence note for: these parts
+# The model's own words are in typefaces we have no licence note for: these parts
 # lose their letters and get Oswald instead (assets/fonts, credited).
-#   part: (reading direction, words cut out of its band, words beside it), words as
+# Words cut out of a band, and words beside it:
+#   part: (reading direction or None, band words, loose words), words as
 #   (text, height in mm, colour)
 WORDS = {
     'sleeve.ink': (None, ('SHOWTIME', 38, '#f5ead6'),
                    ('AN EVENING ON STAGE   VOL. 1', 10, '#2e3f6e')),
     'player.label_ink': (20, ('SIDE A', 13, '#f5ead6'), ('STAGE 45', 7, '#2e3f6e')),
+    'gramophone.label_ink': (8, ('SIDE A', 11, '#f5ead6'), ('STAGE 78', 6, '#2e3f6e')),
+}
+# Words that stand on their part's front:
+#   part: (text, the old letters' box in mm from the part's bottom left as
+#   (left, right, bottom, top), letter spacing), in the part's own colour
+STANDING = {
+    'crate_ink': [('KURE', (0, 184, 55.8, 108.3), 1.08), ('No. 1929', (15, 168, 0, 29), 1.08)],
+    'ticket.letters': [('ADMIT', (0, 228, 61, 115), 1.22), ('ONE', (42, 187, -1, 53), 1.22)],
+    'ticket.border': [('GRAND STAGE  -  EVENING SHOW', (48, 220, 149.5, 157.8), 1.5)],
+    'ticket.stub_art': [('ROW A', (11, 65, 60.8, 72.3), 1.12), ('15', (15, 60, 14, 52.5), 1.1)],
 }
 LETTER = 25                     # mm: a loose piece narrower than this is a letter
 
@@ -214,79 +231,141 @@ def face(part: dict) -> tuple:
     return normal, right, up, lo, hi, at
 
 
-def add_text(text: str, height: float, color: str, at, right, up, normal, bold=0.0) -> None:
+def add_text(text: str, height: float, color: str, at, right, up, normal, on: str,
+             bold=0.0, spacing=1.0, thick=0.4) -> None:
+    """Letters `height` mm high and `thick` mm deep around `at`; `on` is the part
+    they belong to, kept on the object so they can move with it."""
     curve = bpy.data.curves.new(text, 'FONT')
     curve.body, curve.font = text, bpy.data.fonts.load(str(FONT), check_existing=True)
     curve.align_x, curve.align_y = 'CENTER', 'CENTER'
-    curve.size, curve.extrude = height * MM * 1.25, 0.0002
-    curve.offset, curve.space_character = bold * height * MM, 1 + 4 * bold
+    curve.size, curve.extrude = height * MM * 1.25, thick * MM / 2
+    curve.offset, curve.space_character = bold * height * MM, spacing + 4 * bold
     curve.materials.append(material({'name': text, 'material': 'Paint', 'color': color}, None))
     obj = bpy.data.objects.new(text, curve)
+    obj['on'] = on
     obj.matrix_world = (Matrix.Translation(at)
                         @ Matrix(np.column_stack((right, up, normal)).tolist()).to_4x4())
     bpy.context.collection.objects.link(obj)
 
 
+def loose_pieces(part: dict) -> np.ndarray:
+    """For each triangle, which loose piece of the part it is in."""
+    points, where = np.unique(np.round(part['v'], 7), axis=0, return_inverse=True)
+    tris, root = where.ravel()[part['f']], list(range(len(points)))
+
+    def find(i):
+        while root[i] != i:
+            root[i] = root[root[i]]
+            i = root[i]
+        return i
+    for a, b, c in tris.tolist():
+        root[find(b)] = root[find(c)] = find(a)
+    return np.array([find(a) for a in tris[:, 0].tolist()])
+
+
 def reword(parts: list) -> None:
-    """WORDS: the bands stay, filled in where letters were cut out of them; the
-    letters go; the same words are set again in Oswald, centred where they were."""
+    """Take the model's own letters out and set the same words in Oswald, where they were."""
     for part in parts:
-        if part['name'] not in WORDS:
-            continue
-        turn, band_words, loose_words = WORDS[part['name']]
-        if turn is None:
-            normal, right, up, *_ = face(part)
-        else:                                       # lies flat, read at `turn` degrees
-            a = math.radians(turn)
-            normal, right = np.array((0.0, 0, 1)), np.array((math.cos(a), math.sin(a), 0))
-            up = np.cross(normal, right)
-        mesh = bmesh.new()
-        verts = [mesh.verts.new(p) for p in part['v']]
-        for tri in part['f']:
-            if len(set(tri.tolist())) == 3 and mesh.faces.get([verts[i] for i in tri]) is None:
-                mesh.faces.new([verts[i] for i in tri])
-        bmesh.ops.remove_doubles(mesh, verts=mesh.verts, dist=1e-6)
-        pieces, seen = [], set()
-        for v in mesh.verts:
-            if v in seen:
-                continue
-            piece, todo = [], [v]
-            seen.add(v)
-            while todo:
-                one = todo.pop()
-                piece.append(one.co[:])
-                for e in one.link_edges:
-                    other = e.other_vert(one)
-                    if other not in seen:
-                        seen.add(other)
-                        todo.append(other)
-            pieces.append(np.array(piece))
-        mesh.free()
-        frame = np.column_stack((right, up, normal))
-        bars = [p for p in pieces if np.ptp(p @ right) >= LETTER * MM]
-        band = max(bars, key=lambda p: np.ptp(p @ up))
-        lo, hi = (band @ frame).min(0), (band @ frame).max(0)
-        letters = np.concatenate([
-            p for p in pieces if np.ptp(p @ right) < LETTER * MM
-            and not lo[1] < (p @ up).mean() < hi[1]]) @ frame
-        lift = 0.04 * (hi[1] - lo[1])          # the old letters stand up through the band
-        solid = bmesh.new()
-        for p in bars:
-            over = normal * lift if p is band else 0
-            hull = [solid.verts.new(c) for c in p + over]
-            bmesh.ops.convex_hull(solid, input=hull)
-        bmesh.ops.delete(solid, geom=[v for v in solid.verts if not v.link_faces], context='VERTS')
-        bmesh.ops.triangulate(solid, faces=solid.faces)
-        solid.verts.index_update()
-        part['v'] = np.array([v.co[:] for v in solid.verts])
-        part['f'] = np.array([[v.index for v in f.verts] for f in solid.faces])
-        solid.free()
-        for (text, height, color), box, out in (
-                (band_words, (lo, hi), lift + 0.0003),
-                (loose_words, (letters.min(0), letters.max(0)), 0.0)):
-            mid = (box[0] + box[1]) / 2
-            mid[2] = box[1][2] + out
-            add_text(text, height, color, Vector(frame @ mid), right, up, normal, bold=0.03)
+        if part['name'] in WORDS:
+            reword_band(part)
+        elif part['name'] in STANDING:
+            restand(part)
+
+
+def restand(part: dict) -> None:
+    """STANDING: the letters inside each box go, new ones of the same height and depth come."""
+    normal, right, up, *_ = face(part)
+    frame = np.column_stack((right, up, normal))
+    flat = part['v'] @ frame
+    used = np.unique(part['f'])
+    corner, piece = flat[used].min(0), loose_pieces(part)
+    keep = np.ones(len(piece), dtype=bool)
+    for text, box, spacing in STANDING[part['name']]:
+        left, right_, low, high = (n * MM for n in box)
+        letters = []
+        for one in np.unique(piece):
+            p = flat[np.unique(part['f'][piece == one])]
+            lo, hi = p.min(0) - corner, p.max(0) - corner
+            slack = 0.4 * MM
+            if left - slack <= lo[0] and hi[0] <= right_ + slack \
+                    and low - slack <= lo[1] and hi[1] <= high + slack:
+                keep &= piece != one
+                letters.append(p)
+        letters = np.concatenate(letters)
+        lo, hi = letters.min(0), letters.max(0)
+        add_text(text, (hi[1] - lo[1]) / MM, part['color'], Vector(frame @ ((lo + hi) / 2)), right, up,
+                 normal, part['name'], bold=0.02, spacing=spacing, thick=(hi[2] - lo[2]) / MM)
+    part['f'] = part['f'][keep]
+
+
+def reword_band(part: dict) -> None:
+    """WORDS: the bands stay, filled in where letters were cut out of them; the
+    letters go; the same words are set again, centred where they were."""
+    turn, band_words, loose_words = WORDS[part['name']]
+    if turn is None:
+        normal, right, up, *_ = face(part)
+    else:                                       # lies flat, read at `turn` degrees
+        a = math.radians(turn)
+        normal, right = np.array((0.0, 0, 1)), np.array((math.cos(a), math.sin(a), 0))
+        up = np.cross(normal, right)
+    piece = loose_pieces(part)
+    pieces = [part['v'][np.unique(part['f'][piece == one])] for one in np.unique(piece)]
+    frame = np.column_stack((right, up, normal))
+    bars = [p for p in pieces if np.ptp(p @ right) >= LETTER * MM]
+    band = max(bars, key=lambda p: np.ptp(p @ up))
+    lo, hi = (band @ frame).min(0), (band @ frame).max(0)
+    letters = np.concatenate([
+        p for p in pieces if np.ptp(p @ right) < LETTER * MM
+        and not lo[1] < (p @ up).mean() < hi[1]]) @ frame
+    lift = 0.04 * (hi[1] - lo[1])              # the old letters stand up through the band
+    solid = bmesh.new()
+    for p in bars:
+        over = normal * lift if p is band else 0
+        hull = [solid.verts.new(c) for c in p + over]
+        bmesh.ops.convex_hull(solid, input=hull)
+    bmesh.ops.delete(solid, geom=[v for v in solid.verts if not v.link_faces], context='VERTS')
+    bmesh.ops.triangulate(solid, faces=solid.faces)
+    solid.verts.index_update()
+    part['v'] = np.array([v.co[:] for v in solid.verts])
+    part['f'] = np.array([[v.index for v in f.verts] for f in solid.faces])
+    solid.free()
+    for (text, height, color), box, out in (
+            (band_words, (lo, hi), lift + 0.0003),
+            (loose_words, (letters.min(0), letters.max(0)), 0.0)):
+        mid = (box[0] + box[1]) / 2
+        mid[2] = box[1][2] + out
+        add_text(text, height, color, Vector(frame @ mid), right, up, normal, part['name'], bold=0.03)
+
+
+def lower_sun(parts: list, share: float) -> None:
+    """Slide the sleeve's sun down its card until `share` of it is over the band,
+    and take off what then lies under the middle of the band."""
+    ink = next(p for p in parts if p['name'] == 'sleeve.ink')
+    sun = next(p for p in parts if p['name'] == 'sleeve.sun')
+    _n, right, up, *_ = face(next(p for p in parts if p['name'] == 'sleeve.card'))
+    piece = loose_pieces(ink)
+    pieces = [ink['v'][np.unique(ink['f'][piece == one])] for one in np.unique(piece)]
+    band = max((p for p in pieces if np.ptp(p @ right) >= LETTER * MM), key=lambda p: np.ptp(p @ up))
+    low, top = (band @ up).min(), (band @ up).max()
+    piece = loose_pieces(sun)                   # the stripe under the band stays where it is
+    under = [one for one in np.unique(piece) if (sun['v'][sun['f'][piece == one]] @ up).max() < low]
+    stripe = sun['f'][np.isin(piece, under)]
+    moved = sun['v'] - up * (((sun['v'] @ up).max() - top) * (1 - share))
+    solid = bmesh.new()
+    verts = [solid.verts.new(v) for v in moved]
+    for tri in sun['f'][~np.isin(piece, under)].tolist():
+        if len(set(tri)) == 3 and not solid.faces.get([verts[i] for i in tri]):
+            solid.faces.new([verts[i] for i in tri])
+    bmesh.ops.bisect_plane(solid, geom=[*solid.verts, *solid.edges, *solid.faces],
+                           plane_co=Vector(up * (low + top) / 2), plane_no=Vector(up),
+                           clear_inner=True)
+    bmesh.ops.triangulate(solid, faces=solid.faces)
+    solid.verts.index_update()
+    kept = np.array([v.co[:] for v in solid.verts])
+    faces = np.array([[v.index for v in f.verts] for f in solid.faces])
+    solid.free()
+    sun['v'] = np.concatenate([kept, sun['v']])
+    sun['f'] = np.concatenate([faces, stripe + len(kept)])
 
 
 def add_lettering(parts: list) -> None:
@@ -295,7 +374,7 @@ def add_lettering(parts: list) -> None:
         if part is None:
             continue
         normal, right, up, lo, hi, at = face(part)
-        add_text(text, height, color, at(*place), right, up, normal)
+        add_text(text, height, color, at(*place), right, up, normal, name)
 
 
 def use_graphics_card(scene) -> str:
@@ -434,6 +513,8 @@ def render(name: str, parts: list, out: Path, draft: bool, cpu: bool) -> None:
     used = [p for p in used if p['name'] not in more.get('without', ())
             and p['name'] in more.get('only', (p['name'],))]
     used = [dict(p) for p in used]                  # reword changes them
+    if 'sun' in more:                               # before the band loses its letters
+        lower_sun(used, more['sun'])
     reword(used)
     for part in used:
         add_part(part, lights)

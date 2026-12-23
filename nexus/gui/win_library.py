@@ -15,7 +15,7 @@ from nexus.facts import NEXUS_GENRES
 
 from .common import alive, COLLECTION_LOOK, COLLECTION_NAMES, MAX_COLLECTION_NAME
 from .deal_model import taste as deal_taste
-from .theme import G, SP
+from .theme import EVENT, G, SP
 
 
 # Chips for the stores in nexus/sources: hidden until the library has a
@@ -1642,7 +1642,8 @@ class LibraryMixin:
             collections=tuple(self.prefs.collections),
             looks={n: dict(v) for n, v in self.prefs.collection_look.items()},
             shelves=tuple(self.prefs.user_shelves()),
-            repacks=self.config.get('repacks', True) is not False, heroic=has('heroic'))
+            repacks=self.config.get('repacks', True) is not False, heroic=has('heroic'),
+            eras=bool(EVENT['knobs'].get('era_shelf')))
 
     # ---- smart shelves (nexus/smart.py) ----
     def _sync_facts(self) -> bool:
@@ -1903,7 +1904,7 @@ class LibraryMixin:
         store only See all and Hide. The desktop menu, or the ActionSheet
         when a pad is driving."""
         name = self._smart_label(key)
-        if categories.kind_of(key) in ('fav', 'collection', 'store'):
+        if categories.kind_of(key) in ('fav', 'collection', 'store', 'era'):
             acts = [("Hide this row", G['eye_off'], lambda: self._hide_smart(key))]
         else:
             acts = self._shelf_actions(key)

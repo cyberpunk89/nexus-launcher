@@ -3,16 +3,16 @@ second `nexus` launch."""
 
 import os
 import time
-from datetime import date
 
 from PyQt6.QtCore import QProcess, Qt, QTimer
 from PyQt6.QtWidgets import QApplication, QLineEdit
 
 from nexus import platform, winfocus
+from nexus.platform import profile
 
 from .art import anim_ms, art_source, HERO_KINDS
 from .common import alive
-from .effects import effect_mode, TEXTURES
+from .effects import effect_mode, record_place, TEXTURES
 from .snow import snow_mode, SnowLayer
 from .theme import EVENT, G, GLYPHS, GRAD, LOOK, MS, P
 from .widgets import NaveBackdrop, RecordBackdrop
@@ -179,6 +179,14 @@ class ControllerMixin:
             self._nave.clear()
         else:
             self._nave.show((P['text'], P['accent']))
+
+    def record_place(self):
+        """Where Theatre's record is drawn now (a QRect), None without one."""
+        if not self._theatre or getattr(self, '_record_mode', 'none') == 'none':
+            return None
+        w, h = self.background.width(), self.background.height()
+        mode = 'ribbon' if self.theatre.layout_mode == 'ribbon' else 'tabs'
+        return record_place(mode, w, h, h - self.hints.sizeHint().height())
 
     def _record_focus(self, g):
         """Theatre's focus rested on a game (the tint's signal): its record."""
@@ -395,6 +403,9 @@ class ControllerMixin:
         return [p for p in self.TABS if not self.nav[p].isHidden()]
 
     def _pad_action(self, act):
+        if self.intro is not None:                      # any button ends an event's intro
+            self.intro.skip()
+            return
         modal = self._open_modal()
         if modal is not None:
             # A question is up (w-66): the pad answers it and does nothing
@@ -673,7 +684,9 @@ class ControllerMixin:
         if not on:
             ctrl = getattr(self, 'ctrl', None)
             self._pad_suppressed = bool(ctrl and ctrl.pads.physical)
+        opening = None
         if on:
+            opening = self.cover_theatre_intro()        # over the switch to full screen too
             self.desk_search.close_search()
             self._was_state = self.windowState() & ~Qt.WindowState.WindowMinimized
             self.theatre.set_facts(self._smart_facts())
@@ -698,6 +711,8 @@ class ControllerMixin:
             self.theatre.refresh_tint()
             self.sounds.preload()
         else:
+            if self.intro is not None:
+                self.intro.stop()
             self._idle_timer.stop()
             self.attract.stop()
             self.cursor_hider.stop()
@@ -714,7 +729,7 @@ class ControllerMixin:
             self.sounds.release()                 # Theatre only: let go of the device
             if (t := getattr(self, '_event_timer', None)) is not None and t.isActive():      # an offer or restore held back by Theatre (w-238)
                 QTimer.singleShot(1500, lambda: alive(self)
-                                  and self.check_events(date.today(), force=True))
+                                  and self.check_events(profile.today(), force=True))
             self.background.set_wash(False)
             self._sync_ribbon()
             art = self.dashboard.stage.art
@@ -731,6 +746,8 @@ class ControllerMixin:
         # anim_ms: a wall-clock 80 ms outlived the tests that left Theatre and
         # moved the focus inside whichever test ran next (CI, 0.5.2).
         QTimer.singleShot(anim_ms(80), lambda: alive(self) and focus_and_reveal(self.default_focus()))
+        if opening is not None:
+            QTimer.singleShot(0, lambda: alive(opening) and opening.play())
 
     # Actions that open a page of the desktop app: Theatre steps aside first,
     # or they'd happen invisibly behind it.

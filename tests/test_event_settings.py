@@ -445,6 +445,25 @@ class Cards(Base):
         card.resize(400, card.height())
         self.assertFalse(card.sample.isVisible())
 
+    def test_the_stage_picture_stands_in_for_the_sample_and_the_store_art(self):
+        from nexus.gui import effects
+        from nexus.gui.theme import LOOK
+        if effects.art_image('showtime', 'stage', 64) is None:
+            self.skipTest("Qt here can't read WebP")
+        self.cat += (next(e for e in events.bundled() if e.key == 'showtime'),)
+        pg = self.page(today=date(2027, 1, 8), open_at='events')
+        card = pg.rows['events.showtime']
+        card.resize(900, card.height())
+        self.assertTrue(card.banner.stage_shown())
+        self.assertFalse(card.sample.isVisible())
+        self.assertIsNone(card.banner.url)                      # nothing to download
+        self.assertFalse([u for u in self.fetched if '4260840' in u])
+        lit = card.banner.grab().toImage()
+        with mock.patch.dict(LOOK, {'contrast': True}):
+            self.assertNotEqual(card.banner.grab().toImage(), lit)
+            card.resize(901, card.height())
+            self.assertTrue(card.sample.isVisible())
+
     def test_event_face_leaves_the_display_face_alone(self):
         from nexus.gui import theme
         before = theme.FONTS.display

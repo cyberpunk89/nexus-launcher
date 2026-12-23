@@ -327,7 +327,7 @@ def _mask(name: str) -> QImage | None:
 ART_DIR = Path(__file__).resolve().parents[2] / 'assets' / 'events'
 
 
-@functools.lru_cache(maxsize=16)
+@functools.lru_cache(maxsize=24)
 def art_image(event: str, name: str, height: int) -> QImage | None:
     """An event's picture, `height` device px high (never enlarged), or None
     when the file or the plugin is missing."""

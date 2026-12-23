@@ -5,8 +5,8 @@
 # IP rule (the repo is public): original art and palettes only. No game
 # logos, key art or character names. The game's title is plain text here
 # (`game`, the offer), never styled like its logotype. The palettes, the
-# record, the sleeve and the seal are Nexus's own. No `appid`: Steam's id is
-# not known yet, so the Upcoming show card shows no price.
+# record, the sleeve and the seal are Nexus's own. `appid` is the game's Steam
+# store page: the Upcoming show card opens it and shows its lowest price.
 
 key = "showtime"
 name = "Showtime"
@@ -14,6 +14,7 @@ start = 2027-01-07
 end = 2027-01-29
 game = "Stranger Than Heaven"
 release = 2027-01-15
+appid = 4260840
 offer = "{game} is almost here. Try the {name} look until {end}? Your own look comes back after."
 restored = "Your own look is back. The {name} look stays in Settings → Looks."
 
@@ -61,6 +62,10 @@ partner = "#24407e"
 glow = "subtle"
 corners = "sharp"
 
+# The seal reads better than the vertical lettering on paper.
+[looks.knobs]
+logo = "seal"
+
 # v1 stays quiet: no sounds, no confetti.
 [knobs]
 background = "grain"
@@ -69,11 +74,36 @@ cover_screen = "subtle"
 home_widget = "countdown"
 widget_art = "player"
 theatre_bg = "record"
+theatre_intro = true
 play_ticket = true
 jp_accents = true
 logo = "vertical"
+era_shelf = true
+tour = true
 sounds = false
 confetti = false
+
+# The five towns and years the game is set in (plain facts, plain text). They
+# share the event's 23 days: four or five nights each.
+[[stops]]
+place = "Kokura"
+year = 1915
+
+[[stops]]
+place = "Kure"
+year = 1929
+
+[[stops]]
+place = "Osaka"
+year = 1943
+
+[[stops]]
+place = "Atami"
+year = 1951
+
+[[stops]]
+place = "Tokyo"
+year = 1965
 
 # Japanese accents (jp_accents): drawn small, in the Japanese subset face,
 # only while the event is worn. Plain text; `kicker` sits above the

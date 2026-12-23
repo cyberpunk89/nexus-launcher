@@ -15,7 +15,7 @@ from .widgets import clear_layout, icon_button, icon_label, label, set_glyph_ico
 # What the header's kicker calls each kind.
 KIND_WORDS = {'smart': "Smart shelf", 'genre': "Genre", 'fav': "Yours",
               'collection': "Collection", 'shelf': "Your shelf", 'store': "Store",
-              'developer': "Studio", 'publisher': "Studio"}
+              'era': "Decade", 'developer': "Studio", 'publisher': "Studio"}
 SORT_NAMES = categories.SORT_MENU          # one list for every sort menu (w-265)
 COVER_MAX = 6
 WALL_COVERS = 12               # the wall header cycles this many covers
@@ -23,7 +23,8 @@ WALL_COVERS = 12               # the wall header cycles this many covers
 # has no colour of its own (w-113: More like this, the hub).
 KIND_TINT = {'genre': 'col_sky', 'smart': 'accent', 'shelf': 'col_teal',
              'collection': 'col_gold', 'fav': 'col_gold', 'store': 'subtext',
-             'developer': 'col_gold', 'publisher': 'col_gold'}
+             'era': 'accent', 'developer': 'col_gold', 'publisher': 'col_gold'}
+NO_MENU = ('fav', 'store', 'era')          # nothing to do with them but look
 CONTINUE_CHARS = 24            # "Continue <name>": the name is cut after this many
 NO_GAMES = "No games here right now."
 HOME_TILE = 150                # a row's tiles: as on the Shelves view (HomeView.SHELF_TILE)
@@ -470,7 +471,7 @@ class MosaicHeader(_HeaderActions, _Mosaic):
         self._story = story(stats or categories.stats(cat, {}))
         self.story.setToolTip(cat.tip)
         self._set_lead(lead)
-        self.btn_more.setVisible(cat.kind not in ('fav', 'store') and not self.theatre)
+        self.btn_more.setVisible(cat.kind not in NO_MENU and not self.theatre)
         self._fit()
 
     def _fit(self):
@@ -728,7 +729,7 @@ class CoverWallHeader(_CachedLayer, _HeaderActions, _Mosaic):
         self.stats.set_items(self._items(cat, stats or categories.stats(cat, {})))
         self.stats.setToolTip(cat.tip)
         self._set_lead(lead)
-        self.btn_more.setVisible(cat.kind not in ('fav', 'store'))
+        self.btn_more.setVisible(cat.kind not in NO_MENU)
         self._fit()
 
     def _title_text(self, cat: categories.Category) -> str:

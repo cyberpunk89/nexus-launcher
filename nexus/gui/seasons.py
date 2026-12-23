@@ -22,6 +22,7 @@ from datetime import date
 
 from nexus import events
 from nexus.events import Event, end_text, status, window_id
+from nexus.platform import profile
 
 from .theme import normalize_appearance, PRESET_KEYS
 
@@ -71,14 +72,24 @@ def season_look(s: Event) -> dict:
 
 def worn(appearance: dict, block: dict, seasons=SEASONS) -> tuple[Event, dict] | None:
     """(the event, its knobs) while one of the event's Looks is worn, whatever
-    the date; None for the user's own look. Knobs: the event's, then the
-    user's own values saved for it (events.resolve_knobs)."""
+    the date; None for the user's own look. Knobs: the event's, then that
+    Look's, then the user's own values saved for it (events.resolve_knobs)."""
     block = _in(block)[0]
     mine = _identity(normalize_appearance(appearance))
     for s in seasons:
-        if any(mine == _identity(normalize_appearance(lk)) for lk in s.looks):
-            return s, events.resolve_knobs(s, _entry(block, s)['knobs'])
+        for lk in s.looks:
+            if mine == _identity(normalize_appearance(lk)):
+                return s, events.resolve_knobs(s, _entry(block, s)['knobs'], lk['key'])
     return None
+
+
+def knobs_for(s: Event, appearance: dict, saved) -> dict:
+    """The event's knobs as they are (its Look worn) or would be (its first
+    Look), with the user's `saved` values: what Settings shows."""
+    mine = _identity(normalize_appearance(appearance))
+    look = next((lk['key'] for lk in s.looks
+                 if mine == _identity(normalize_appearance(lk))), None)
+    return events.resolve_knobs(s, saved, look)
 
 
 WORN_KEYS = ('theme', 'accent', 'partner', 'corners')
@@ -279,7 +290,7 @@ def _span(s: Event, today: date) -> tuple[date, date]:
 
 def dates_text(s: Event, today: date | None = None) -> str:
     """"1 Dec to 6 Jan" (every year) or "10 Feb to 24 Feb 2027" (fixed)."""
-    first, last = _span(s, today or date.today())
+    first, last = _span(s, today or profile.today())
     return f"{_day(first)} to {_day(last, not s.recurring)}"
 
 

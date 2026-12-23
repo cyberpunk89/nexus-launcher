@@ -547,6 +547,25 @@ class Window(_RibbonWindow):
         w.set_event_knobs('showtime-test', {'theatre_bg': 'none'})
         self.assertEqual(w.theatre.art_alpha, 1.0)
 
+    def test_a_light_look_dims_the_art_on_the_right_only(self):
+        from PyQt6.QtGui import QPixmap
+        w = self.win
+        self.sync_worker()
+        self.wear('showroom-test')
+        self.theatre('tabs')
+        th = w.theatre
+        self.assertEqual(th._art_dim(), w.RECORD_TABS_ART)
+        self.assertFalse(th.wordmark.on_art and LOOK['light'])
+        self.wear('poster-test')
+        self.assertTrue(LOOK['light'])
+        self.assertEqual(th._art_dim(), 1.0)
+        frame = QPixmap(1000, 600)
+        frame.fill(QColor('#404040'))
+        img = th._masked(frame, 1000, 600).toImage()
+        self.assertEqual(img.pixelColor(100, 100).alpha(), 255)          # under the white text
+        self.assertAlmostEqual(img.pixelColor(950, 100).alphaF(), w.RECORD_TABS_ART, delta=0.02)
+        self.assertLess(img.pixelColor(100, 380).alphaF(), 0.25)         # behind the shelf title
+
     def test_follows_focus_with_the_fade(self):
         from nexus.gui.art import art_source, HERO_KINDS
         from nexus.gui.theme import MS

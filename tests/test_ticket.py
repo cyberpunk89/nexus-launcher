@@ -45,6 +45,17 @@ class Face(unittest.TestCase):
         f = T.ticket_face('play', False, None, NOW, None)
         self.assertEqual((f.label, f.stub, f.role), ("Play", "ADMIT ONE", 'accent'))
 
+    def test_on_tour_the_stub_names_tonights_town(self):
+        from datetime import date
+        from nexus import events
+        ev = events.Event('t', "T", date(2027, 1, 1), date(2027, 1, 2), stops=(
+            {'place': "Ona", 'year': 1901}, {'place': "Twill", 'year': 1920}))
+        with mock.patch.dict(EVENT, {'tour': ev}), \
+                mock.patch.object(T.profile, 'today', return_value=date(2027, 1, 2)) as day:
+            self.assertEqual(T.ticket_face('play', False, None, NOW, None).stub, "TWILL")
+            day.return_value = date(2027, 1, 3)
+            self.assertEqual(T.ticket_face('play', False, None, NOW, None).stub, "ADMIT ONE")
+
     def test_playing_says_now_playing_with_the_elapsed_minutes(self):
         f = T.ticket_face('play', True, NOW - timedelta(minutes=42, seconds=20), NOW, None)
         self.assertEqual((f.label, f.stub), ("NOW PLAYING", "42 MIN"))
@@ -69,6 +80,23 @@ class Face(unittest.TestCase):
 
 
 MAGENTA = QColor('#ff00ff').rgb()
+
+
+class Running(unittest.TestCase):
+    def test_a_running_games_disabled_ticket_is_not_grey(self):
+        if nx is None:
+            self.skipTest("PyQt6 not available")
+        from nexus.gui.theme import P
+        with mock.patch.dict(EVENT['knobs'], play_ticket=True):
+            for text, lit in (("Playing", True), ("Play", False)):
+                b = T.TicketButton(text)
+                self.addCleanup(b.deleteLater)
+                b.setEnabled(False)
+                b.resize(300, 60)
+                b._sync()
+                img = b.grab().toImage()
+                got = img.pixelColor(img.width() // 12, img.height() // 6).name()
+                self.assertEqual(got, QColor(P['accent'] if lit else P['surface_2']).name(), text)
 
 
 class Widget(unittest.TestCase):

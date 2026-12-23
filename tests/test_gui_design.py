@@ -2381,6 +2381,20 @@ class Restyle(unittest.TestCase):
         QApplication.instance().setStyleSheet(nx.build_stylesheet())
         QApplication.processEvents()
 
+    def test_only_the_roots_carry_a_sheet(self):
+        """A page's inner widgets, polished after a change, got the sheet too and
+        kept it through the next one: the game panel stayed in the old colours."""
+        from PyQt6.QtWidgets import QWidget
+        w = self.win
+        self._change(theme='forest')
+        w.go('library')
+        w.details.show()                                      # first polished after a change
+        QApplication.processEvents()
+        self._change(theme='dawn')
+        old = [type(x).__name__ for x in w.details.findChildren(QWidget)
+               if 'QPushButton#TabItem' in x.styleSheet()]
+        self.assertEqual(old, [])
+
     def test_every_page_matches_a_full_restyle(self):
         w = self.win
         w.go('library')

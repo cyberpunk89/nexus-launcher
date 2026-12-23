@@ -53,7 +53,13 @@ class Wordmark(QWidget):
         self._seal: tuple | None = None         # (key, image)
         self.px = px
         self.logo = 'default'
+        self.on_art = False                      # over dark art: white in a light look
         self.sync()
+
+    def set_on_art(self, on: bool):
+        if on != self.on_art:
+            self.on_art = on
+            self.update()
 
     def _flake_px(self) -> int:
         return round(self.px * self.FLAKE_H)
@@ -187,7 +193,8 @@ class Wordmark(QWidget):
     def paintEvent(self, ev):
         lw, lh = self._lettering_size()
         g = QLinearGradient(0.0, 0.0, float(lw), 0.0)
-        a, b = (QColor(c) for c in GRAD['dusk'])
+        a, b = (QColor(c) for c in (
+            (P['on_art'],) * 2 if self.on_art and LOOK['light'] else GRAD['dusk']))
         g.setColorAt(0.0, a)
         g.setColorAt(1.0, b)
         pt = QPainter(self)

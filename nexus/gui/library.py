@@ -885,14 +885,15 @@ class CategoryStrip(ShelfRow):
 
 # Browse's groups (w-115): the colour of each kicker's disc and spines, and
 # the line under its title. Yours takes its first row's colour.
-GROUP_ROLE = {'for_you': 'col_mint', 'genres': 'col_sky', 'studios': 'col_gold',
-              'stores': 'subtext'}
+GROUP_ROLE = {'for_you': 'col_mint', 'eras': 'accent', 'genres': 'col_sky',
+              'studios': 'col_gold', 'stores': 'subtext'}
 GROUP_REASON = {'for_you': "Shelves Nexus builds from how you play",
                 'yours': "Favourites, collections and shelves you made",
+                'eras': "Your games by the decade they came out",
                 'genres': "From store genres, every one with a game",
                 'studios': "Who made your games, from store data",
                 'stores': "Where each game lives"}
-STRIP_GROUPS = {'genres': 'poster', 'studios': 'wordmark'}
+STRIP_GROUPS = {'eras': 'poster', 'genres': 'poster', 'studios': 'wordmark'}
 
 
 class BrowseKicker(QWidget):

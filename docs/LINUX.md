@@ -113,8 +113,8 @@ nexus-cli --steam-base all off
 | | a runner: `umu-run` + a Proton build (recommended), or Proton alone, or system `wine` | installing and playing repacks |
 | Optional | `vdf` (python-vdf) | Steam shortcuts, Steam library details |
 | | SDL2 | game controllers |
-| | PyQt6 QtMultimedia | trailers in Theatre mode |
-| | `qt6-imageformats` | WebP pictures: a theme event's record player on Home (a drawn sleeve shows without it) |
+| | PyQt6 QtMultimedia | trailers in Theatre mode, a theme event's intro film (a still picture shows without it) |
+| | `qt6-imageformats` | WebP pictures: a theme event's record player on Home and its stage in Settings (plainer drawn ones show without it) |
 | | Steam, Heroic | showing and launching their games |
 | | `winetricks`, `gamescope`, `mangohud`, `gamemoderun`, `lsfg-vk` | per-game tuning |
 | | `clamav` | *Scan with ClamAV* on the Install page |
@@ -393,9 +393,13 @@ window (or at a big Size) the page tabs fold into **More** first, then the label
 - **Special events** (Settings, right after Look and feel) — limited-time looks: Festive and
   Frost every December into early January. The page lists what is on now, coming and past. An
   event that is on is offered once as a toast; **Try it** wears the look until it ends, then
-  your own look comes back (*Use this look* keeps a past one). Each event has a **Customise**
+  your own look comes back (*Use this look* keeps a past one). An event can open with a short
+  silent intro after **Try it**: any key, click or controller button skips it, *Replay the
+  intro* on the event's page shows it again, Reduced motion shows a still picture and Motion
+  Off none. Theatre can have a short film of its own the first time it opens after Nexus
+  starts. Each event has a **Customise**
   panel with only what that event offers (background, cover screen, Home widget, Theatre
-  background and so on), also under *Customise ›* by its swatch in Looks and in Theatre's
+  background, a Library row by decade, tonight's town on tour and so on), also under *Customise ›* by its swatch in Looks and in Theatre's
   settings.
 - When Steam must be closed (it rewrites its files on exit), a banner waits and carries on by
   itself once Steam quits. Installs never wait for it: the game installs straight away and

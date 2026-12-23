@@ -11146,6 +11146,51 @@ class EventSync(unittest.TestCase):
         self.assertEqual(self.theme.EVENT['knobs']['logo'], 'default')
         self.assertIs(self.theme.EVENT['knobs']['jp_accents'], True)               # event's own
 
+    def test_a_looks_own_knob_value_is_not_saved_as_a_choice(self):
+        import dataclasses
+        ev = self.cat[0]
+        looks = tuple({**lk, 'knobs': {'logo': 'seal'} if lk['key'] == 'poster-test' else {}}
+                      for lk in ev.looks)
+        self.win._events_cat = (dataclasses.replace(ev, looks=looks), *self.cat[1:])
+        logo = lambda: self.theme.EVENT['knobs']['logo']                      # noqa: E731
+        saved = lambda: self.win.prefs.events['by_key'][ev.key]['knobs']      # noqa: E731
+        self.wear('poster-test')
+        self.assertEqual(logo(), 'seal')
+        self.wear('showroom-test')
+        self.assertEqual(logo(), 'vertical')
+        self.win.set_event_knobs(ev.key, {'logo': 'default'})
+        self.wear('poster-test')
+        self.assertEqual((logo(), saved()), ('default', {'logo': 'default'}))
+        self.win.set_event_knobs(ev.key, {'logo': 'seal'})       # what this Look has: no choice
+        self.assertEqual((logo(), saved()), ('seal', {}))
+        self.wear('showroom-test')
+        self.assertEqual(logo(), 'vertical')
+
+    def test_the_decades_row_comes_and_goes_with_its_knob(self):
+        w = self.win
+        w._events_cat[0].knobs['era_shelf'] = True
+        with mock.patch.object(w, '_loaded', True), mock.patch.object(w, 'apply_filter') as again:
+            self.wear('poster-test')
+            self.assertTrue(w._prefs_view().eras)
+            again.reset_mock()
+            w.set_event_knobs('showtime-test', {'era_shelf': False})
+            again.assert_called_once()
+            self.assertFalse(w._prefs_view().eras)
+            w.set_event_knobs('showtime-test', {'confetti': False})
+            again.assert_called_once()                           # nothing to do for the Library
+
+    def test_starting_with_the_look_worn(self):
+        """The first sync runs while the window is still being built."""
+        w = self.win
+        w._events_cat[0].knobs['era_shelf'] = True
+        loaded = w.__dict__.pop('_loaded')
+        self.addCleanup(setattr, w, '_loaded', loaded)
+        with mock.patch.object(w, 'apply_filter') as again:
+            w.prefs.appearance = {**w.prefs.appearance, **self.theme.PRESETS['poster-test'][1]}
+            w._sync_event()
+        again.assert_not_called()
+        self.assertTrue(w._prefs_view().eras)
+
     def test_theatre_strength_row_follows_the_background_step(self):
         """Background strength is greyed unless the background is a texture: a
         step on the sheet re-enables it in place (same row object, no rebuild)."""

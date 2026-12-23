@@ -11,18 +11,19 @@ import math
 from datetime import date
 
 from PyQt6.QtCore import QElapsedTimer, QEvent, QPointF, QRectF, QSize, Qt, QTimer
-from PyQt6.QtGui import (QBrush, QColor, QConicalGradient, QFont, QPainter, QPainterPath, QPen,
-    QPolygonF, QRadialGradient, QTransform)
+from PyQt6.QtGui import (QBrush, QColor, QConicalGradient, QFont, QFontMetrics, QPainter,
+    QPainterPath, QPen, QPolygonF, QRadialGradient, QTransform)
 from PyQt6.QtWidgets import QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
 
 from nexus import gamedb
 from nexus.events import MONTHS
+from nexus.platform import profile
 
 from . import effects, home_feed, motion
 from .dashboard import _visible_games
 from .gameinfo import is_installed
 from .insight_widgets import _day, InsightWidget
-from .theme import EVENT, event_piece, FONTS, G, GRAD, jp_text, P, R, scaled, SP
+from .theme import EVENT, event_piece, FONTS, G, GRAD, jp_text, P, R, scaled, SP, tour_now
 from .ticket import TicketButton
 from .widgets import label, plain_label
 
@@ -228,6 +229,45 @@ class RecordSleeve(QWidget):
         pt.end()
 
 
+class TourLine(QWidget):
+    """Tonight's stop of the event's tour: "Tonight: Kure, 1929" after a dot
+    for each stop on a line, the ones played filled, tonight's in a ring."""
+    DOT, STEP = 5, 13                    # a dot's width and the way to the next
+
+    def __init__(self, at: int, stops: tuple):
+        super().__init__()
+        self.at, self.stops = at, stops
+        self.text = f"Tonight: {stops[at]['place']}, {stops[at]['year']}"
+        self.setAccessibleName(self.text)
+        self.setToolTip(" · ".join(f"{s['place']} {s['year']}" for s in stops))
+        self.line = label(self.text, "Muted")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(self._route() + SP['2'], 0, 0, 0)
+        row.addWidget(self.line, 1)
+
+    def _route(self) -> int:
+        return scaled(self.STEP) * (len(self.stops) - 1) + 2 * scaled(self.DOT)
+
+    def paintEvent(self, _ev):
+        pt = QPainter(self)
+        pt.setRenderHint(QPainter.RenderHint.Antialiasing)
+        y, d, step = self.height() / 2, scaled(self.DOT), scaled(self.STEP)
+        rest, on = QColor(P['muted']), QColor(P['accent'])
+        for i in range(len(self.stops)):
+            x = d + i * step
+            if i:
+                pt.setPen(QPen(on if i <= self.at else rest, 1.5))
+                pt.drawLine(QPointF(x - step + d * 0.9, y), QPointF(x - d * 0.9, y))
+            pt.setPen(Qt.PenStyle.NoPen)
+            pt.setBrush(on if i <= self.at else rest)
+            pt.drawEllipse(QPointF(x, y), d / 2, d / 2)
+            if i == self.at:
+                pt.setPen(QPen(on, 1.2))
+                pt.setBrush(Qt.BrushStyle.NoBrush)
+                pt.drawEllipse(QPointF(x, y), d * 0.9, d * 0.9)
+        pt.end()
+
+
 @layout('sleeve')
 class SleeveLayout(Layout):
     """"Upcoming show": the game of the event on a record sleeve with the days
@@ -235,7 +275,7 @@ class SleeveLayout(Layout):
     when you own it. The price is the cached Deals summary's lowest."""
 
     def today(self, hub) -> date:
-        return _day((self.w.data(hub) or {}).get('today')) or home_feed.today()
+        return profile.other_day() or _day((self.w.data(hub) or {}).get('today')) or home_feed.today()
 
     def _summary(self, hub) -> dict:
         if not (getattr(hub, 'config', None) or {}).get('gamedb_enabled', False):
@@ -267,7 +307,7 @@ class SleeveLayout(Layout):
         from .gameinfo import can_quick_play
         g = s['g']
         return (s['ev'].key, s['ev'].game, s['state'], countdown_text(s['ev'].release, s['today']),
-                s['price'], g and (g['slug'], can_quick_play(g)), jp_text('kicker'))
+                s['price'], g and (g['slug'], can_quick_play(g)), jp_text('kicker'), tour_now(s['today']))
 
     def build(self, hub):
         s = self._state(hub)
@@ -275,14 +315,14 @@ class SleeveLayout(Layout):
             return
         ev, st = s['ev'], s['state']
         days = (ev.release - s['today']).days if ev.release is not None else None
-        self._arrange(self._picture(record_out(days if st == 'countdown' else 0), ev.game),
+        self._arrange(self._picture(days if st == 'countdown' else 0, ev.game),
                       self._words(hub, s))
 
-    def _picture(self, out: float, name: str) -> QWidget:
+    def _picture(self, days: int | None, name: str) -> QWidget:
         sleeve = RecordSleeve()
         sleeve.setFixedHeight(scaled(132 if self.w.size_ == 'wide' else 104))
         sleeve.setFixedWidth(int(sleeve.height() * 1.55))
-        sleeve.set_state(out, name)
+        sleeve.set_state(record_out(days), name)
         return sleeve
 
     def _arrange(self, art: QWidget, col: QVBoxLayout):
@@ -311,11 +351,17 @@ class SleeveLayout(Layout):
         title = plain_label(ev.game, "DashTitle", wrap=True)     # Nexus's own type: plain text
         col.addWidget(title)
         if st != 'owned':
-            col.addWidget(label(countdown_text(ev.release, s['today']), "Muted"))
+            col.addWidget(self._countdown(countdown_text(ev.release, s['today'])))
+        tour = tour_now(s['today'])
+        if tour is not None:
+            col.addWidget(TourLine(*tour))
         col.addSpacing(SP['1'])
         col.addWidget(self._cta(hub, s))
         col.addStretch()
         return col
+
+    def _countdown(self, text: str) -> QWidget:
+        return label(text, "Muted")
 
     def _cta(self, hub, s) -> TicketButton:
         g = s['g']
@@ -341,6 +387,7 @@ class SleeveLayout(Layout):
 
 
 # ---- the record player (Showtime, w-283) ----
+SUNRISE = 7                        # days the sleeve's sun takes to rise
 TURN_S = 4.0                       # one turn of the record: slower than the real 1.8
 SPIN_UP, SPIN_DOWN = 0.9, 1.6      # seconds to full speed, and to a stop
 
@@ -348,6 +395,15 @@ SPIN_UP, SPIN_DOWN = 0.9, 1.6      # seconds to full speed, and to a stop
 def spin_step(speed: float, on: bool, dt: float) -> float:
     """The record's speed (0 to 1) `dt` seconds later: a motor, not a switch."""
     return min(1.0, speed + dt / SPIN_UP) if on else max(0.0, speed - dt / SPIN_DOWN)
+
+
+def sleeve_picture(event: str, days: int | None) -> str:
+    """The sleeve for `days` to go: its sun rises day by day, whole on the
+    day. More days than there are pictures: the lowest sun."""
+    for n in range(min(days or 0, SUNRISE), 0, -1):
+        if effects.art_image(event, f'record-sleeve-{n}', 64) is not None:
+            return f'record-sleeve-{n}'
+    return 'record-sleeve'
 
 
 class RecordPlayer(QWidget):
@@ -358,14 +414,16 @@ class RecordPlayer(QWidget):
     SLEEVE = 0.80                  # the sleeve's height, as a share of the player's
     LAP = 0.14                     # how far the player stands in front of it
 
-    def __init__(self, host: QWidget, event: str, height: int, sleeve: bool):
+    def __init__(self, host: QWidget, event: str, height: int, sleeve: bool,
+                 days: int | None = None):
         super().__init__()
         self.host, self.event, self.sleeve = host, event, sleeve
+        self.cover = sleeve_picture(event, days)
         self.angle, self.speed = 0.0, 0.0
         self.setAccessibleName("Record player")
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self._w = self._width('record-player', height)
-        self._sw = self._width('record-sleeve', round(height * self.SLEEVE)) if sleeve else 0
+        self._sw = self._width(self.cover, round(height * self.SLEEVE)) if sleeve else 0
         self.setFixedSize(self._w + (self._sw - round(self._w * self.LAP) if self._sw else 0), height)
         self._clock = QElapsedTimer()
         self._timer = QTimer(self)
@@ -430,7 +488,7 @@ class RecordPlayer(QWidget):
             return effects.art_image(self.event, name, math.ceil(height * dpr))
         if self._sw:
             sh = round(h * self.SLEEVE)
-            pt.drawImage(QRectF(0, h - sh, self._sw, sh), picture('record-sleeve', sh))
+            pt.drawImage(QRectF(0, h - sh, self._sw, sh), picture(self.cover, sh))
         pt.drawImage(r, picture('record-player', h))
         square = self._square()
         flat = QTransform()
@@ -466,6 +524,8 @@ class PlayerLayout(SleeveLayout):
     drawn sleeve when the pictures can't be shown (Glow off, High contrast, no
     WebP plugin)."""
 
+    DAYS_PX = 46                    # the big day count on the wide card
+
     @staticmethod
     def rendered() -> bool:
         return event_piece('widget_art', 'player') and RecordPlayer.ready(EVENT['key'])
@@ -474,11 +534,32 @@ class PlayerLayout(SleeveLayout):
         s = super().signature(hub)
         return s and (*s, self.rendered())
 
-    def _picture(self, out: float, name: str) -> QWidget:
+    def _picture(self, days: int | None, name: str) -> QWidget:
         if not self.rendered():
-            return super()._picture(out, name)
+            return super()._picture(days, name)
         wide = self.w.size_ == 'wide'
-        return RecordPlayer(self.w, EVENT['key'], scaled(204 if wide else 150), wide)
+        return RecordPlayer(self.w, EVENT['key'], scaled(204 if wide else 150), wide, days)
+
+    def _countdown(self, text: str) -> QWidget:
+        """The days as a big number in the event's face, on the wide card."""
+        n, _, rest = text.partition(' ')
+        if self.w.size_ != 'wide' or not n.isdigit() or not self.rendered():
+            return super()._countdown(text)
+        box = QWidget()
+        box.setAccessibleName(text)
+        row = QHBoxLayout(box)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(SP['2'])
+        big = label(n, "ShowDays")
+        f = QFont(FONTS.display, -1, QFont.Weight.Bold)
+        f.setPixelSize(scaled(self.DAYS_PX))
+        # Size and face only: the colour stays the theme's text.
+        big.setStyleSheet(f"font-family: '{FONTS.display}'; font-size: {f.pixelSize()}px;")
+        big.setFixedHeight(round(QFontMetrics(f).capHeight() * 1.25))
+        row.addWidget(big)
+        row.addWidget(label(rest, "Muted"), 0, Qt.AlignmentFlag.AlignBottom)
+        row.addStretch()
+        return box
 
     def _words(self, hub, s) -> QVBoxLayout:
         col = super()._words(hub, s)

@@ -739,8 +739,8 @@ class FocusRing(QWidget):
         self.update(dirty.adjusted(-m, -m, m, m).toAlignedRect())
 
     def paintEvent(self, ev):
-        if self._rect.isNull():
-            return
+        if self._rect.isNull() or getattr(self.win, 'intro', None) is not None:
+            return                                # an event's intro covers the page
         pt = QPainter(self)
         pt.setRenderHint(QPainter.RenderHint.Antialiasing)
         pt.setClipRect(self._clip)

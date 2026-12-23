@@ -79,7 +79,9 @@ class Restyler(QObject):
         if t == QEvent.Type.Show:
             if self._changed and isinstance(obj, QWidget) and obj not in self._containers():
                 self._apply(obj)
-        elif t == QEvent.Type.ChildPolished:
+        elif t == QEvent.Type.ChildPolished and obj in self._containers():
+            # Only new roots: a sheet on a widget inside a root would stay there
+            # through the next change (the game panel kept the old look's colours).
             child = ev.child()
             if isinstance(child, QWidget) and child.parent() is obj and \
                     child not in self._containers():
