@@ -1,11 +1,12 @@
 """Render an event's 3D props to transparent WebP images, with Blender (5.x):
 
-    blender -b --python-exit-code 1 -P tools/event_art.py -- MESHES OUT [NAME ...] [--draft]
+    blender -b --python-exit-code 1 -P tools/event_art.py -- MESHES OUT [NAME ...] [--draft] [--cpu]
 
 MESHES is a folder with props.npz and props.json: the model's named parts as
 triangles in mm, each with a colour and a material (the model and these files
 are the maintainer's, not in the repo). OUT gets NAME.webp for each scene in
-SCENES, or only for the names given. --draft is small and quick.
+SCENES, or only for the names given. --draft is small and quick;
+--cpu keeps off the graphics card.
 
 Every image is original art. Nexus only shows the images: Blender is needed to
 make them again, never to run the app.
@@ -32,13 +33,30 @@ SCENES = {
     'ticket': (('ticket', 'lacquer'), -20, 12, 720, None),
     'gramophone': (('gramophone', 'tansu'), -28, 16, 720, None),
 }
-METAL = {'360 brass': 0.28, '304 stainless': 0.22, '1018 steel': 0.45, 'Bronze': 0.4,
-         'Aluminum': 0.35}
-PAINTED = {'Tin': 0.25, 'Zinc': 0.3}            # enamel over metal
+METAL = {'360 brass': 0.40, '304 stainless': 0.32, '1018 steel': 0.55, 'Bronze': 0.5,
+         'Aluminum': 0.45}
+PAINTED = {'Tin': 0.42, 'Zinc': 0.42}           # enamel over metal
 ROUGH = {'Felt': 0.95, 'Linen': 0.95, 'Fabric': 0.95, 'Rope': 0.95, 'Silk': 0.45,
-         'Leather': 0.55, 'Vinyl': 0.3, 'Glass': 0.1, 'Cypress': 0.22, 'Walnut': 0.35}
+         'Leather': 0.6, 'Vinyl': 0.38, 'Glass': 0.1, 'Cypress': 0.4, 'Walnut': 0.5}
 COLOR = {'Vinyl': '#1b191d'}                    # the model's is lifted so its edges show
 WARM = (1.0, 0.72, 0.42)
+# What rubbed edges show: bare wood, bare metal, paper going pale. (colour, how much)
+WORN = {'Plywood': ('#d9b98c', 0.55), 'Oak': ('#c79a68', 0.45), 'Walnut': ('#c08a58', 0.45),
+        'Pine': ('#e6c896', 0.5), 'Cypress': ('#6e2417', 0.5), 'Tin': ('#c9b27a', 0.5),
+        'Zinc': ('#b9b4a8', 0.5), 'Leather': ('#b79c80', 0.4), 'Cardboard': ('#cdb894', 0.6),
+        'ABS': ('#d8cdb8', 0.2), '360 brass': ('#ffe2a0', 0.5), '1018 steel': ('#a39a92', 0.4)}
+FONT = Path(__file__).resolve().parent.parent / 'assets/fonts/oswald.ttf'
+# Small lettering added here: (part it sits on, text, cap height in mm, place on the part's
+# front face from bottom left as 0..1, colour). Dates and buttons a Sega fan may know;
+# no names or logos.
+LETTERING = [
+    ('crate', '60-06-03', 22, (0.5, 0.068), '#2e3f6e'),              # the company's first day
+    ('sleeve.card', 'SG-830715', 11, (0.83, 0.95), '#2e3f6e'),       # its first console
+    ('ticket.card', 'No. 981127', 11, (0.5, 0.155), '#2e3f6e'),     # its last one
+    ('radio_dial', 'A', 10, (0.235, 0.315), '#f5ead6'),               # three buttons
+    ('radio_dial', 'B', 10, (0.5, 0.315), '#f5ead6'),
+    ('radio_dial', 'C', 10, (0.765, 0.315), '#f5ead6'),
+]
 
 
 def linear(hex_color: str) -> tuple:
@@ -52,10 +70,11 @@ def linear(hex_color: str) -> tuple:
 def material(part: dict, lights):
     kind, color = part['material'], COLOR.get(part['material'], part['color'])
     glows = part['name'] == 'bulbs' and lights == 'on'
-    mat = bpy.data.materials.get(f'{kind} {color} {glows}')
+    own = part['name'] if part['name'] == 'sleeve.card' else ''
+    mat = bpy.data.materials.get(f'{kind} {color} {glows}{own}')
     if mat:
         return mat
-    mat = bpy.data.materials.new(f'{kind} {color} {glows}')
+    mat = bpy.data.materials.new(f'{kind} {color} {glows}{own}')
     mat.use_nodes = True
     node = next(n for n in mat.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
     put = node.inputs
@@ -63,11 +82,155 @@ def material(part: dict, lights):
     put['Metallic'].default_value = 1.0 if kind in METAL else 0.0
     put['Roughness'].default_value = METAL.get(kind, PAINTED.get(kind, ROUGH.get(kind, 0.6)))
     if kind in PAINTED:
-        put['Coat Weight'].default_value = 0.6
+        put['Coat Weight'].default_value = 0.2
+    age(mat.node_tree, node, kind, part)
     if glows:
         put['Emission Color'].default_value = (*WARM, 1.0)
         put['Emission Strength'].default_value = 9.0
     return mat
+
+
+def age(tree, node, kind: str, part: dict) -> None:
+    """Used, not broken: uneven sheen, rubbed edges, a little dirt in the corners."""
+    def new(kind_, **values):
+        n = tree.nodes.new(kind_)
+        for key, value in values.items():
+            setattr(n, key, value)
+        return n
+
+    def math_(op, a, b, clamp=True):
+        n = new('ShaderNodeMath', operation=op, use_clamp=clamp)
+        for i, x in enumerate((a, b)):
+            if isinstance(x, (int, float)):
+                n.inputs[i].default_value = x
+            else:
+                tree.links.new(x, n.inputs[i])
+        return n.outputs[0]
+
+    def noise(scale, detail=4.0):
+        n = new('ShaderNodeTexNoise')
+        n.inputs['Scale'].default_value, n.inputs['Detail'].default_value = scale, detail
+        tree.links.new(where.outputs['Object'], n.inputs['Vector'])
+        return next(o for o in n.outputs if o.name in ('Fac', 'Factor'))
+
+    def mix(fac, a, b):
+        n = new('ShaderNodeMix', data_type='RGBA')
+        put = {i.identifier: i for i in n.inputs}
+        tree.links.new(fac, put['Factor_Float'])
+        for key, x in (('A_Color', a), ('B_Color', b)):
+            if isinstance(x, tuple):
+                put[key].default_value = x
+            else:
+                tree.links.new(x, put[key])
+        return next(o for o in n.outputs if o.identifier == 'Result_Color')
+
+    where = new('ShaderNodeTexCoord')
+    base = tuple(node.inputs['Base Color'].default_value)
+    rough = node.inputs['Roughness'].default_value
+    cloudy = noise(16)
+    # handled patches: between 0.10 smoother and 0.14 duller
+    tree.links.new(math_('ADD', math_('MULTIPLY', math_('SUBTRACT', cloudy, 0.45, False), 0.9, False),
+                         rough), node.inputs['Roughness'])
+    # faded and darker patches, about one part in ten
+    dull = tuple(c * 0.72 for c in base[:3]) + (1.0,)
+    color = mix(math_('MULTIPLY', math_('SUBTRACT', noise(9), 0.42), 1.5), base, dull)
+    # dirt where two faces meet
+    corner = new('ShaderNodeAmbientOcclusion', samples=8)
+    corner.inputs['Distance'].default_value = 0.018
+    dirt = math_('MULTIPLY', math_('SUBTRACT', 1.0, corner.outputs['AO']), 0.55)
+    color = mix(dirt, color, linear('#2a1f18'))
+    if kind in WORN:
+        # an edge is where a rounded normal leaves the true one; noise breaks the line up
+        pale, much = WORN[kind]
+        soft, true = new('ShaderNodeBevel', samples=6), new('ShaderNodeNewGeometry')
+        soft.inputs['Radius'].default_value = 0.007
+        dot = new('ShaderNodeVectorMath', operation='DOT_PRODUCT')
+        tree.links.new(soft.outputs[0], dot.inputs[0])
+        tree.links.new(true.outputs['Normal'], dot.inputs[1])
+        edge = math_('MULTIPLY', math_('SUBTRACT', 1.0, dot.outputs['Value']), 7.0)
+        broken = math_('MULTIPLY', math_('SUBTRACT', noise(40, 6.0), 0.44), 7.0)
+        color = mix(math_('MULTIPLY', math_('MULTIPLY', edge, broken), much), color, linear(pale))
+    if part['name'] == 'sleeve.card':
+        # the ring a record presses into its sleeve
+        n, u, v, lo, hi, at = face(part)
+        away = new('ShaderNodeVectorMath', operation='DISTANCE')
+        tree.links.new(where.outputs['Object'], away.inputs[0])
+        away.inputs[1].default_value = at(0.5, 0.5)
+        off = math_('ABSOLUTE', math_('SUBTRACT', away.outputs['Value'], 0.138, False), 0, False)
+        ring = math_('SUBTRACT', 1.0, math_('MULTIPLY', off, 260.0))
+        color = mix(math_('MULTIPLY', math_('MULTIPLY', ring, cloudy), 0.55), color, linear('#a88f6c'))
+    tree.links.new(color, node.inputs['Base Color'])
+
+
+def face(part: dict) -> tuple:
+    """A part's flat front: normal, right, up, its corners, and at(x, y) in 0..1."""
+    a, b, c = (part['v'][part['f'][:, i]] for i in range(3))
+    cross = np.cross(b - a, c - a)
+    area = np.linalg.norm(cross, axis=1)
+    keep = area > 1e-12
+    n = cross[keep] / area[keep][:, None]
+    front = n[:, 1] < -0.7
+    key = np.round(n[front], 2)
+    kinds, which = np.unique(key, axis=0, return_inverse=True)
+    normal = kinds[np.bincount(which.ravel(), area[keep][front]).argmax()].astype(float)
+    normal /= np.linalg.norm(normal)
+    right = np.cross((0, 0, 1), normal)
+    right /= np.linalg.norm(right)
+    up = np.cross(normal, right)
+    flat = part['f'][keep][front][(np.abs(key - normal) < 0.02).all(1)]
+    p = part['v'][np.unique(flat)]
+    out = (p @ normal).max()
+    x, y = p @ right, p @ up
+    lo, hi = np.array((x.min(), y.min())), np.array((x.max(), y.max()))
+
+    def at(fx, fy):
+        return Vector(normal * (out + 0.0003) + right * (lo[0] + (hi[0] - lo[0]) * fx)
+                      + up * (lo[1] + (hi[1] - lo[1]) * fy))
+    return normal, right, up, lo, hi, at
+
+
+def add_lettering(parts: list) -> None:
+    for name, text, height, place, color in LETTERING:
+        part = next((p for p in parts if p['name'] == name), None)
+        if part is None:
+            continue
+        normal, right, up, lo, hi, at = face(part)
+        curve = bpy.data.curves.new(text, 'FONT')
+        curve.body, curve.font = text, bpy.data.fonts.load(str(FONT), check_existing=True)
+        curve.align_x, curve.align_y = 'CENTER', 'CENTER'
+        curve.size, curve.extrude = height * MM * 1.25, 0.0002
+        curve.materials.append(material({'name': text, 'material': 'Paint', 'color': color}, None))
+        obj = bpy.data.objects.new(text, curve)
+        obj.matrix_world = (Matrix.Translation(at(*place))
+                            @ Matrix(np.column_stack((right, up, normal)).tolist()).to_4x4())
+        bpy.context.collection.objects.link(obj)
+
+
+def use_graphics_card(scene) -> str:
+    """Cycles on one dedicated graphics card; its name, or '' to stay on the processor.
+
+    One card, never "all devices": with a Radeon and the processor's own graphics
+    sharing the work, HIP ray tracing fails in the second scene of a run (memory
+    fault, ROCm 10.2, Blender 5.3). It is off here: these scenes are faster without.
+    """
+    prefs = bpy.context.preferences.addons['cycles'].preferences
+    for kind in ('OPTIX', 'CUDA', 'HIP', 'METAL', 'ONEAPI'):
+        try:
+            prefs.compute_device_type = kind
+        except TypeError:                       # not in this build
+            continue
+        prefs.get_devices()
+        processor = {d.name for d in prefs.devices if d.type == 'CPU'}
+        card = next((d for d in prefs.devices if d.type == kind and d.name not in processor), None)
+        if card is None:
+            continue
+        for d in prefs.devices:
+            d.use = d == card
+        if hasattr(prefs, 'use_hiprt'):
+            prefs.use_hiprt = False
+        scene.cycles.device = 'GPU'
+        return card.name
+    return ''
 
 
 def load(folder: Path) -> list:
@@ -153,7 +316,7 @@ def add_camera(points, mid: Vector, r: float, yaw: float, height: float, px: int
     bpy.context.scene.camera = obj
 
 
-def render(name: str, parts: list, out: Path, draft: bool) -> None:
+def render(name: str, parts: list, out: Path, draft: bool, cpu: bool) -> None:
     prefixes, yaw, height, px, lights = SCENES[name]
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.preferences.addon_enable(module='cycles')
@@ -162,6 +325,7 @@ def render(name: str, parts: list, out: Path, draft: bool) -> None:
             or p['name'].split('.')[0].split('_')[0] in prefixes]
     for part in used:
         add_part(part, lights)
+    add_lettering(used)
     points = np.concatenate([p['v'] for p in used])
     lo, hi = points.min(0), points.max(0)
     mid, r = Vector((lo + hi) / 2), float(np.linalg.norm(hi - lo)) / 2
@@ -174,7 +338,8 @@ def render(name: str, parts: list, out: Path, draft: bool) -> None:
     back.inputs['Color'].default_value = (0.35, 0.45, 0.9, 1) if lights == 'off' else (1, 0.96, 0.9, 1)
     back.inputs['Strength'].default_value = 0.05 if lights == 'off' else 0.22
     scene.render.engine = 'CYCLES'
-    scene.cycles.device = 'CPU'                 # AMD's HIP crashed on a Radeon (Blender 5.3)
+    scene.cycles.device = 'CPU'
+    device = '' if cpu else use_graphics_card(scene)
     scene.cycles.samples = 48 if draft else 384
     scene.cycles.use_denoising = True
     scene.render.film_transparent = True
@@ -185,18 +350,19 @@ def render(name: str, parts: list, out: Path, draft: bool) -> None:
     bpy.ops.render.render(write_still=True)
     size = (out / f'{name}.webp').stat().st_size
     print(f'ART {name}: {scene.render.resolution_x}x{scene.render.resolution_y}, '
-          f'{size / 1000:.0f} kB')
+          f'{size / 1000:.0f} kB on {device or "the processor"}')
 
 
 def main(argv: list) -> None:
     draft = '--draft' in argv
-    args = [a for a in argv if a != '--draft']
+    cpu = '--cpu' in argv
+    args = [a for a in argv if a not in ('--draft', '--cpu')]
     if len(args) < 2 or set(args[2:]) - set(SCENES):
         sys.exit(__doc__)
     parts, out = load(Path(args[0]).resolve()), Path(args[1]).resolve()
     out.mkdir(parents=True, exist_ok=True)
     for name in args[2:] or SCENES:
-        render(name, parts, out, draft)
+        render(name, parts, out, draft, cpu)
 
 
 if __name__ == '__main__':
