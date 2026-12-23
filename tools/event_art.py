@@ -29,6 +29,7 @@ SCENES = {
     'stage-dark': (None, 0, 9, 1600, 'off'),
     'sleeve': (('sleeve', 'crate'), -24, 12, 720, None),
     'player': (('player', 'radio'), -24, 22, 720, None),
+    'record-player': (('player',), -34, 30, 720, None),
     'mic': (('mic',), -18, 8, 720, None),
     'ticket': (('ticket', 'lacquer'), -20, 12, 720, None),
     'gramophone': (('gramophone', 'tansu'), -28, 16, 720, None),
