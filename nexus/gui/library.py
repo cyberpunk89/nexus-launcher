@@ -2,16 +2,18 @@
 focus and scroll over a refill. Browse is home_view.py, its rows shelves.py."""
 
 import html
+from bisect import bisect_right
+from typing import NamedTuple
 
-from PyQt6.QtCore import (pyqtSignal, QEvent, QItemSelection, QItemSelectionModel, QPoint, QSize,
-    Qt, QTimer)
-from PyQt6.QtGui import QColor, QIcon, QPixmap
+from PyQt6.QtCore import (pyqtSignal, QEasingCurve, QEvent, QItemSelection, QItemSelectionModel,
+    QPoint, QRect, QSize, Qt, QTimer, QVariantAnimation)
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (QApplication, QHeaderView, QScrollArea, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..features import has
 from .fmt import fmt_hours, fmt_relative, fmt_size
-from .theme import G, P, R, SP, TILE_LIFT, TILE_W
+from .theme import FONTS, FS, G, MS, P, R, scaled, SP, TILE_LIFT, TILE_W
 
 
 class _TileSignals:
@@ -56,35 +58,138 @@ class _TileSignals:
                     t.update()
 
 
+class _Flow(NamedTuple):
+    """Where everything on the canvas goes at one width."""
+    height: int
+    ys: list[int]                                # each row's top
+    firsts: list[int]                            # each row's first place, then the count
+    heads: list[tuple[int, int, int, int]]       # each heading's row, top, column, columns
+    cuts: list[tuple[int, int]]                  # (place, column) where a section starts
+
+
 class _GridHost(QWidget):
     """The grid's canvas: as tall as every row of the library, though only
     the rows near the view hold tiles (LibraryView places them), so its
     height comes from the count, not from child widgets. The geometry is
     FlowLayout's with `justify` for same-size items: full rows reach both
-    edges and the last row keeps their columns."""
+    edges and the last row keeps their columns.
+
+    With `heads` (w-268) each section starts on a row of its own under a
+    painted heading; short ones share a row while they fit, on the same
+    columns. Headings are paint, never widgets: they take no focus."""
 
     MAX_GAP = 2                                 # the widest gap, in spacings
+    HEAD = 36                                   # a heading's band
 
     def __init__(self, margin: int, spacing: int):
         super().__init__()
         self.margin, self.spacing = margin, spacing
         self.count = 0
+        self.heads: tuple = ()                   # (text, its first place)
         self.cell = QSize(TILE_W, int(TILE_W * 3 / 2) + TILE_LIFT)
+        self._flow: tuple | None = None          # (width, _Flow)
         sp = self.sizePolicy()
         sp.setHeightForWidth(True)
         self.setSizePolicy(sp)
 
-    def set_shape(self, count: int, cell: QSize):
-        if count != self.count or cell != self.cell:
-            self.count, self.cell = count, QSize(cell)
+    def set_shape(self, count: int, cell: QSize, heads=()):
+        heads = tuple(heads)
+        if count != self.count or cell != self.cell or heads != self.heads:
+            self.count, self.cell, self.heads = count, QSize(cell), heads
+            self._flow = None
             self.updateGeometry()
+            self.update()
+
+    def _fonts(self) -> tuple[QFont, QFont]:
+        out = []
+        for size in ('lg', 'xs'):
+            f = QFont(FONTS.ui)
+            f.setPixelSize(scaled(FS[size]))
+            out.append(f)
+        return out[0], out[1]
+
+    def flow(self, width: int) -> _Flow:
+        if self._flow is None or self._flow[0] != width:
+            self._flow = (width, self._make_flow(width))
+        return self._flow[1]
+
+    def _make_flow(self, width: int) -> _Flow:
+        cols, ch = self.columns(width), self.cell.height()
+        ys, firsts, heads, cuts = [], [], [], []
+        y, used = self.margin, cols              # used: the columns taken on this row
+        band = scaled(self.HEAD) + SP['2']
+        fm = QFontMetrics(self._fonts()[0])
+        ends = [start for _t, start in self.heads[1:]] + [self.count]
+        for (text, start), end in zip(self.heads or ((None, 0),), ends):
+            n = end - start
+            if n <= 0:
+                continue
+            # A lone game under a long heading takes the columns the words need.
+            words = fm.horizontalAdvance(text) + scaled(56) if text else 0
+            span = min(cols, max(n, -(-words // (self.cell.width() + self.spacing))))
+            if text and heads and used + span <= cols:
+                heads.append((len(ys) - 1, heads[-1][1], used, span))
+                cuts.append((start, used))
+                used += span
+                continue
+            if ys:
+                y += ch + self.spacing
+            if text:
+                heads.append((len(ys), y, 0, span))
+                y += band
+            cuts.append((start, 0))
+            for i in range(start, end, cols):
+                if i > start:
+                    y += ch + self.spacing
+                ys.append(y)
+                firsts.append(i)
+            used = span if n <= cols else cols   # a long section keeps its last row
+        return _Flow((y + ch if ys else self.margin) + self.margin, ys, [*firsts, self.count],
+                     heads, cuts)
+
+    def spot(self, flow: _Flow, i: int) -> tuple[int, int]:
+        """A place's row and column."""
+        row = bisect_right(flow.firsts, i, 0, len(flow.ys)) - 1
+        first, col = flow.firsts[row], 0
+        if self.heads:
+            start, at = flow.cuts[bisect_right(flow.cuts, (i, self.count)) - 1]
+            if start > first:                    # shares the row with the one before
+                first, col = start, at
+        return row, col + i - first
+
+    def paintEvent(self, ev):
+        if not self.heads:
+            return
+        flow, xs = self.flow(self.width()), self.xs(self.width())
+        big, small = self._fonts()
+        h, area = scaled(self.HEAD), ev.rect()
+        ends = [start for _t, start in self.heads[1:]] + [self.count]
+        named = [(t, end - start) for (t, start), end in zip(self.heads, ends) if end > start]
+        p = QPainter(self)
+        for (text, n), (_row, y, col, span) in zip(named, flow.heads):
+            if y > area.bottom() or y + h < area.top():
+                continue
+            x, right = xs[col], xs[col + span - 1] + self.cell.width()
+            p.setFont(big)
+            fm = p.fontMetrics()
+            word = fm.elidedText(text, Qt.TextElideMode.ElideRight, right - x - scaled(40))
+            p.setPen(QColor(P['text']))
+            p.drawText(QRect(x, y, right - x, h), Qt.AlignmentFlag.AlignVCenter, word)
+            x += fm.horizontalAdvance(word) + SP['2']
+            p.setFont(small)
+            p.setPen(QColor(P['subtext']))
+            p.drawText(QRect(x, y, max(0, right - x), h), Qt.AlignmentFlag.AlignVCenter, str(n))
+            x += p.fontMetrics().horizontalAdvance(str(n)) + SP['4']
+            if right - x > scaled(12):
+                p.fillRect(x, y + h // 2, right - x, 1, QColor(P['border']))
+        p.end()
 
     def columns(self, width: int) -> int:
         avail = width - 2 * self.margin
         return max(1, (avail + self.spacing) // (self.cell.width() + self.spacing))
 
     def rows(self, width: int) -> int:
-        return -(-self.count // self.columns(width))
+        return len(self.flow(width).ys)
 
     def pitch(self) -> int:
         return self.cell.height() + self.spacing
@@ -110,8 +215,7 @@ class _GridHost(QWidget):
         return True
 
     def heightForWidth(self, width):
-        rows = self.rows(width)
-        return 2 * self.margin + rows * self.cell.height() + max(0, rows - 1) * self.spacing
+        return self.flow(width).height
 
     def sizeHint(self):
         return QSize(self.cell.width() + 2 * self.margin, self.heightForWidth(self.width()))
@@ -139,6 +243,7 @@ class LibraryView(QScrollArea, _TileSignals):
     activated = pyqtSignal(dict)
     double = pyqtSignal(dict)
     pending_clicked = pyqtSignal(object)
+    section_changed = pyqtSignal(int)     # the section at the top of the view (its index)
 
     BUFFER_ROWS = 1          # built beyond each edge of the view
     theatre = False          # Theatre's tiles (a category page there, w-100)
@@ -166,6 +271,11 @@ class LibraryView(QScrollArea, _TileSignals):
         self._built: dict[int, GameTile] = {}    # place -> its game's tile
         self._spare: list[GameTile] = []         # hidden, ready for the next rows
         self._pin: int | None = None             # a place tile_for asked for
+        self._sections: list = []                # facets.sections: (heading, short, start)
+        self._section = -1                       # the one at the top of the view
+        self._glide = QVariantAnimation(self)    # to a section, slowly
+        self._glide.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self._glide.valueChanged.connect(lambda v: self.verticalScrollBar().setValue(int(v)))
         self._sel: set = set()
         self._job_of: dict = {}
         self.flow_host.installEventFilter(self)
@@ -199,7 +309,9 @@ class LibraryView(QScrollArea, _TileSignals):
         for t in [*self._built.values(), *self._spare]:
             yield t.game.get('slug'), t
 
-    def set_games(self, games, empty_text=None, pending_jobs=()):
+    def set_games(self, games, empty_text=None, pending_jobs=(), sections=()):
+        """`sections` (facets.sections of these games) puts a heading over
+        each; none is the plain grid."""
         # Tiles are kept and re-pointed at the new game dicts (same size): a
         # search, a favourite or a library reload re-uses the few tiles
         # there are. The focused one keeps its game, wherever that moved.
@@ -233,8 +345,13 @@ class LibraryView(QScrollArea, _TileSignals):
         if f in old and f.game.get('slug') in self.games:
             self._spare.remove(f)
             self._built[self.games[f.game['slug']]] = f
+        self._glide.stop()
+        self._sections, self._section = list(sections), -1
+        heads = [(text, n + start) for text, _short, start in self._sections]
+        if heads and n:
+            heads.insert(0, ("Installing", 0))
         host.set_shape(n + len(self._games),
-                       QSize(self.tile_width, int(self.tile_width * 3 / 2) + TILE_LIFT))
+                       QSize(self.tile_width, int(self.tile_width * 3 / 2) + TILE_LIFT), heads)
         self._fill()
         shown = bool(games) or bool(pending_jobs)
         self._empty.set(*empty_state_text(empty_text, repacks_on(self)))
@@ -267,7 +384,8 @@ class LibraryView(QScrollArea, _TileSignals):
         host = self.flow_host
         total, n = host.count, len(self._pending)
         width = host.width()
-        cols, pitch = host.columns(width), host.pitch()
+        cols, pitch, flow = host.columns(width), host.pitch(), host.flow(host.width())
+        rows = len(flow.ys)
         want: set[int] = set()
         if total > n:
             vh = self.viewport().height()
@@ -278,14 +396,15 @@ class LibraryView(QScrollArea, _TileSignals):
             v = min(self.verticalScrollBar().value(),
                     max(0, host.y() + host.heightForWidth(width) - vh))
             reach = pitch * self.BUFFER_ROWS
-            top = v - host.y() - host.margin - reach
-            bottom = v + vh - host.y() - host.margin + reach
-            first, last = max(0, top // pitch), max(0, bottom // pitch)
-            want.update(range(first * cols, min(total, (last + 1) * cols)))
+            first = min(bisect_right(flow.ys, v - host.y() - reach - pitch), rows - 1)
+            last = max(0, bisect_right(flow.ys, v + vh - host.y() + reach) - 1)
+            want.update(range(flow.firsts[first], flow.firsts[last + 1]))
+            self._note_section(flow, v - host.y())
             for anchor in (self._focus_place(), self._pin):
                 if anchor is not None and anchor < total:
-                    r = anchor // cols             # its row and the rows around it
-                    want.update(range(max(0, (r - 1) * cols), min(total, (r + 2) * cols)))
+                    r = host.spot(flow, anchor)[0]     # its row and the rows around it
+                    want.update(range(flow.firsts[max(0, r - 1)],
+                                      flow.firsts[min(rows, r + 2)]))
             want.difference_update(range(n))
         for i in [i for i in self._built if i not in want]:
             self._spare.append(self._built.pop(i))
@@ -310,7 +429,7 @@ class LibraryView(QScrollArea, _TileSignals):
             self._built.update(fresh)
         xs = host.xs(width)
         for i, t in enumerate(self._pending):
-            self._place(t, i, cols, pitch, xs)
+            self._place(t, i, flow, xs)
         tiles: dict[str, list[GameTile]] = {}
         for i in sorted(self._built):
             t, g = self._built[i], self._games[i - n]
@@ -320,7 +439,7 @@ class LibraryView(QScrollArea, _TileSignals):
                 t.rest()
                 t.set_selected(g['slug'] in self._sel)
                 t.set_job(self._job_of.get(g['slug']))
-            self._place(t, i, cols, pitch, xs)
+            self._place(t, i, flow, xs)
             tiles.setdefault(g['slug'], []).append(t)
         self.tiles = tiles
         keep = max(len(self._built), 2 * cols)
@@ -332,9 +451,9 @@ class LibraryView(QScrollArea, _TileSignals):
             if not t.isHidden():
                 t.hide()
 
-    def _place(self, t: 'GameTile', i: int, cols: int, pitch: int, xs: list[int]):
-        r, c = divmod(i, cols)
-        p = QPoint(xs[c], self.flow_host.margin + r * pitch)
+    def _place(self, t: 'GameTile', i: int, flow: _Flow, xs: list[int]):
+        r, c = self.flow_host.spot(flow, i)
+        p = QPoint(xs[c], flow.ys[r])
         if t.pos() != p:
             t.move(p)
         if t.isHidden():
@@ -343,8 +462,88 @@ class LibraryView(QScrollArea, _TileSignals):
     def _make(self, g: dict) -> 'GameTile':
         t = GameTile(g, width=self.tile_width, theatre=self.theatre)
         t.setParent(self.flow_host)
+        t.nav_jump = lambda key, t=t: self._row_step(t, key)
         self._wire(t)
         return t
+
+    # ---- sections (w-268) ----
+    def _row_step(self, tile: 'GameTile', key) -> 'GameTile | None':
+        """Up and Down between sections: the next row even when it is shorter
+        and has nothing in line (geometry would skip it for a longer one)."""
+        if not self._sections or key not in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+            return None
+        host, i = self.flow_host, next((i for i, t in self._built.items() if t is tile), None)
+        if i is None:
+            return None
+        flow = host.flow(host.width())
+        row, col = host.spot(flow, i)
+        row += 1 if key == Qt.Key.Key_Down else -1
+        if not 0 <= row < len(flow.ys):
+            return None                          # out of the grid: geometry again
+        places = range(flow.firsts[row], flow.firsts[row + 1])
+        best = min(places, key=lambda j: abs(host.spot(flow, j)[1] - col))
+        n = len(self._pending)
+        return self._pending[best] if best < n else self.tile_for(self._games[best - n]['slug'])
+
+    def _note_section(self, flow: _Flow, top: int):
+        """Tell the index which section is at the top of the view: the first
+        one whose row is still mostly there."""
+        if not self._sections or not flow.ys:
+            return
+        row = min(bisect_right(flow.ys, top - self.flow_host.cell.height() // 2),
+                  len(flow.ys) - 1)
+        place = flow.firsts[row] - len(self._pending)
+        now = max(0, bisect_right([s[2] for s in self._sections], place) - 1)
+        if now != self._section:
+            self._section = now
+            self.section_changed.emit(now)
+
+    def go_section(self, k: int):
+        """Focus the section's first game, its heading at the top."""
+        if not 0 <= k < len(self._sections):
+            return
+        tile = self.tile_for(self._games[self._sections[k][2]]['slug'])
+        if tile is None:
+            return
+        tile.setFocus(Qt.FocusReason.TabFocusReason)
+        host = self.flow_host
+        self._glide_to(host.y() + tile.y() - scaled(host.HEAD) - 2 * SP['2'])
+
+    def _glide_to(self, value: int):
+        """Scroll there slowly; from far away only the last screen glides."""
+        bar = self.verticalScrollBar()
+        value = max(bar.minimum(), min(value, bar.maximum()))
+        self._glide.stop()
+        ms, far = anim_ms(MS['shelf']), self.viewport().height()
+        if ms and self.isVisible():
+            start = max(value - far, min(value + far, bar.value()))
+            bar.setValue(start)
+            if start != value:
+                self._glide.setDuration(ms)
+                self._glide.setStartValue(start)
+                self._glide.setEndValue(value)
+                self._glide.start()
+                return
+        bar.setValue(value)
+
+    def wheelEvent(self, ev):
+        self._glide.stop()
+        super().wheelEvent(ev)
+
+    def keyPressEvent(self, ev):
+        """PgUp and PgDn go from section to section (a page without them)."""
+        step = {Qt.Key.Key_PageDown: 1, Qt.Key.Key_PageUp: -1}.get(ev.key())
+        if step is None or len(self._sections) < 2:
+            super().keyPressEvent(ev)
+            return
+        at, here = self._focus_place(), self._section
+        starts = [s[2] for s in self._sections]
+        if at is not None:
+            place = at - len(self._pending)
+            here = max(0, bisect_right(starts, place) - 1)
+            if step < 0 and place > starts[here]:
+                step = 0                         # to the top of this one first
+        self.go_section(max(0, min(len(starts) - 1, here + step)))
 
     def tile_for(self, slug: str | None = None) -> 'GameTile | None':
         """The tile of `slug` (of the first game when None), built if its
@@ -753,7 +952,7 @@ class ListView(QTableWidget):
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
-from .art import ART, rounded_pixmap  # noqa: E402
+from .art import anim_ms, ART, rounded_pixmap  # noqa: E402
 from .friends import FRIENDS  # noqa: E402
 from .gameinfo import SOURCE_LABEL  # noqa: E402
 from .shelves import ShelfRow  # noqa: E402

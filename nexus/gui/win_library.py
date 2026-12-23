@@ -81,6 +81,7 @@ class LibraryMixin:
         self._facets = {}                     # the filter (nexus/facets.py)
         self._lens = None                     # a key laid over it (Play together, a shelf)
         self._facet_pool = []                 # what the panel counts over
+        self._sections: list = []             # the grid's headings (facets.sections)
         # Theatre is built by now: its game rail's group cards open the sheet (w-145).
         self.theatre.menu_group.connect(self._show_group)
         page = QWidget()
@@ -218,10 +219,11 @@ class LibraryMixin:
         self.cathub.back.connect(self.close_category)
         self.cathub.open_key.connect(self.open_category)
         self.views.addWidget(self.cathub)
-        # All games' A-Z strip (w-116), on the grid's right while it is
-        # sorted by name.
-        self.letters = LetterJump()
-        self.letters.jump.connect(self._letter_jump)
+        # The grid's index on its right: A-Z by name (w-116), else the
+        # sections' short names (w-268).
+        self.letters = SectionIndex()
+        self.letters.jump.connect(self._index_jump)
+        self.library.section_changed.connect(self._section_changed)
         self.letters.hide()
         body = QHBoxLayout()
         body.setContentsMargins(0, 0, SP['2'], 0)
@@ -278,6 +280,7 @@ class LibraryMixin:
         self.listview.reset_sort()
         self._save_library_state()
         self.apply_filter()
+        self.library.verticalScrollBar().setValue(0)      # another order: from its start
 
     def _tile_size_changed(self):
         if self.size_slider.value() == self.prefs.tile:
@@ -811,11 +814,14 @@ class LibraryMixin:
                 target.set_games(games, empty, pending)
                 if games:
                     target.set_groups(*self._browse_groups(games))
+        elif target is self.library:
+            self._sections = self._grid_sections(games)
+            target.set_games(games, empty, pending, self._sections)
         else:
             target.set_games(games, empty, pending)
         target.set_jobs(self.jobs)
         target.mark_selected(set(self.selected))
-        self._sync_letters(target, games)
+        self._sync_index()
         self._sync_cat_tabs()
         self._refresh_home(empty, pending)
 
@@ -935,7 +941,7 @@ from .gameinfo import can_quick_play, is_installed  # noqa: E402
 from .home_view import HomeView  # noqa: E402
 from .input import focus_and_reveal  # noqa: E402
 from .jobs import cli_json  # noqa: E402
-from .letters import LetterJump  # noqa: E402
+from .letters import SectionIndex  # noqa: E402
 from .library import KeepPlace, LibraryView, ListView  # noqa: E402
 from .popover import Popover  # noqa: E402
 from .setup import found_counts  # noqa: E402

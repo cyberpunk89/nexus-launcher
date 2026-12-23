@@ -1931,6 +1931,111 @@ class Caching(unittest.TestCase):
         top = t.mapTo(vp, QPoint(0, 0)).y()
         self.assertTrue(0 <= top and top + t.height() <= vp.height())
 
+    SECTIONS = [("This week", "Week", 0), ("This month", "Month", 2), ("Earlier", "Year", 3),
+                ("Before that", "Older", 40), ("Not played yet", "New", 1500)]
+
+    def _sectioned(self, n=3000, size=(1000, 700), sections=None):
+        from PyQt6.QtTest import QTest
+        host, view, games = self._big_grid(n, size)
+        view.set_games(games, sections=self.SECTIONS if sections is None else sections)
+        QTest.qWait(20)
+        return host, view, games
+
+    def test_sections_in_a_big_grid_build_only_near_rows(self):
+        """w-268: headings are paint on the virtual canvas; a section starts on
+        a row of its own, short ones share one, all on the same columns."""
+        host, view, games = self._sectioned()
+        grid = view.flow_host
+        width = grid.width()
+        flow, xs, cols = grid.flow(width), grid.xs(width), grid.columns(width)
+        self.assertGreaterEqual(cols, 4)
+        self.assertLess(len(self._shown(view)), 8 * cols)
+        at = {i: grid.spot(flow, i) for i in range(3000)}
+        self.assertEqual(len(set(at.values())), 3000)            # nobody shares a cell
+        self.assertTrue(all(c < cols for _r, c in at.values()))
+        self.assertEqual(at[0], (0, 0))
+        self.assertEqual(at[2][0], 0)                            # This month beside This week
+        for start in (3, 40, 1500):                              # a long one: its own row
+            self.assertEqual(at[start][1], 0)
+            self.assertGreater(at[start][0], at[start - 1][0])
+        self.assertEqual(view.tiles['g2'][0].x(), xs[at[2][1]])
+        # A heading sits over its first row, clear of the row before.
+        cell = grid.cell.height()
+        for row, y, _c, _n in flow.heads:
+            self.assertLess(y, flow.ys[row])
+            if row:
+                self.assertGreaterEqual(y, flow.ys[row - 1] + cell)
+        self.assertEqual(grid.height(), flow.ys[-1] + cell + grid.margin)
+        bar = view.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        self.assertIn('g2999', view.tiles)
+        self.assertNotIn('g0', view.tiles)
+        self.assertLess(len(view.findChildren(nx.GameTile)), 12 * cols)
+        # Back to the plain grid.
+        view.set_games(games)
+        self.assertEqual(grid.spot(grid.flow(width), cols + 1), (1, 1))
+
+    def test_one_game_under_a_long_heading_keeps_room_for_the_words(self):
+        host, view, _g = self._sectioned(3, sections=[
+            ("Release date unknown", "?", 0), ("2010s", "2010s", 1), ("2000s", "2000s", 2)])
+        grid = view.flow_host
+        flow = grid.flow(grid.width())
+        self.assertGreaterEqual(flow.heads[0][3], 2)
+        self.assertEqual(grid.spot(flow, 1), (0, flow.heads[0][3]))
+        view.grab()                                              # painted without a hitch
+
+    def test_arrows_cross_headings_into_a_shorter_row(self):
+        from PyQt6.QtCore import Qt
+        host, view, _g = self._sectioned(24, sections=[
+            ("A", "A", 0), ("B", "B", 12), ("C", "C", 13)])
+        grid = view.flow_host
+        cols = grid.columns(grid.width())
+        flow = grid.flow(grid.width())
+        above = next(i for i in range(11, -1, -1) if grid.spot(flow, i)[1] == min(3, cols - 1))
+        t = view.tile_for(f'g{above}')
+        self.assertEqual(t.nav_jump(Qt.Key.Key_Down).game['slug'], 'g12')
+        self.assertEqual(view.tile_for('g12').nav_jump(Qt.Key.Key_Down).game['slug'], 'g13')
+        self.assertEqual(grid.spot(flow, int(view.tile_for('g12').nav_jump(
+            Qt.Key.Key_Up).game['slug'][1:]))[1], 0)
+        self.assertIsNone(view.tile_for('g0').nav_jump(Qt.Key.Key_Up))      # out of the grid
+        self.assertIsNone(t.nav_jump(Qt.Key.Key_Right))                     # geometry's
+
+    def test_page_keys_go_from_section_to_section(self):
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+        from PyQt6.QtWidgets import QApplication
+        host, view, _g = self._sectioned()
+        host.activateWindow()
+        seen = []
+        view.section_changed.connect(seen.append)
+
+        def press(key):
+            QTest.keyClick(QApplication.focusWidget(), key)
+            view._glide.stop()
+            return QApplication.focusWidget().game['slug']
+        view.tiles['g0'][0].setFocus()
+        down, up = Qt.Key.Key_PageDown, Qt.Key.Key_PageUp
+        self.assertEqual([press(down) for _ in range(5)], ['g2', 'g3', 'g40', 'g1500', 'g1500'])
+        view.tile_for('g1510').setFocus()
+        self.assertEqual([press(up) for _ in range(3)], ['g1500', 'g40', 'g3'])
+        # Without the glide: the heading is at the top, and the index hears of it.
+        with mock.patch('nexus.gui.library.anim_ms', lambda ms: 0):
+            view.go_section(3)
+        grid = view.flow_host
+        head = grid.flow(grid.width()).heads[3][1]
+        self.assertTrue(0 <= grid.y() + head - view.verticalScrollBar().value() <= 24)
+        self.assertEqual(view._section, 3)
+        self.assertEqual(seen[-1], 3)
+
+    def test_installs_sit_under_a_heading_of_their_own(self):
+        host, view, games = self._sectioned(6, sections=[("This week", "Week", 0)])
+        job = mock.Mock()
+        job.name = "Sample"
+        with mock.patch.object(nx.GameTile, 'set_job'):
+            view.set_games(games, None, [job], [("This week", "Week", 0)])
+        self.assertEqual(view.flow_host.heads, (("Installing", 0), ("This week", 1)))
+        self.assertEqual(view.tile_for().game['slug'], 'g0')
+
     def test_grid_with_a_head_builds_only_near_rows(self):
         """w-98: a category page puts its header and chips over the grid
         (set_head) and More like this under it (set_foot), in the same

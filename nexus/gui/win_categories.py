@@ -292,22 +292,49 @@ class CategoriesMixin:
         m.exec(b.mapToGlobal(QPoint(0, b.height())))
         m.deleteLater()
 
-    # ---- All games' A-Z strip (w-116) ----
-    def _sync_letters(self, target, games):
-        """Shown on the grid, outside a category page, sorted by name, with
-        a game; the letters that have one are lit."""
-        on = (target is self.library and not self._category_open() and bool(games)
-              and self.sort.currentData() == 'name')
-        if on:
+    # ---- the grid's sections and their index (w-116, w-268) ----
+    INDEX_FROM = 4                               # sections an index is worth it from
+
+    def _grid_sections(self, games) -> list:
+        """The grid's headings in the order it is sorted by. By name only
+        once letters hold a few games each: before that every tile would
+        have a heading of its own."""
+        order = self.sort.currentData()
+        got = facets.sections(order, games, self._smart_facts())
+        return got if order != 'name' or len(games) >= 2 * len(got) else []
+
+    def _sync_index(self):
+        """Shown beside the grid, outside a category page: all the letters by
+        name, the ones with a game lit; else the sections' short names, from
+        a few up and with room for them."""
+        games, by_name = self._shown_games, self.sort.currentData() == 'name'
+        on = (self.views.currentWidget() is self.library and not self._category_open()
+              and bool(games) and (by_name or len(self._sections) >= self.INDEX_FROM
+                                   and not getattr(self, '_compact', False)))
+        if on and by_name:
             names = [g.get('display_name') or g.get('slug') or '' for g in games]
-            self._letter_at = {ch: games[i]['slug']
-                               for ch, i in first_by_letter(names).items()}
-            self.letters.set_lit(self._letter_at)
+            self._index_at = {ch: games[i]['slug'] for ch, i in first_by_letter(names).items()}
+            self.letters.set_labels()
+            self.letters.set_lit(self._index_at)
+        elif on:
+            self._index_at = {short: games[i]['slug'] for _t, short, i in self._sections}
+            self.letters.set_labels(self._index_at)
+            self.letters.set_lit(self._index_at)
+        if on:
+            self._section_changed(self.library._section)
         self.letters.setVisible(on)
 
-    def _letter_jump(self, ch: str):
-        """A letter: focus its first game (tile_for builds a far one)."""
-        slug = getattr(self, '_letter_at', {}).get(ch)
+    def _section_changed(self, k: int):
+        self.letters.set_current(self._sections[k][1] if 0 <= k < len(self._sections) else None)
+
+    def _index_jump(self, name: str):
+        """A letter or a section: focus its first game."""
+        k = next((i for i, s in enumerate(self._sections) if s[1] == name), None)
+        if k is not None:
+            self.library.go_section(k)
+            self._update_hints()
+            return
+        slug = getattr(self, '_index_at', {}).get(name)
         if slug is None:
             return
         t = self.library.tile_for(slug)

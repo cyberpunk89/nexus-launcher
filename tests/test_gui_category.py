@@ -2031,8 +2031,22 @@ class Pins(_Rich):
         from PyQt6.QtWidgets import QApplication
         f = QApplication.focusWidget()
         self.assertEqual(getattr(f, 'game', {}).get('slug'), first)
-        w.sort.setCurrentIndex(w.sort.findData('most'))       # not by name: no strip
-        self.assertTrue(w.letters.isHidden())
+        # Any other order: the sections' short names (w-268), from four up.
+        w.sort.setCurrentIndex(w.sort.findData('most'))
+        shorts = [short for _t, short, _i in w._sections]
+        self.assertGreater(len(shorts), 1)
+        self.assertEqual(w.letters.isHidden(), len(shorts) < w.INDEX_FROM)
+        with mock.patch.object(w, 'INDEX_FROM', 2):
+            w.apply_filter()
+            self.assertEqual(w.letters.lit(), shorts)
+            w.letters.buttons[shorts[-1]].click()
+            self.pump()
+            f = QApplication.focusWidget()
+            self.assertEqual(f.game['slug'], w._shown_games[w._sections[-1][2]]['slug'])
+            w.resize(910, 512)                                # no room: letters only
+            self.assertTrue(w.letters.isHidden())
+            w.resize(1400, 850)
+            self.assertFalse(w.letters.isHidden())
         w.sort.setCurrentIndex(w.sort.findData('name'))
         self.tabs().button('browse').click()
         self.assertTrue(w.letters.isHidden())

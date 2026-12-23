@@ -567,6 +567,8 @@ class MainWindow(LibraryMixin, CategoriesMixin, CollectionsMixin, FriendsMixin, 
         if compact != getattr(self, '_compact', None):
             self._compact = compact
             self.topbar.set_compact(compact)
+            if hasattr(self, 'letters'):
+                self._sync_index()
 
     def _add_page(self, key, widget):
         self.pages[key] = widget
