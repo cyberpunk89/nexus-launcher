@@ -1403,7 +1403,9 @@ scan_dir` → `~/Downloads`.
 Also in `~/.config/nexus/`: `library.json` (favourites, hidden games, view, tile size — GUI
 only), `news.toml` (feeds you added; `disabled = ["gol", "boilingsteam"]` there hides a
 built-in feed, and stays put when you add or remove feeds). `[news] enabled = false` in `config.toml` hides the
-News page.
+News page. `library.json.bak` is `library.json` as the last start found it. If the file is
+ever damaged, Nexus goes back to that copy, keeps the damaged one as
+`library.json.corrupt-<time>` and tells you.
 
 `~/.cache/nexus/` — safe to delete: remote cover art, GitHub/news/ProtonDB responses,
 the Game-db summary (`gamedb/`, 0600), Proton downloads in progress.

@@ -594,6 +594,83 @@ class Prefs(unittest.TestCase):
                     self.assertEqual(prefs.LibraryPrefs().tile, want, raw)
 
 
+@unittest.skipIf(nx is None, "PyQt6 not available")
+class DamagedPrefs(unittest.TestCase):
+    """w-291: a damaged library.json is set aside, never saved over."""
+
+    def setUp(self):
+        from nexus.gui import prefs
+        self.L = prefs.LibraryPrefs
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.f = self.dir / 'library.json'
+        for name, value in (('PATH', self.f), ('rescued', None)):
+            p = mock.patch.object(self.L, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def _kept(self):
+        return [p for p in self.dir.iterdir() if '.corrupt-' in p.name]
+
+    def _saved(self):
+        p = self.L()
+        p.favorites = {'a', 'b'}
+        p.add_collection('Couch')
+        p.save()
+        return self.f.read_bytes()
+
+    def test_the_copy_from_the_last_start_comes_back(self):
+        good = self._saved()
+        self.L()                                        # a start: keeps its copy
+        for bad in (good[:len(good) // 2], b'', b'[1]', b'\xff\xfe\x00'):
+            with self.subTest(bad=bad[:8]):
+                self.L.rescued = None
+                self.f.write_bytes(bad)
+                p = self.L()
+                self.assertEqual((p.favorites, list(p.collections)), ({'a', 'b'}, ['Couch']))
+                kept = self.L.rescued['kept']
+                self.assertTrue(self.L.rescued['restored'])
+                self.assertEqual(kept.read_bytes(), bad)
+                again = self.L()                        # start-up reads it twice
+                self.assertEqual(again.favorites, {'a', 'b'})
+                again.save()
+                self.assertEqual(kept.read_bytes(), bad)
+                kept.unlink()
+
+    def test_without_a_copy_the_damaged_file_is_still_kept(self):
+        self.f.write_bytes(b'{"favorites": ["a"')
+        p = self.L()
+        self.assertEqual(p.favorites, set())
+        self.assertTrue(p.setup_done)                   # not a first run: setup stays away
+        self.assertFalse(self.L.rescued['restored'])
+        p.save()
+        self.assertEqual([k.read_bytes() for k in self._kept()], [b'{"favorites": ["a"'])
+        self.assertTrue(self.L().setup_done)
+
+    def test_a_missing_file_is_a_fresh_start(self):
+        self._saved()
+        self.L()
+        self.f.unlink()
+        self.assertEqual(self.L().favorites, set())
+        self.assertIsNone(self.L.rescued)
+        self.assertEqual(self._kept(), [])
+
+    def test_a_file_that_cannot_be_moved_is_not_written_over(self):
+        self.f.write_bytes(b'{oops')
+        from nexus.gui import prefs
+        with mock.patch.object(prefs.platform, 'replace', side_effect=PermissionError("locked")), \
+                mock.patch('sys.stderr'):
+            self.L()
+        self.assertEqual(self.f.read_bytes(), b'{oops')
+        self.assertIsNone(self.L.rescued['kept'])
+
+    def test_odd_lists_do_not_stop_start_up(self):
+        self.f.write_text('{"favorites": null, "hidden": [1, "x", ["y"]]}')
+        p = self.L()
+        self.assertEqual((p.favorites, p.hidden), (set(), {'x'}))
+
+
 if __name__ == '__main__':
     unittest.main()
 

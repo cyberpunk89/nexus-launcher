@@ -5,7 +5,7 @@ import sys
 import uuid
 from datetime import datetime
 
-from nexus import categories, net, paths as NX, smart
+from nexus import categories, net, paths as NX, platform, smart
 from nexus.icons import COLLECTION_ICONS
 
 from .moments import (clean_kinds_off, clean_kinds_on, is_snoozed, quiet_until_next, SNOOZE_MAX, snooze_key,
@@ -20,6 +20,10 @@ from .theme import ACCENTS, normalize_appearance, TILE_W
 MAX_PINNED = 3                    # collections pinned to the top bar (w-52)
 MAX_KINDS_OFF = 20                # For you now kinds switched off (w-88)
 MAX_CATEGORY_PREFS = 200          # category pages remembered (w-98)
+
+
+def _slugs(raw) -> set:
+    return {s for s in raw if isinstance(s, str)} if isinstance(raw, list) else set()
 
 
 def clean_collection_name(name) -> str:
@@ -92,15 +96,15 @@ class LibraryPrefs:
     """Favourites, hidden games and collections — GUI-only preferences, JSON
     in ~/.config/nexus/library.json."""
     PATH = NX.CONFIG_DIR / 'library.json'
+    # What happened to a damaged library.json this run (w-291): {'kept': the
+    # file set aside, 'restored': the copy from the last good start is in use}.
+    # On the class: start-up reads the file twice, the window tells it once.
+    rescued: dict | None = None
 
     def __init__(self):
-        try:
-            data = json.loads(self.PATH.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            data = {}
-        self._data = data if isinstance(data, dict) else {}
-        self.favorites = set(self._data.get('favorites', []))
-        self.hidden = set(self._data.get('hidden', []))
+        self._data = self._read()
+        self.favorites = _slugs(self._data.get('favorites'))
+        self.hidden = _slugs(self._data.get('hidden'))
         # Named groups of games, in the order they were made: name -> slugs.
         self.collections: dict[str, list[str]] = {}
         cols = self._data.get('collections')
@@ -301,6 +305,56 @@ class LibraryPrefs:
     @season.setter
     def season(self, block):
         self.events = with_legacy(self.events, clean_season(block))
+
+    def _good_copy(self):
+        return self.PATH.with_name(self.PATH.name + '.bak')
+
+    @staticmethod
+    def _parse(path) -> tuple[dict, bytes]:
+        raw = path.read_bytes()
+        data = json.loads(raw.decode('utf-8'))
+        if not isinstance(data, dict):
+            raise ValueError("not a settings file")
+        return data, raw
+
+    def _read(self) -> dict:
+        """library.json, keeping a copy of it as this start found it. A
+        damaged file is set aside, never saved over, and that copy takes its
+        place (w-291). A missing file is a fresh start, copy or not."""
+        try:
+            data, raw = self._parse(self.PATH)
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, RecursionError):
+            return self._rescue()
+        good = self._good_copy()
+        try:
+            if not good.is_file() or good.read_bytes() != raw:
+                net.write_atomic(good, raw)
+        except OSError:
+            pass                                 # a full disk: the file itself is fine
+        return data
+
+    def _rescue(self) -> dict:
+        ts = datetime.now().strftime('%Y%m%d-%H%M%S')
+        kept = self.PATH.with_name(f"{self.PATH.name}.corrupt-{ts}")
+        try:
+            platform.replace(self.PATH, kept)
+        except OSError as e:
+            sys.stderr.write(f"nexus: couldn't set {self.PATH} aside: {e}\n")
+            kept = None
+        try:
+            data, _raw = self._parse(self._good_copy())
+            restored = True
+        except (OSError, ValueError, RecursionError):
+            data, restored = {'setup_done': True}, False     # not a first run: no setup again
+        if kept is not None:                     # else the damaged one is still there: leave it
+            try:
+                net.write_atomic(self.PATH, json.dumps(data, indent=2))
+            except OSError as e:
+                sys.stderr.write(f"nexus: couldn't save {self.PATH}: {e}\n")
+        LibraryPrefs.rescued = {'kept': kept, 'restored': restored}
+        return data
 
     def save(self):
         self.write_through()

@@ -7473,6 +7473,21 @@ class Window(unittest.TestCase):
                 self.assertAlmostEqual(g.height(), p.h, delta=1, msg=p)
         self.assertEqual(sysw.tiles, [])
 
+    def test_a_rescued_settings_file_is_told_once(self):
+        """w-291: what is in use now, and where the damaged file went."""
+        L = nx.LibraryPrefs
+        self.addCleanup(setattr, L, 'rescued', None)
+        from pathlib import Path
+        kept = Path('/x/library.json.corrupt-1')
+        with mock.patch.object(self.win, 'toast') as toast:
+            for restored, words in ((True, "back as they were"), (False, "start fresh")):
+                L.rescued = {'kept': kept, 'restored': restored}
+                self.win._tell_rescued()
+                self.assertIn(words, toast.call_args[0][0])
+                self.assertIn(kept.name, toast.call_args[0][0])
+            self.win._tell_rescued()
+        self.assertEqual(toast.call_count, 2)
+
     def test_wishlist_widget(self):
         """w-163: Deals and Upcoming are one Wishlist card; sales and releases
         in one ranked list, each row saying why."""

@@ -521,6 +521,7 @@ class MainWindow(LibraryMixin, CategoriesMixin, CollectionsMixin, FriendsMixin, 
         QTimer.singleShot(0, lambda: alive(self) and (t := self.default_focus()) and t.setFocus())
         QTimer.singleShot(1500, self.health.refresh)    # sidebar badge, in the background
         QTimer.singleShot(2000, self._check_reports)    # a crash from last time
+        QTimer.singleShot(1000, self._tell_rescued)     # a damaged library.json (w-291)
         # Repack downloads: "ready to install" toasts and repack updates.
         self._repack_updates: dict[str, str] = {}          # slug -> new repack folder
         self._feed_timer = QTimer(self)                     # FitGirl feed: newer repacks
@@ -1395,6 +1396,22 @@ class MainWindow(LibraryMixin, CategoriesMixin, CollectionsMixin, FriendsMixin, 
         per = (data or {}).get('periods') or {}
         self.theatre.set_week(per.get('week'), int(per.get('current_streak') or 0),
                               self.prefs.controls.get('week_home', True), per.get('today'))
+
+    def _tell_rescued(self):
+        """library.json was damaged at this start (prefs.py): say what is in
+        use now and where the damaged file went. Stays until closed."""
+        got = LibraryPrefs.rescued
+        if not got or not alive(self):
+            return
+        LibraryPrefs.rescued = None
+        text = ("Your settings file was damaged. Your favourites, shelves and Home are back "
+                "as they were when Nexus last started." if got['restored'] else
+                "Your settings file was damaged and there was no copy to go back to, so your "
+                "favourites, shelves and Home start fresh.")
+        kept = got['kept']
+        self.toast(text + (f" The damaged file is kept as {kept.name}." if kept else ""),
+                   'warn', [("Show it", lambda: QDesktopServices.openUrl(
+                       QUrl.fromLocalFile(str(kept.parent))))] if kept else None, 0)
 
     def _note_version(self, used_before: bool):
         """Remember this version; on the first start of a newer one, show its
