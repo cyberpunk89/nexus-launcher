@@ -1,4 +1,43 @@
 {
+  "0.5.9": [
+    {
+      "kind": "new",
+      "icon": "sparkles",
+      "title": "Showtime, from New Year's Day",
+      "text": "A limited-time look with an opening film, a record player on Home, and music if you want it. On from 1 to 29 January."
+    },
+    {
+      "kind": "new",
+      "icon": "library",
+      "title": "A new Library",
+      "text": "Opens on your installed games, last played first. One Filter panel shows live counts, and any filter can be kept as a shelf."
+    },
+    {
+      "kind": "new",
+      "icon": "download",
+      "title": "Install DLC from GOG and Epic",
+      "text": "Choose the DLC you own when you install a game, or add and remove it later under Manage › DLC."
+    },
+    {
+      "kind": "new",
+      "icon": "deals",
+      "title": "Deals without Game-db",
+      "text": "Deals, Upcoming and price alerts now work from your Steam wishlist. An IsThereAnyDeal key adds each game's lowest price."
+    },
+    {
+      "kind": "new",
+      "icon": "tune",
+      "platform": "linux",
+      "title": "Steam games use your base profile",
+      "text": "Switch it on for a Steam game and it starts with your base launch options. Your own Steam options always win."
+    },
+    {
+      "kind": "improved",
+      "icon": "save",
+      "title": "Saves backed up after you play",
+      "text": "When a game's save folder is known, changed saves are backed up after you play. Restore lets you pick which backup."
+    }
+  ],
   "0.5.8": [
     {
       "kind": "new",

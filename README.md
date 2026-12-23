@@ -8,7 +8,7 @@ for playing from the couch with a controller.
 It runs on **Linux** (the main platform) and **Windows** (a newer edition, called
 *nexus-launcher* there). [Linux vs Windows](#linux-vs-windows) below says what each one has.
 
-![Nexus Home page on Linux: the Stage with the game you're playing, recent games and Home widgets](docs/screenshots/home.jpg)
+![Nexus Home page on Linux: the game you played last, recent games and Home widgets](docs/screenshots/home.jpg)
 
 > Nexus is an unofficial hobby project, not affiliated with Valve, Epic, Heroic or any
 > store. It downloads a game only when you ask it to install one you own from your GOG or
@@ -31,7 +31,7 @@ key there (the same one Steam friends use): Nexus reads your owned games once a 
 only answers when your profile's *Game details* are public; the Steam card says so when
 they aren't. A [Game-db](#game-db) server works too, and both together show each game once.
 
-![The Library page: games grouped by source on shelves](docs/screenshots/library.jpg)
+![The Library's Ready tab: installed games under This week, This month and Earlier this year](docs/screenshots/library.jpg)
 
 ![A game's details panel: hero art, play time, genres, description, achievements and launch options](docs/screenshots/game.jpg)
 
