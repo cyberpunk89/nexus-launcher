@@ -120,12 +120,18 @@ def fresh_deals(got: dict | None, s: dict) -> list[dict]:
     kind's first check is."""
     if not got or got['items'] is None:
         return []
+    source = got['source']
     with _edit() as data:
-        if data.get('deals_from', 'gamedb') != got['source']:
-            data['deals_from'] = got['source']
+        was = data.get('deals_from', 'gamedb')
+        # Without the lows (no key, or IsThereAnyDeal didn't answer) it is the
+        # same Steam list: not a change to start over for.
+        if was != source and (was, source) != ('steam-lows', 'steam'):
+            data['deals_from'] = source
             data['primed'] = [k for k in data['primed'] if k not in TRANSIENT]
     new = []
     for kind, items in deal_alerts(got['items'], s).items():
+        if kind == 'atl' and source == 'steam':
+            continue                        # says nothing about lows: forget none
         new += fresh(kind, items, s)
     return new
 

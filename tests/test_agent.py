@@ -84,6 +84,20 @@ class Alerts(unittest.TestCase):
         self.assertEqual(new('steam-lows', more), [])
         self.assertEqual(new('gamedb', more + [wish(3, 'Three', atHistoricalLow=True, cutPct=9)]), [])
 
+    def test_a_day_without_the_lows_changes_nothing(self):
+        """IsThereAnyDeal down: the sales still come, no low is forgotten or
+        sent again, and the next new low is still told."""
+        s = dict(self.s, sale=True, sale_min_cut=50)
+        low = lambda i, t: wish(i, t, atHistoricalLow=True, cutPct=20, historicalLowStr='€5')  # noqa: E731
+        got = lambda src, items: {'source': src, 'items': items, 'error': ''}   # noqa: E731
+        new = lambda *a: [i['title'] for i in alerts.fresh_deals(got(*a), s)]   # noqa: E731
+        new('steam-lows', [low(1, 'One')])
+        self.assertEqual(new('steam', [wish(1, 'One', cutPct=20)]), [])
+        self.assertEqual(new('steam', [wish(1, 'One', cutPct=20),
+                                       wish(2, 'Two', onSale=True, cutPct=80)]), ['Two'])
+        self.assertEqual(new('steam-lows', [low(1, 'One'), low(3, 'Three'),
+                                            wish(2, 'Two', onSale=True, cutPct=80)]), ['Three'])
+
     def test_a_wishlist_that_cannot_be_read_forgets_nothing(self):
         low = {'source': 'gamedb', 'error': '',
                'items': [wish(1, 'One', atHistoricalLow=True, cutPct=40)]}
