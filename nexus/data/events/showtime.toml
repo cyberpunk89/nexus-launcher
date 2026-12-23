@@ -66,7 +66,7 @@ corners = "sharp"
 [looks.knobs]
 logo = "seal"
 
-# v1 stays quiet: no sounds, no confetti.
+# v1 stays quiet: the films' music is there, off until it is switched on; no confetti.
 [knobs]
 background = "grain"
 background_strength = "subtle"

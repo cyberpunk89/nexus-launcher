@@ -23,6 +23,11 @@ film, and `intro.webp`, its last picture) shows the same models:
 `tools/event_intro.py` renders the frames, `tools/event_film.py` makes the film.
 Theatre's own (`theatre.webm`) is made the same way with `tools/event_theatre.py`.
 
+Their music (`intro.opus`, `theatre.opus`: "Last train") is original, composed in
+`tools/event_music.py` (part of Nexus, MIT) and played by FluidSynth with the
+FluidR3 GM sound font, © 2000-2002, 2008 Frank Wen, MIT licence. The sound font
+itself is not part of Nexus.
+
 ## Theme event masks
 
 `assets/masks/` holds small grey masks a theme event fills with its own

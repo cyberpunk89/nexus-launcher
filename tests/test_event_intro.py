@@ -13,7 +13,7 @@ except ImportError:             # run as tests.<module>
     from tests.test_gui_ribbon import _RibbonWindow
 
 if nx is not None:
-    from PyQt6.QtCore import QEvent, QRectF, Qt
+    from PyQt6.QtCore import QEvent, QObject, QRectF, Qt
     from PyQt6.QtGui import QImage, QKeyEvent, QPixmap
     from PyQt6.QtTest import QTest
     from PyQt6.QtWidgets import QApplication, QWidget
@@ -276,6 +276,84 @@ class Theatre(_RibbonWindow):
             self.assertEqual(w.record_place(), shown.call_args[0][1], layout)
         w.set_theatre(False)
         self.assertIsNone(w.record_place())
+
+
+@unittest.skipIf(nx is None, "PyQt6 not available")
+class Music(_RibbonWindow):
+    """When the film's music starts and ends; no audio is ever opened."""
+    def setUp(self):
+        super().setUp()
+        self.did = []
+
+        class Fake(QObject):
+            def __getattr__(me, name):
+                if name in ('play', 'fade', 'stop'):
+                    return lambda: self.did.append(name)
+                raise AttributeError(name)
+        self.asked = []
+        from nexus.gui.sounds import FilmMusic
+        self.real_load = FilmMusic.load
+
+        def load(parent, path):
+            self.asked.append(path.name)
+            return Fake(parent)
+        self.level = 'full'
+        for p in (mock.patch.object(motion, 'level', side_effect=lambda: self.level),
+                  mock.patch.object(intro.IntroOverlay, '_start_film', return_value=True),
+                  mock.patch('nexus.gui.window.FilmMusic.load', side_effect=load)):
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(lambda: self.win.intro and self.win.intro.stop())
+
+    def play(self, on=True):
+        self.win.prefs.events = {**self.win.prefs.events, 'by_key': {
+            'showtime': {'offered': None, 'tried': True, 'knobs': {'sounds': on}}}}
+        self.win.play_intro(event())
+        return self.win.intro
+
+    def film(self, over):
+        over._image = QImage(16, 10, QImage.Format.Format_RGB32)
+        over._begin()
+
+    def test_it_starts_with_the_film_and_rings_on_after_it(self):
+        over = self.play()
+        self.assertEqual((self.asked, self.did), (['intro.opus'], []))
+        self.film(over)
+        self.assertEqual(self.did, ['play'])
+        with mock.patch.object(intro, 'frame_at', return_value=(1, 1, 0)):
+            over._tick()
+        self.assertIsNone(self.win.intro)
+        self.assertEqual(self.did, ['play'])
+
+    def test_a_press_fades_it_and_the_window_going_stops_it(self):
+        over = self.play()
+        self.film(over)
+        over.skip()
+        self.assertEqual(self.did, ['play', 'fade'])
+        over.stop()
+        self.assertEqual(self.did[-1], 'stop')
+
+    def test_only_with_the_events_sounds_on_and_full_motion(self):
+        self.play(on=False)
+        self.assertEqual(self.asked, [])
+        self.win.intro.stop()
+        self.level = 'reduced'
+        self.play()
+        self.assertEqual((self.asked, self.did), ([], []))
+
+    def test_a_film_that_never_comes_has_no_music(self):
+        over = self.play()
+        over._film_late()                                         # the still instead
+        self.assertEqual(self.did, ['stop'])
+
+    def test_nothing_is_opened_with_sound_off_for_the_process(self):
+        from pathlib import Path
+        with mock.patch('nexus.gui.sounds._audio_outputs', side_effect=AssertionError('asked')):
+            self.assertIsNone(self.real_load(self.win, Path(__file__)))
+
+    def test_the_files_are_there_and_small(self):
+        for show in (intro.OPENING, intro.THEATRE):
+            self.assertLess(intro.music_file('showtime', show).stat().st_size, 250_000)
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")

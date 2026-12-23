@@ -238,6 +238,13 @@ corners = "sharp"
                          ['background_strength'], 'full')           # unknown falls back
         self.assertEqual(events.resolve_knobs(self.EV, {})['background_strength'], 'subtle')
 
+    def test_listed_sounds_are_offered_and_start_off(self):
+        ev = next(e for e in events.bundled() if e.key == 'showtime')
+        self.assertEqual(events.knob_choices(ev, 'sounds'), (False, True))
+        self.assertIs(events.resolve_knobs(ev, {})['sounds'], False)
+        self.assertIs(events.resolve_knobs(ev, {'sounds': True})['sounds'], True)
+        self.assertEqual(events.knob_choices(ev, 'confetti'), (False,))
+
     def test_knob_event_does_not_support_ignored(self):
         got = events.resolve_knobs(self.EV, {'sounds': True, 'cover_screen': 'subtle'})
         self.assertIs(got['sounds'], False)

@@ -81,7 +81,7 @@ KNOBS = {
     'logo':         ('default', ('default', 'vertical', 'seal', 'drip')),
     'era_shelf':    (False, (False, True)),      # the Library's games by decade
     'tour':         (False, (False, True)),      # [[stops]]: tonight's place
-    'sounds':       (False, (False, True)),
+    'sounds':       (False, (False, True)),      # music with the intro films (<film>.opus)
     'confetti':     (False, (False, True)),
 }
 
@@ -434,18 +434,23 @@ NEUTRAL = ('none', 'off', 'default', 'plain', False)   # a knob's "nothing of th
 ALL_LEVELS = ('background_strength',)                  # knobs that keep every value
 
 
+# Switches an event offers even when its file has them off: listing `sounds` at
+# all says the event has some, its value only whether they start on.
+OFFERED = ('sounds',)
+
+
 def knob_choices(ev: Event, k: str) -> tuple:
     """The values the user may pick for knob `k` under this event: the
     knob's neutral value and the ones the event's file sets (for the event
     or for one of its Looks), in KNOBS order, never another event's values (w-238). Background strength keeps all its
-    levels. Empty for a knob the event doesn't list."""
+    levels, and OFFERED both. Empty for a knob the event doesn't list."""
     if k not in ev.knobs or k not in KNOBS:
         return ()
     vals = KNOBS[k][1]
     if k in ALL_LEVELS:
         return tuple(vals)
     mine = [ev.knobs[k]] + [lk['knobs'][k] for lk in ev.looks if k in lk.get('knobs', ())]
-    return tuple(v for v in vals if v in NEUTRAL or v in mine)
+    return tuple(v for v in vals if v in NEUTRAL or v in mine or k in OFFERED)
 
 
 def resolve_knobs(ev: Event, user, look: str | None = None) -> dict:

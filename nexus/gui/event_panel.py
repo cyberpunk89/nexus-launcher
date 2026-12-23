@@ -56,7 +56,7 @@ LABELS = {
                   "came out.", None),
     'tour': ("On tour", "The town the show plays tonight, on the Home card and the Play "
              "ticket.", None),
-    'sounds': ("Event sounds", "Sounds that belong to the event.", None),
+    'sounds': ("Event sounds", "Music with the event's intro films.", None),
     'confetti': ("Confetti", "A burst when you start a game.", None),
 }
 STRENGTH_ON = ('grain', 'dots', 'tint', 'stone')

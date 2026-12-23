@@ -1458,7 +1458,12 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         if self.intro is not None or not intro.has_intro(s, show) or not intro.allowed(show) \
                 or not self.isVisible() or self.isMinimized() or now_playing(self._games) is not None:
             return None
-        self.intro = intro.IntroOverlay(self.background, s, show, record)
+        music = None
+        saved = (self.prefs.events['by_key'].get(s.key) or {}).get('knobs')
+        if intro.motion.level() == 'full' \
+                and seasons.knobs_for(s, self.prefs.appearance, saved).get('sounds'):
+            music = FilmMusic.load(self, intro.music_file(s.key, show))
+        self.intro = intro.IntroOverlay(self.background, s, show, record, music)
         self.intro.finished.connect(self._intro_over)
         self.intro.cover()
         self.focus_ring.update()                # it draws above everything: not over this
@@ -1797,7 +1802,7 @@ from .system import HealthPage, PlayHistoryPage, SystemPage  # noqa: E402
 from .theatre import (AttractOverlay, CategoryPrefs, CursorHider, THEATRE_SCALE,  # noqa: E402
     TheatreSearch, TheatreView)
 from .theatre_settings import APPEARANCE_KEYS, TheatreSettings  # noqa: E402
-from .sounds import UiSounds  # noqa: E402
+from .sounds import FilmMusic, UiSounds  # noqa: E402
 from .art import art_source, dominant_color, HERO_KINDS  # noqa: E402
 from .widgets import (GradientBackground, notify_desktop, refresh_icons, SteamGate,
     ToastHost)  # noqa: E402

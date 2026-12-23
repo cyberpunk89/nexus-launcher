@@ -53,7 +53,7 @@ PHRASES = {
     ('logo', 'drip'): "a dripping logo", ('logo', 'vertical'): "a Japanese wordmark",
     ('logo', 'seal'): "a seal wordmark", ('jp_accents', True): "Japanese accents",
     ('era_shelf', True): "your Library by decade", ('tour', True): "a town a night",
-    ('confetti', True): "confetti when a game starts", ('sounds', True): "event sounds",
+    ('confetti', True): "confetti when a game starts", ('sounds', True): "music with its films",
 }
 
 

@@ -2,7 +2,8 @@
 again from the event's page ("Replay the intro").
 
 The film is `assets/events/<key>/intro.webm` (silent, made by
-tools/event_intro.py); `intro.webp` is its last picture. The title over it is
+tools/event_intro.py); `intro.webp` is its last picture, `intro.opus` its music
+(tools/event_music.py), heard only with the event's sounds on (its `sounds` knob). The title over it is
 drawn here, so it is sharp at any size. An event without the files has no intro.
 
 The overlay covers the window's content, desktop or Theatre, and the page under
@@ -75,6 +76,10 @@ def files(key: str, show: Show = OPENING) -> tuple:
                  for p in (ART_DIR / key / f'{show.file}.webm', ART_DIR / key / f'{show.file}.webp'))
 
 
+def music_file(key: str, show: Show = OPENING):
+    return ART_DIR / key / f'{show.file}.opus'
+
+
 def has_intro(ev, show: Show = OPENING) -> bool:
     return ev is not None and any(files(ev.key, show))
 
@@ -136,12 +141,13 @@ class IntroOverlay(QWidget):
     `finished` comes once, however it ends, and the overlay deletes itself."""
     finished = pyqtSignal()
 
-    def __init__(self, parent: QWidget, ev, show: Show = OPENING, record=None):
-        """`record`: gives the QRect of Theatre's record, or None, when asked."""
+    def __init__(self, parent: QWidget, ev, show: Show = OPENING, record=None, music=None):
+        """`record`: gives the QRect of Theatre's record, or None, when asked.
+        `music`: a sounds.FilmMusic, started with the film's first picture."""
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.ev, self.kind, self.record = ev, show, record
+        self.ev, self.kind, self.record, self.music = ev, show, record, music
         self.still = motion.level() != 'full'
         self.player = self.sink = None
         self._image: QImage | None = None
@@ -215,6 +221,7 @@ class IntroOverlay(QWidget):
 
     def _use_still(self):
         self.still = True
+        self._music('stop')                     # it is the film's
         self._stop_film()
         path = files(self.ev.key, self.kind)[1] if self.kind.still else None
         self._image = QImage(str(path)) if path else QImage()
@@ -229,7 +236,13 @@ class IntroOverlay(QWidget):
             self.player.setSource(QUrl())
 
     # ---- time ----
+    def _music(self, what: str):
+        if self.music is not None and alive(self.music):
+            getattr(self.music, what)()
+
     def _begin(self):
+        if not self.still:
+            self._music('play')
         self.clock.start()
         self.timer.start()
 
@@ -261,17 +274,21 @@ class IntroOverlay(QWidget):
             return
         self._skip_from = self.opacities()[2]
         self._skip_clock.start()
+        self._music('fade')
         if self._image is None:                 # nothing shown yet
             self._end()
 
     def stop(self):
         """At once, without a fade (the window hides, a game starts)."""
+        self._music('stop')
         self._end()
 
     def _end(self):
         if self._over:
             return
         self._over = True
+        if not self.clock.isValid():            # nothing was shown: no music either
+            self._music('stop')
         self.timer.stop()
         QApplication.instance().removeEventFilter(self)
         self._stop_film()

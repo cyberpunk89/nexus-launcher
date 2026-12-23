@@ -51,7 +51,7 @@ class Rows(unittest.TestCase):
                          'theatre_bg': ['none', 'record'], 'play_ticket': [False, True],
                          'jp_accents': [False, True], 'logo': ['default', 'vertical', 'seal'],
                          'era_shelf': [False, True], 'tour': [False, True],
-                         'theatre_intro': [False, True]},
+                         'theatre_intro': [False, True], 'sounds': [False, True]},
             'vespers': {'background': ['none', 'stone'],
                         'background_strength': ['off', 'subtle', 'full'],
                         'cover_screen': ['off', 'crack'], 'home_widget': ['none', 'countdown'],

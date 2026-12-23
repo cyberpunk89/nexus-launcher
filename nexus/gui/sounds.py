@@ -172,6 +172,72 @@ class WavEffect(QObject):
             self._buf = None
 
 
+class FilmMusic(QObject):
+    """The music of an event's intro film: one play of one file, then it is
+    gone. It outlives the film (its last chord rings on over the page), fades
+    out when the film is skipped or Nexus goes inactive (a game starts), and
+    is never heard under NEXUS_NO_SOUND. Loaded at once, so play() is prompt."""
+    LEVEL = 0.7
+    FADE_MS = 350
+
+    def __init__(self, parent, path):
+        from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
+        super().__init__(parent)
+        self.out = QAudioOutput(self)
+        self.out.setVolume(self.LEVEL)
+        self.player = QMediaPlayer(self)
+        self.player.setAudioOutput(self.out)
+        self.player.mediaStatusChanged.connect(self._status)
+        self.player.errorOccurred.connect(lambda *_: self.stop())
+        self._fade = QTimer(self, interval=25)
+        self._fade.timeout.connect(self._quieter)
+        self._over = False
+        QApplication.instance().applicationStateChanged.connect(self._app_state)
+        self.player.setSource(QUrl.fromLocalFile(str(path)))
+
+    @classmethod
+    def load(cls, parent, path) -> 'FilmMusic | None':
+        """Ready to play(); None without the file, without QtMultimedia or an
+        audio output, or with sound off for the process."""
+        if os.environ.get('NEXUS_NO_SOUND') == '1' or not path.is_file() or not _audio_outputs():
+            return None
+        return cls(parent, path)
+
+    def play(self):
+        if not self._over:
+            self.player.play()
+
+    def fade(self):
+        if not self._over and not self._fade.isActive():
+            self._fade.start()
+
+    def _quieter(self):
+        v = self.out.volume() - self.LEVEL * self._fade.interval() / self.FADE_MS
+        self.out.setVolume(max(0.0, v))
+        if v <= 0:
+            self.stop()
+
+    def stop(self):
+        if self._over:
+            return
+        self._over = True
+        self._fade.stop()
+        # not from inside the player's own signal
+        QTimer.singleShot(0, self._drop)
+
+    def _drop(self):
+        self.player.stop()
+        self.deleteLater()
+
+    def _status(self, st):
+        if st == type(st).EndOfMedia:
+            self.stop()
+
+    def _app_state(self, state):
+        if state != Qt.ApplicationState.ApplicationActive:
+            self.fade()
+
+
 def _sound_effect_class():
     """WavEffect, or None when QtMultimedia can't be imported (a distro
     PyQt6 without it, a trimmed build)."""
