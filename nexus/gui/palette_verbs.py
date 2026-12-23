@@ -151,7 +151,7 @@ def preview(key: str, name: str, build=None, current: str | None = None) -> str:
             'discard-incomplete': f"Discard {name}'s unfinished install: asks first",
             'move': f"Move {name} to another drive: choose the folder next",
             'backup-saves': f"Copy {name}'s saves into a new save backup now",
-            'restore-saves': f"Put {name}'s newest save backup back (asks first)",
+            'restore-saves': f"Put a save backup of {name} back: choose which one",
             'follow-base': f"Play {name} with your base launch profile"}[key]
 
 

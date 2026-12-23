@@ -383,6 +383,92 @@ class Cli(Fixture):
         self.assertEqual(len(kept), 1)
         self.assertEqual(next(kept[0].rglob('save.dat')).read_text(), 'newer')
 
+    def _dirs(self, *names, slug='pq'):
+        for n in names:
+            put(self.t / 'saves' / slug / n / 'drive_c/x.sav', n)
+
+    def test_an_older_backup_can_be_chosen_and_undone(self):
+        """w-293: --save-backups lists them, --from restores that one, and the
+        copy kept before a restore is itself on the list."""
+        import json
+        e, pfx = self.prefix_game()
+        f = put(pfx / 'drive_c/ProgramData/PrefixQuest/save.dat', 'good')
+        reg = {'pq': e}
+        backup = lambda: self.run_cmd(entry._cmd_backup_saves, '--backup-saves', 'pq',   # noqa: E731
+                                      registry=reg)
+        listed = lambda: json.loads(self.run_cmd(     # noqa: E731
+            entry._cmd_save_backups, '--save-backups', 'pq', '--json')[1])['backups']
+        restore = lambda name: self.run_cmd(entry._cmd_restore_saves, '--restore-saves',  # noqa: E731
+                                            'pq', '--from', name, registry=reg)
+        backup()
+        f.write_text('broken')
+        backup()
+        rows = listed()
+        self.assertEqual([r['kind'] for r in rows], ['manual', 'manual'])
+        self.assertEqual((rows[0]['files'], rows[0]['size']), (1, 6))
+        code, out = restore(rows[1]['name'])
+        self.assertEqual(code, 0, out)
+        self.assertIn(rows[1]['name'], out)
+        self.assertEqual(f.read_text(), 'good')
+        undo = [r for r in listed() if r['kind'] == 'before-restore']
+        self.assertEqual(len(undo), 1)
+        self.assertEqual(restore(undo[0]['name'])[0], 0)
+        self.assertEqual(f.read_text(), 'broken')
+
+    def test_an_older_prefix_mirror_can_be_chosen(self):
+        e, pfx = self.prefix_game()
+        e['display_name'] = 'No Such Game'
+        s = put(pfx / 'drive_c/users/steamuser/Documents/My Games/X/slot.sav', 'v1')
+        reg = {'pq': e}
+        for text in ('v1', 'v2'):
+            s.write_text(text)
+            self.run_cmd(entry._cmd_backup_saves, '--backup-saves', 'pq', registry=reg)
+        code, out = self.run_cmd(entry._cmd_restore_saves, '--restore-saves', 'pq', '--from',
+                                 savedata.save_backups('pq')[1]['name'], registry=reg)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(s.read_text(), 'v1')
+
+    def test_only_a_listed_backup_can_be_named(self):
+        e, pfx = self.prefix_game()
+        f = put(pfx / 'drive_c/ProgramData/PrefixQuest/save.dat', 'mine')
+        self._dirs('20260101-000000')
+        self._dirs('20260101-000000', slug='other')
+        for name in ('', '..', '../other/20260101-000000', '20260101',
+                     str(self.t / 'saves' / 'other' / '20260101-000000')):
+            code, out = self.run_cmd(entry._cmd_restore_saves, '--restore-saves', 'pq',
+                                     f'--from={name}', registry={'pq': e})
+            self.assertEqual(code, 1, name)
+            self.assertIn('No save backup found', out)
+        self.assertEqual(f.read_text(), 'mine')
+
+    def test_automatic_backups_keep_older_ones_too(self):
+        """w-293: an evening of bad sessions leaves yesterday's and last week's."""
+        # 2026-12-23 is a Wednesday
+        self._dirs('20261223-200000-auto', '20261223-190000-auto', '20261223-180000-auto',
+                   '20261223-170000-auto', '20261222-220000-auto', '20261222-210000-auto',
+                   '20261221-200000-auto', '20261219-200000-auto', '20261218-200000-auto',
+                   '20261120-200000-auto', '20261119-200000-auto', '20261001-200000-auto',
+                   'odd-auto', '20261001-100000', '20261001-110000-before-restore')
+        savedata.prune_auto_backups('pq')
+        left = {d.name for d in (self.t / 'saves' / 'pq').iterdir()}
+        self.assertEqual(left, {
+            '20261223-200000-auto', '20261223-190000-auto', '20261223-180000-auto',
+            '20261222-220000-auto', '20261219-200000-auto', '20261120-200000-auto',
+            'odd-auto', '20261001-100000', '20261001-110000-before-restore'})
+        self.assertEqual(savedata.prune_auto_backups('pq'), [])        # settled
+
+    def test_a_backup_a_day_never_piles_up_and_always_reaches_back(self):
+        from datetime import datetime, timedelta
+        day = datetime(2026, 11, 1, 20)
+        for n in range(60):
+            for hour in range(4):
+                self._dirs(f"{day + timedelta(days=n, hours=hour - 3):%Y%m%d-%H%M%S}-auto")
+                savedata.prune_auto_backups('pq')
+        left = sorted(d.name for d in (self.t / 'saves' / 'pq').iterdir())
+        self.assertLessEqual(len(left), 6)
+        last = day + timedelta(days=59)
+        self.assertLess(datetime.strptime(left[0][:8], '%Y%m%d'), last - timedelta(days=7))
+
     def test_a_restore_that_cannot_keep_the_current_saves_overwrites_nothing(self):
         e, pfx = self.prefix_game()
         f = put(pfx / 'drive_c/ProgramData/PrefixQuest/save.dat', 'old')

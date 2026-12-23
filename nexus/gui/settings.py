@@ -1581,8 +1581,9 @@ class SettingsPage(QWidget):
         sec = self._group(cat, 'saves', "Saves", 'save')
         self.auto_saves = Switch()
         self._row(sec, "Back up saves after playing", "When you close a game whose saves "
-                  "changed. The newest 3 automatic backups are kept; the ones you make "
-                  "yourself are never removed.", self.auto_saves,
+                  "changed. The newest 3 automatic backups are kept, and the last one "
+                  "of the day and of the two weeks before. The ones you make yourself "
+                  "are never removed.", self.auto_saves,
                   keywords="save backup automatic restore progress",
                   key='auto_save_backup').set_available(has('save_backup'))
         # The base launch profile has a page of its own (w-186); the CLI keeps

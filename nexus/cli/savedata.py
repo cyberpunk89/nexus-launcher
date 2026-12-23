@@ -114,8 +114,9 @@ def savedata_owners(prefix_root: Path, hits: list[Path], limit: int = 3) -> list
     return owners
 
 
-# A copy of the saves taken just before a restore overwrote them: kept (so
-# the restore can be undone by hand) but never itself offered for restore.
+# A copy of the saves taken just before a restore overwrote them: kept, so the
+# restore can be undone. Never "the latest" (a plain restore would undo the
+# last one); it is in the list to choose from (save_backups).
 PRE_RESTORE = '-before-restore'
 
 
@@ -163,10 +164,13 @@ def backup_prefix_saves(slug: str, game_dir: Path,
 
 
 # Automatic backups (w-247): taken after a session whose saves changed,
-# named <timestamp>-auto; the newest AUTO_KEEP per game are kept, older
-# automatic ones go on their own. A backup made by hand is never pruned.
+# named <timestamp>-auto; the newest AUTO_KEEP per game are kept, and a few
+# older ones (autos_to_keep): three bad sessions in one evening mustn't push
+# out the last good save (w-293). The rest go on their own. A backup made by
+# hand is never pruned.
 AUTO = '-auto'
 AUTO_KEEP = 3
+AUTO_WEEKS = 2
 AUTO_STATE = '.last-backup.json'      # beside the backup folders: never restored
 
 
@@ -238,19 +242,83 @@ def backup_order(d: Path) -> tuple:
     return name, 1
 
 
+def backup_time(d: Path) -> datetime | None:
+    """When a backup was taken, from its name; None for a name of another form."""
+    try:
+        return datetime.strptime(backup_order(d)[0], '%Y%m%d-%H%M%S')
+    except ValueError:
+        return None
+
+
+def autos_to_keep(autos: list[Path], keep: int = AUTO_KEEP,
+                  weeks: int = AUTO_WEEKS) -> list[Path]:
+    """Of the automatic backups, newest first: the newest `keep`, the last one
+    of the day played before the newest one's, and the last one of each of the
+    `weeks` weeks played before it. One whose name holds no time is kept."""
+    timed = [(d, t) for d in autos if (t := backup_time(d))]
+    stay = set(autos) - {d for d, _t in timed[keep:]}
+    top, day, seen = timed[0][1] if timed else None, None, set()
+    for d, t in timed:
+        if day is None and t.date() < top.date():
+            day = d
+            stay.add(d)
+        week = t.isocalendar()[:2]
+        if week < top.isocalendar()[:2] and week not in seen and len(seen) < weeks:
+            seen.add(week)
+            stay.add(d)
+    return [d for d in autos if d in stay]
+
+
 def prune_auto_backups(slug: str, keep: int = AUTO_KEEP) -> list[Path]:
-    """Delete the automatic backups past the newest `keep`; -> what went."""
+    """Delete the automatic backups autos_to_keep doesn't name; -> what went."""
     slug_dir = SAVES_DIR / slug
     if not slug_dir.is_dir():
         return []
     autos = sorted((d for d in slug_dir.iterdir() if d.is_dir() and d.name.endswith(AUTO)),
                    key=backup_order, reverse=True)
-    gone = []
-    for d in autos[keep:]:
+    stay, gone = autos_to_keep(autos, keep), []
+    for d in autos:
+        if d in stay:
+            continue
         shutil.rmtree(d, ignore_errors=True)
         if not d.exists():
             gone.append(d)
     return gone
+
+
+def save_backups(slug: str) -> list[dict]:
+    """Every save backup of a game, newest first, to choose one from: {name,
+    when (ISO), kind 'auto'|'manual'|'before-restore', files, size}. Folders
+    with nothing in them are left out."""
+    slug_dir = SAVES_DIR / slug
+    if not slug_dir.is_dir():
+        return []
+    out = []
+    for d in sorted((d for d in slug_dir.iterdir() if d.is_dir()),
+                    key=backup_order, reverse=True):
+        files = size = 0
+        for f in d.rglob('*'):
+            try:
+                if f.is_file() and f != d / SAVE_FILES_MAP:
+                    size += f.stat().st_size
+                    files += 1
+            except OSError:
+                continue
+        if files:
+            t = backup_time(d)
+            out.append({'name': d.name, 'when': t.isoformat() if t else None,
+                        'kind': 'auto' if d.name.endswith(AUTO) else
+                        'before-restore' if d.name.endswith(PRE_RESTORE) else 'manual',
+                        'files': files, 'size': size})
+    return out
+
+
+def find_save_backup(slug: str, name: str) -> Path | None:
+    """The backup called `name`: only ever a folder that is listed there."""
+    slug_dir = SAVES_DIR / slug
+    if not slug_dir.is_dir():
+        return None
+    return next((d for d in slug_dir.iterdir() if d.name == name and d.is_dir()), None)
 
 
 def latest_save_backup(slug: str) -> Path | None:
@@ -264,11 +332,13 @@ def latest_save_backup(slug: str) -> Path | None:
     return backups[0] if backups else None
 
 
-def restore_prefix_saves(slug: str, wine_prefix: Path) -> tuple[int, list[Path]] | None:
-    """Copy the most recent save backup for `slug` back into wine_prefix
-    (game_dir/pfx), so a reinstall picks up where the old one left off.
-    Returns (files_restored, files_that_failed), or None if there's no backup."""
-    latest = latest_save_backup(slug)
+def restore_prefix_saves(slug: str, wine_prefix: Path,
+                         backup: Path | None = None) -> tuple[int, list[Path]] | None:
+    """Copy a save backup for `slug` (`backup`, else the most recent) back into
+    wine_prefix (game_dir/pfx), so a reinstall picks up where the old one left
+    off. Returns (files_restored, files_that_failed), or None if there's no
+    backup."""
+    latest = backup or latest_save_backup(slug)
     if not latest:
         return None
     count, failed = 0, []
@@ -350,18 +420,19 @@ def backup_manifest_saves(slug: str, game_dir: Path, entry: list,
 
 
 def restore_manifest_saves(slug: str, folders: dict[str, str] | None = None,
-                           base=None, kept: set | None = None) -> tuple[int, list[Path]] | None:
-    """Put the latest backup_manifest_saves backup for `slug` back. Where the
-    backup recorded a file as placeholder + path and `folders` (and `base`,
+                           base=None, kept: set | None = None,
+                           backup: Path | None = None) -> tuple[int, list[Path]] | None:
+    """Put a backup_manifest_saves backup for `slug` back: `backup`, else the
+    latest one. Where the backup recorded a file as placeholder + path and `folders` (and `base`,
     the install folder) can fill the placeholder in, it goes to that place in
     the game's folders now; otherwise to the absolute path files.json holds
     (the only form older backups have). `kept`: the files the caller's own
     PRE_RESTORE copy already holds; any other existing file about to be
     overwritten with different content is copied to a PRE_RESTORE folder of
     its own first, and left alone (as failed) if that copy fails. Same return
-    as restore_prefix_saves; None also when the latest backup isn't a
+    as restore_prefix_saves; None also when that backup isn't a
     manifest one."""
-    latest = latest_save_backup(slug)
+    latest = backup or latest_save_backup(slug)
     if not latest:
         return None
     try:

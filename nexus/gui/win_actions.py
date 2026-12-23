@@ -3,6 +3,7 @@ jobs, confirmations, and what happens when a job finishes."""
 
 import shutil
 import time
+from datetime import datetime
 from pathlib import Path, PureWindowsPath
 
 from PyQt6.QtCore import QProcess, QTimer, QUrl
@@ -59,6 +60,21 @@ def uninstall_argv(slug: str, save_backup: bool, remove_snapshots: bool) -> list
     """The CLI arguments of one unattended uninstall (Storage, Make room)."""
     return (['--uninstall', slug, '--yes'] + (['--save-backup'] if save_backup else [])
             + (['--remove-snapshots'] if remove_snapshots else []))
+
+
+BACKUP_KINDS = {'auto': "after playing", 'manual': "made by you",
+                'before-restore': "before a restore"}
+
+
+def backup_when(r: dict, now: datetime | None = None) -> str:
+    """'today 21:40', 'yesterday 09:05', '12 Dec 21:40', '12 Dec 2025 21:40':
+    when a save backup (--save-backups) was taken; its name when unknown."""
+    if not r.get('when'):
+        return r['name']
+    t, now = datetime.fromisoformat(r['when']), now or datetime.now()
+    day = {0: "today", 1: "yesterday"}.get((now.date() - t.date()).days) or \
+        f"{t.day} {t:%b}" + (f" {t.year}" if t.year != now.year else '')
+    return f"{day} {t:%H:%M}"
 
 
 class ActionsMixin:
@@ -266,12 +282,8 @@ class ActionsMixin:
         if action.startswith('rollback:') and (live.get('playing') or live.get('launching')):
             self.toast(f"{name} is running — close it first.", 'warn', None, 4000)
             return
-        if action == 'restore-saves' and not getattr(self, '_confirmed', False):
-            self.confirm(f"Restore {name}'s saves?",
-                         "Copies the newest save backup over the saves in "
-                         f"{'its prefix' if has('proton') else 'its save folders'}. The "
-                         "current saves are backed up first, so this can be undone.",
-                         "Restore saves", lambda: self._confirmed_action(action, game))
+        if action == 'restore-saves':
+            self._choose_save_backup(live)
             return
         appid = game.get('appid')
         steam_urls = {'steam-page': 'steam://nav/games/details/{}',
@@ -370,11 +382,9 @@ class ActionsMixin:
         elif action == 'open-folder' and src != 'nexus':
             if game.get('install_dir') and Path(game['install_dir']).is_dir():
                 QDesktopServices.openUrl(QUrl.fromLocalFile(game['install_dir']))
-        elif action in ('backup-saves', 'restore-saves') and src == 'steam':
-            back = action == 'backup-saves'         # a Steam game's compatdata (w-248)
-            self.run(['--backup-saves' if back else '--restore-saves', slug],
-                     f"Backing up {name}'s saves" if back else f"Restoring saves for {name}",
-                     slug, 'task', False)
+        elif action == 'backup-saves' and src == 'steam':
+            self.run(['--backup-saves', slug], f"Backing up {name}'s saves",
+                     slug, 'task', False)           # a Steam game's compatdata (w-248)
         elif src != 'nexus':
             return                                  # Nexus-only action
         elif action == 'launch':
@@ -443,7 +453,6 @@ class ActionsMixin:
                 'add-heroic': (['--heroic', slug], f"Adding {name} to Heroic", False),
                 'remove-heroic': (['--remove-heroic', slug], f"Removing {name} from Heroic", False),
                 'refetch-art': (['--refetch-art', slug], f"Fetching artwork for {name}", False),
-                'restore-saves': (['--restore-saves', slug], f"Restoring saves for {name}", False),
                 'backup-saves': (['--backup-saves', slug], f"Backing up {name}'s saves", False),
                 'check-integrity': (['--check-integrity', slug], f"Checking {name}'s files", False),
                 'follow-base': (['--follow-base', slug, 'on'],
@@ -708,12 +717,43 @@ class ActionsMixin:
                     m.relayout()
             cli_json(['--snapshots', slug, '--json'], got, 30000)
 
-    def _confirmed_action(self, action, game):
-        self._confirmed = True
-        try:
-            self.on_game_action(action, game)
-        finally:
-            self._confirmed = False
+    def _choose_save_backup(self, game):
+        """Restore a game's saves (w-293): which backup, in a sheet when there
+        are several, then the question. Desktop and Theatre alike."""
+        slug, name = game['slug'], game.get('display_name', game['slug'])
+
+        def restore(r):
+            if self._refused('restore-saves', game):     # started or got busy meanwhile
+                return
+            self.run(['--restore-saves', slug, '--from', r['name']],
+                     f"Restoring saves for {name}", slug, 'task', False)
+
+        def ask(r):
+            self.confirm(f"Restore {name}'s saves?",
+                         f"Copies the backup from {backup_when(r)} ({BACKUP_KINDS[r['kind']]}) "
+                         f"over the saves in {'its prefix' if has('proton') else 'its folders'}. "
+                         "The current saves are backed up first, so this can be undone.",
+                         "Restore saves", lambda: restore(r))
+
+        def got(data, err):
+            if not alive(self):
+                return
+            rows = (data or {}).get('backups') or []
+            if data is None:
+                self.toast(f"Couldn't read {name}'s save backups: {err}", 'error', None, 5000)
+            elif not rows:
+                self.toast(f"There is no save backup of {name} yet.", 'info', None, 4000)
+            elif len(rows) == 1:
+                ask(rows[0])
+            else:
+                sheet = self.theatre_sheet if self._theatre else self.sheet
+                sheet.choose(f"Restore {name}'s saves",
+                             [(f"{backup_when(r)}  ·  {BACKUP_KINDS[r['kind']]}  ·  "
+                               f"{fmt_bytes(r['size'])}", G['save'], lambda r=r: ask(r))
+                              for r in rows],
+                             "Choose a backup, newest first. The current saves are kept.")
+                self._update_hints()
+        cli_json(['--save-backups', slug, '--json'], got, 30000)
 
     def confirm(self, title, text, yes, on_yes, danger=True):
         """Ask before something that can't simply be clicked back: the

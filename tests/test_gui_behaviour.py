@@ -4,6 +4,7 @@ search. Offscreen, one window for the class, every CLI call stubbed."""
 
 import time
 import unittest
+from datetime import datetime
 from unittest import mock
 
 try:
@@ -14,6 +15,7 @@ except ImportError:             # run as tests.<module>
     from tests.test_gui_window import fake_games
 from tests.patching import linux_features, patch_gui, set_gui  # noqa: E402
 from nexus.gui.palette_verbs import ASK, DEFAULT_PROTON  # noqa: E402
+from nexus.gui.win_actions import backup_when  # noqa: E402
 
 if nx is not None:
     from PyQt6.QtCore import Qt, QPoint, QPointF, QProcess
@@ -381,6 +383,8 @@ class Behaviour(unittest.TestCase):
         """An answer that says what the last one did rebuilds nothing (w-122);
         the games the tiles hold stay, and playing is still read again."""
         w = self.win
+        w.go(w.LIBRARY)                         # its views are built: off screen they wait
+        self.addCleanup(w.go, w.HOME)
         self.win._on_library({'games': fake_games(), 'disks': []}, '')     # the first full one
         first = list(w._games)
         self.win._playing = {'alpha'}
@@ -492,9 +496,59 @@ class Behaviour(unittest.TestCase):
         self.assertEqual(w.storage.disks, [disk])
         w.go(w.HOME)
 
+    BACKUPS = [{'name': '20261223-214000-auto', 'when': '2026-12-23T21:40:00', 'kind': 'auto',
+                'files': 3, 'size': 3_400_000},
+               {'name': '20251212-090500', 'when': '2025-12-12T09:05:00', 'kind': 'manual',
+                'files': 3, 'size': 900}]
+
+    def _backups(self, rows, err=''):
+        """patch cli_json: what --save-backups answers."""
+        def fake(args, cb, *_a, **_k):
+            self.assertEqual(args[0], '--save-backups')
+            cb(None if rows is None else {'slug': args[1], 'backups': rows}, err)
+        return patch_gui('cli_json', fake)
+
+    def test_restore_saves_lets_you_choose_the_backup(self):
+        """w-293: several backups: a list first, then the question about that one."""
+        ran = []
+        with mock.patch.object(self.win, 'run', lambda *a, **k: ran.append(a)), \
+                self._backups(self.BACKUPS):
+            self.win.on_game_action('restore-saves', self.win.game('alpha'))
+            sheet = self.win.sheet
+            self.assertTrue(sheet.isVisible())
+            rows = [b for b in sheet.findChildren(QPushButton) if b.objectName() == 'SheetRow'
+                    and b.isVisibleTo(sheet)]
+            self.assertEqual(len(rows), 2)
+            self.assertIn("after playing", rows[0].text())
+            self.assertIn("3.4 MB", rows[0].text())
+            self.assertIn("2025 09:05", rows[1].text())
+            rows[1].click()
+            self.assertEqual(ran, [])
+            self.assertFalse(sheet.isVisible())
+            self.assertTrue(self.win.modal.isVisible())
+            self.win.modal.primary.click()
+        self.assertEqual(ran[0][0], ['--restore-saves', 'alpha', '--from', '20251212-090500'])
+
+    def test_restore_saves_with_none_or_an_error_only_says_so(self):
+        for rows, err, said in (([], '', "no save backup"), (None, 'boom', "boom")):
+            with self._backups(rows, err):
+                self.win.on_game_action('restore-saves', self.win.game('alpha'))
+            self.assertFalse(self.win.modal.isVisible())
+            self.assertIn(said, self.toasts[-1][0])
+
+    def test_backup_when(self):
+        now = datetime(2026, 12, 23, 22, 0)
+        when = lambda iso: backup_when({'name': 'n', 'when': iso}, now)   # noqa: E731
+        self.assertEqual(when('2026-12-23T21:40:00'), "today 21:40")
+        self.assertEqual(when('2026-12-22T23:59:00'), "yesterday 23:59")
+        self.assertTrue(when('2026-12-02T09:05:00').startswith("2 "))
+        self.assertTrue(when('2025-12-02T09:05:00').endswith("2025 09:05"))
+        self.assertEqual(when(None), 'n')
+
     def test_restore_saves_asks_first(self):
         ran = []
-        with mock.patch.object(self.win, 'run', lambda *a, **k: ran.append(a)):
+        with mock.patch.object(self.win, 'run', lambda *a, **k: ran.append(a)), \
+                self._backups(self.BACKUPS[:1]):
             self.win.on_game_action('restore-saves', self.win.game('alpha'))
             self.assertEqual(ran, [])
             modal = self.win.modal
@@ -503,7 +557,8 @@ class Behaviour(unittest.TestCase):
             self.assertEqual(modal.btn_cancel.text(), "Cancel")
             modal.primary.click()
         self.assertFalse(self.win.modal.isVisible())
-        self.assertEqual(ran[0][0], ['--restore-saves', 'alpha'])
+        self.assertEqual(ran[0][0], ['--restore-saves', 'alpha', '--from',
+                                     '20261223-214000-auto'])
 
     # ---- w-194: Back up saves now, a game's Proton, Ctrl+K's uninstall ----
     def test_backup_saves_runs_the_cli(self):

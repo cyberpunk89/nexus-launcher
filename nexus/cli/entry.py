@@ -53,6 +53,7 @@ def _keep_crash(e: Exception) -> None:
 _SLUG_OPTS = {
     'uninstall': '--uninstall', 'discard_incomplete': '--discard-incomplete',
     'restore_saves': '--restore-saves', 'backup_saves': '--backup-saves',
+    'save_backups': '--save-backups',
     'check_integrity': '--check-integrity',
     'launch': '--launch', 'stop': '--stop', 'steam': '--steam', 'remove_steam': '--remove-steam',
     'heroic': '--heroic', 'remove_heroic': '--remove-heroic',
@@ -193,8 +194,13 @@ def build_parser() -> argparse.ArgumentParser:
                              "for your rarest unlocks (Steam's public global percentages, "
                              "cached); from Steam's local cache, read-only (use --json)")
     parser.add_argument('--restore-saves', metavar='SLUG', dest='restore_saves',
-                        help="Re-copy a managed game's most recent save backup into its "
-                             "current prefix and exit")
+                        help="Re-copy a managed game's most recent save backup (or the "
+                             "one --from names) into its current prefix and exit")
+    parser.add_argument('--from', metavar='NAME', dest='from_backup',
+                        help='With --restore-saves: the save backup to put back, as '
+                             '--save-backups names it')
+    parser.add_argument('--save-backups', metavar='SLUG', dest='save_backups',
+                        help="List a game's save backups, newest first (--json), and exit")
     parser.add_argument('--backup-saves', metavar='SLUG', dest='backup_saves',
                         help="Copy a managed game's save files into a new save backup "
                              "now (what --restore-saves puts back) and exit")
@@ -843,16 +849,17 @@ def _no_saves_source(slug: str) -> None:
 
 
 def _cmd_restore_saves(args, install_base):
-    """--restore-saves SLUG: put the newest save backup back. What is there
-    now is kept first (PRE_RESTORE), so a restore never loses progress, and
+    """--restore-saves SLUG [--from NAME]: put the newest save backup back, or
+    the named one. What is there now is kept first (PRE_RESTORE), so a restore never loses progress, and
     if it can't be kept nothing is overwritten."""
     slug = args.restore_saves
     src = _saves_source(slug)
     if src is None:
         _no_saves_source(slug)
-    latest = latest_save_backup(slug)
+    name = args.from_backup
+    latest = latest_save_backup(slug) if name is None else find_save_backup(slug, name)
     if latest is None:
-        print(f"No save backup found for '{slug}'")
+        print(f"No save backup found for '{slug}'" + (f" called {name!r}" if name else ''))
         sys.exit(1)
     if is_manifest_backup(latest):
         if src.entry is not None:
@@ -867,14 +874,15 @@ def _cmd_restore_saves(args, install_base):
             print(f"{src.why or NO_SAVE_PATHS}, so it can't keep the current ones first. "
                   f"Nothing was restored.", file=sys.stderr)
             sys.exit(1)
-        restore = lambda: restore_manifest_saves(slug, src.folders, src.base, kept)   # noqa: E731
+        restore = lambda: restore_manifest_saves(slug, src.folders, src.base,         # noqa: E731
+                                                 kept, latest)
         where = ''
     elif src.pfx is not None:                      # copied out of a Wine prefix
         before = backup_prefix_saves(slug, src.prefix, suffix=PRE_RESTORE)
-        restore = lambda: restore_prefix_saves(slug, src.pfx)                    # noqa: E731
+        restore = lambda: restore_prefix_saves(slug, src.pfx, latest)            # noqa: E731
         where = f" into {src.pfx}"
     else:
-        print(f"The latest save backup ({latest.name}) came from a Wine prefix; Nexus can't "
+        print(f"The save backup {latest.name} came from a Wine prefix; Nexus can't "
               f"tell where those files go for this game.", file=sys.stderr)
         sys.exit(1)
     if before and before[2]:
@@ -888,6 +896,23 @@ def _cmd_restore_saves(args, install_base):
     if failed:
         _report_failed_copies(failed, "save file(s)")
         sys.exit(1)
+    sys.exit(0)
+
+
+def _cmd_save_backups(args, install_base):
+    """--save-backups SLUG: what --restore-saves can put back (w-293)."""
+    slug = args.save_backups
+    rows = save_backups(slug)
+    if args.json:
+        print(json.dumps({'slug': slug, 'backups': rows}))
+        sys.exit(0)
+    kinds = {'auto': 'after playing', 'manual': 'made by you',
+             'before-restore': 'before a restore'}
+    for r in rows:
+        print(f"{r['name']:32}  {kinds[r['kind']]:16}  {r['files']} file(s), "
+              f"{r['size'] / 1e6:.1f} MB")
+    if not rows:
+        print(f"No save backup found for '{slug}'")
     sys.exit(0)
 
 
@@ -1124,6 +1149,7 @@ COMMANDS = (
      lambda a, base: cmd_uninstall(base, a.uninstall, yes=a.yes, save_backup=a.save_backup,
                                     remove_snapshots=a.remove_snapshots)),
     ('restore_saves', _cmd_restore_saves),
+    ('save_backups', _cmd_save_backups),
     ('backup_saves', _cmd_backup_saves),
     ('check_integrity',
      lambda a, base: cmd_check_integrity(a.check_integrity, rebaseline=a.rebaseline)),
@@ -1360,9 +1386,10 @@ from .storeinstall import (cmd_store_dlc, cmd_store_install, cmd_store_update,  
     cmd_store_verify)
 from .integrity import cmd_check_integrity  # noqa: E402
 from .savedata import (_report_failed_copies, AUTO, backup_manifest_saves, backup_prefix_saves,
-    backup_source, is_manifest_backup, last_fingerprint, latest_save_backup, NO_SAVE_PATHS,
+    backup_source, find_save_backup, is_manifest_backup, last_fingerprint, latest_save_backup,
+    NO_SAVE_PATHS,
     PRE_RESTORE, prune_auto_backups, remember_fingerprint, restore_manifest_saves,
-    restore_prefix_saves, save_source, saves_fingerprint, source_files,
+    restore_prefix_saves, save_backups, save_source, saves_fingerprint, source_files,
     steam_save_source)  # noqa: E402
 from .sunshine import (cmd_launch, cmd_launch_via, cmd_sunshine, cmd_track_session,
     remove_steam_shortcut)  # noqa: E402
