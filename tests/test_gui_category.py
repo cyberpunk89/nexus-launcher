@@ -1342,6 +1342,70 @@ class _Rich(_Window):
 
 @unittest.skipIf(nx is None, "PyQt6 not available")
 class Browse(_Rich):
+    def test_categories_opens_at_its_start_again(self):
+        """The second time too: the focus a game had does not go to a tile
+        far down the page, which would scroll there."""
+        from PyQt6.QtWidgets import QApplication
+        w = self.win
+        w.activateWindow()
+        for _ in range(2):
+            w.set_view('grid', save=False)
+            w.library.setFocus()
+            QApplication.processEvents()
+            w.set_view('home')
+            for _ in range(5):
+                QApplication.processEvents()
+            self.assertIs(QApplication.focusWidget(), w.home)
+            self.assertEqual(w.home.verticalScrollBar().value(), 0)
+            w.open_category('genre:RPG')                         # and back from a page
+            w.close_category()
+            self.pump()
+            self.assertIs(QApplication.focusWidget(), w.home)
+
+    def test_a_pad_walks_ready_the_panel_and_categories(self):
+        """w-273: every part of the Library with the pad and the keys alone."""
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtTest import QTest
+        from PyQt6.QtWidgets import QApplication
+        from nexus.gui.library import GameTile
+        from nexus.gui.tiles import CategoryCard, SpineCard
+        w = self.win
+        w.activateWindow()
+        w.go(w.LIBRARY)
+        w.set_view('grid', save=False)
+        self.pump()
+        key = lambda k: (QTest.keyClick(QApplication.focusWidget(), k), self.pump())  # noqa: E731
+        w.library.setFocus()
+        key(Qt.Key.Key_Down)
+        self.assertIsInstance(QApplication.focusWidget(), GameTile)
+        key(Qt.Key.Key_Right)
+        self.assertIsInstance(QApplication.focusWidget(), GameTile)
+        w._pad_action('view')                                    # View: the panel
+        self.pump()
+        panel = w.facet_panel
+        self.assertFalse(panel.btn_save.isEnabled())             # nothing chosen yet
+        key(Qt.Key.Key_Space)
+        self.assertTrue(w._facets)
+        for _ in range(40):
+            self.assertTrue(w.filter_pop.card.isAncestorOf(QApplication.focusWidget()))
+            key(Qt.Key.Key_Down)
+        for _ in range(4):
+            key(Qt.Key.Key_Right)
+        self.assertIs(QApplication.focusWidget(), panel.btn_save)    # the foot is in reach
+        w._escape()                                              # B
+        self.assertFalse(w._filter_open())
+        w.set_view('home')
+        self.pump()
+        self.assertIs(QApplication.focusWidget(), w.home)
+        key(Qt.Key.Key_Down)
+        self.assertIsInstance(QApplication.focusWidget(), (SpineCard, CategoryCard))
+        for _ in range(30):
+            key(Qt.Key.Key_Down)
+        self.assertTrue(w.home.every.isAncestorOf(QApplication.focusWidget()))
+        last = QApplication.focusWidget()
+        key(Qt.Key.Key_Down)                                     # the end: it stays there
+        self.assertIs(QApplication.focusWidget(), last)
+
     def test_groups_kickers_order(self):
         from nexus import categories, smart
         from nexus.features import has
@@ -2592,6 +2656,20 @@ class Letters(unittest.TestCase):
                          ['A', 'O', '#', '#', 'Z', '#'])
         self.assertEqual(first_by_letter(["8-bit", "Alpha", "anno", "Beta"]),
                          {'#': 0, 'A': 1, 'B': 3})
+
+    def test_names_fit_after_a_size_change(self):
+        """The same names at another Size are measured again, not cut."""
+        from nexus.gui import theme as th
+        from nexus.gui.letters import SectionIndex
+        strip = SectionIndex()
+        self.addCleanup(strip.deleteLater)
+        self.addCleanup(th.LOOK.__setitem__, 'scale', th.LOOK['scale'])
+        widths = []
+        for scale in (1.0, 1.5):
+            th.LOOK['scale'] = scale
+            strip.set_labels(("Week", "Month"))
+            widths.append(strip.width())
+        self.assertGreater(widths[1], widths[0] * 1.3)
 
 
 if __name__ == '__main__':

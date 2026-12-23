@@ -156,6 +156,15 @@ class SpatialNav(QObject):
         if t is not None and alive(t) and t.isVisible() and t.isEnabled():
             return t
         r0 = self._rect(cur)
+        if key in (Qt.Key.Key_Down, Qt.Key.Key_Right) and isinstance(cur, QScrollArea):
+            # A whole view has the focus (it just opened): step into it, at
+            # the first card in sight, else the first control.
+            inside = [(not isinstance(w, CARDS), q.top() + q.left() / 10, i, w)
+                      for i, w in enumerate(self._focusable())
+                      if cur.isAncestorOf(w) and (q := self._rect(w)).top() >= r0.top()
+                      and q.top() < r0.bottom()]
+            if inside:
+                return min(inside)[-1]
         c0 = r0.center()
         best, best_score = None, None
         for w in self._focusable():
@@ -223,7 +232,7 @@ class SpatialNav(QObject):
             return True
         # At an edge: stay put — on a tile, and anywhere inside an overlay
         # (Qt's own arrow handling would tab out of it, behind the overlay).
-        return isinstance(cur, (GameTile, SpineCard, CategoryCard)) \
+        return isinstance(cur, CARDS) \
             or self.win.nav_scope() is not self.win
 
 
@@ -767,6 +776,9 @@ class FocusRing(QWidget):
 from .art import anim_ms  # noqa: E402
 from .artpicker import ArtThumb  # noqa: E402
 from .deals import DealCard  # noqa: E402
+from .mosaic import MosaicTile  # noqa: E402
 from .newspage import NewsFeature, NewsTile  # noqa: E402
 from .tiles import CategoryCard, GameTile, SpineCard  # noqa: E402
 from .widgets import clear_layout, label  # noqa: E402
+
+CARDS = (GameTile, SpineCard, CategoryCard, MosaicTile)

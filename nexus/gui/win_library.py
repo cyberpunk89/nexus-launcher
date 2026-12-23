@@ -9,8 +9,8 @@ import time
 
 from PyQt6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, Qt, QTimer
 from PyQt6.QtGui import QCursor
-from PyQt6.QtWidgets import (QComboBox, QHBoxLayout, QPushButton, QSlider, QStackedWidget,
-    QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QPushButton, QSlider,
+    QStackedWidget, QVBoxLayout, QWidget)
 
 from nexus import categories, facets, facts, net, paths as NX, smart
 from nexus.picks import featured_games, surprise_pick, vibe_pools
@@ -263,6 +263,7 @@ class LibraryMixin:
         """Ready as the grid or the list, or 'home', the Categories tab.
         The Library always opens on Ready, so only its two are saved."""
         was, self._view = self.view, key if key in self._views else 'grid'
+        held = self._page_has_focus()
         ready = self._view != 'home'
         self._lib_bar.want(self.size_slider, self._view == 'grid')
         for w in (self.sort, self.view_seg):
@@ -277,11 +278,27 @@ class LibraryMixin:
         elif self.search.text():
             self.search.clear()                   # it is Ready's, as the filter is
         if not self._category_open():
-            self.views.setCurrentWidget(self.view)
+            self._show_view(held)
             if self.view is not was and self.views.isVisible():
                 settle_in(self.view)
         if self._games or save:
             self.apply_filter()
+
+    def _page_has_focus(self) -> bool:
+        """The focus is in the Library page, not in the top bar."""
+        focus = QApplication.focusWidget()
+        return focus is not None and self.views.parentWidget().isAncestorOf(focus)
+
+    def _show_view(self, held: bool):
+        """The Library's own view in front. Categories takes the focus itself
+        when the page held it (`held`, asked before anything was hidden): Qt
+        would give it to a tile, far down the page, and scroll there."""
+        take = held and self.view is self.home and self.views.currentWidget() is not self.home
+        if take:
+            self.home.setFocus()
+        self.views.setCurrentWidget(self.view)
+        if take:
+            self.home.setFocus()
 
     def _sort_changed(self):
         self.listview.reset_sort()

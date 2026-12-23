@@ -1096,6 +1096,17 @@ class GridGap(unittest.TestCase):
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")
+class SwitchGlyphs(unittest.TestCase):
+    def test_a_glyph_item_keeps_its_width_for_the_glyph(self):
+        """Its square is fixed, so side padding that grows with Size cut it."""
+        import re
+        from nexus.gui import theme as th
+        qss = th.build_stylesheet(1.5)
+        rules = re.findall(r'QToolButton#SegItem \{([^}]*)\}', qss)
+        self.assertTrue(any(re.search(r'padding: 0;', r) for r in rules), rules)
+
+
+@unittest.skipIf(nx is None, "PyQt6 not available")
 class SoftTagCorners(unittest.TestCase):
     """Qt draws a QSS box square once 2 x radius is more than its height:
     the Library's soft tags keep a capsule at every Size."""

@@ -56,9 +56,10 @@ class CategoriesMixin:
             return
         if _history:
             self._push_place(self._place())
+        held = self._page_has_focus()
         self._cat_key = None
         self._lib_bar.show()
-        self.views.setCurrentWidget(self.view)
+        self._show_view(held)
         self.apply_filter()                     # the tabs follow (_sync_cat_tabs)
         place, self._browse_place = self._browse_place, None
         if place is not None:

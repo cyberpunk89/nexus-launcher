@@ -85,14 +85,17 @@ class SectionIndex(QWidget):
         self._lay.setContentsMargins(0, scaled(4), 0, scaled(4))
         self._lay.setSpacing(0)
         self.buttons: dict[str, _Letter] = {}
+        self._look = None
         self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
         self.set_labels()
 
     def set_labels(self, labels=LETTERS):
         """Letters share the whole height; a few names sit at the top."""
         labels = tuple(labels)
-        if labels == tuple(self.buttons):
+        look = (labels, scaled(11), FONTS.ui)              # Size and font set the widths
+        if look == self._look:
             return
+        self._look = look
         for b in self.buttons.values():
             b.hide()
             b.deleteLater()

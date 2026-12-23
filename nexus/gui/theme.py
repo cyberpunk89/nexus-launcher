@@ -891,6 +891,7 @@ def build_stylesheet(scale: float = 1.0) -> str:
         border-radius: ${r_control}px; padding: 0 ${sp_2_5}px; font-weight: 500;
     }
     QPushButton#SegItem { font-size: ${fs_xs}px; }
+    QToolButton#SegItem { padding: 0; }     /* a glyph in a fixed square: Size would cut it */
     QToolButton#SegItem:hover, QPushButton#SegItem:hover { background: transparent; color: $text; }
     QToolButton#SegItem:checked, QPushButton#SegItem:checked { color: $on_accent; }
     QPushButton#TabItem { background: transparent; border: none; color: $muted;
