@@ -19,7 +19,7 @@ from nexus.social import steam_appid
 from nexus.dupes import DUP_ORDER, mark_duplicates  # noqa: F401  (one rule, CLI too)
 from nexus.features import has
 
-from .common import alive, COLLECTION_NAMES
+from .common import alive, COLLECTION_NAMES, has_wishlist
 from .layouts import (dash_preset, HomeHistory, HomeSnap, layout_for, MAX_LAYOUTS, MY_HOME,
     OLD_HOME, PRESET_DENSITY, PRESET_LABELS, PROMPT_MAX)
 from .fmt import fmt_ago, fmt_hours, fmt_relative, fmt_size
@@ -850,7 +850,7 @@ class DashWidget(QFrame):
 
     def needs_note(self, hub) -> str:
         """What the Customise gallery says instead of the note while this card
-        cannot show (w-163: "Needs Game-db · Open Settings"); '' when nothing is
+        cannot show (w-163: "Needs Steam or Game-db · Open Settings"); '' when nothing is
         missing."""
         return ''
 
@@ -2285,14 +2285,15 @@ class DealsWidget(DashWidget):
     each saying why it is there ("-40% today", "Out in 12 days · pre-order").
     Small and Tall are rows; Wide and Full are store-art tiles, four and six
     across, with the why as a pill on the art. A friend line ("Cara owns it")
-    only while Friends is on. From the Game-db summary the Deals page already
-    holds: no calls of its own. Without Game-db, or with nothing on sale and
-    nothing coming, the card is not on Home (Customise says what it needs)."""
+    only while Friends is on. From the summary the Deals page already holds
+    (Game-db's, or the Steam wishlist): no calls of its own. With neither, or
+    with nothing on sale and nothing coming, the card is not on Home (Customise
+    says what it needs)."""
     KIND, TITLE, GLYPH, GRAD, LINK = 'deals', "Wishlist", G['deals'], 'dawn', 'deals'
     ROWS = {'small': 5, 'tall': 9}
     TILES = {'wide': 8, 'full': 12}
     ACROSS = {'wide': 4, 'full': 6}
-    NEEDS = "Needs Game-db · Open Settings"
+    NEEDS = "Needs Steam or Game-db · Open Settings"
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -2303,13 +2304,13 @@ class DealsWidget(DashWidget):
             self.head_lay.insertWidget(at, self.count)
 
     def has_content(self, hub):
-        if not hub.config.get('gamedb_enabled', False):
+        if not has_wishlist(hub):
             return False
         page = hub.dealspage
         return not page._loaded or bool(gamedb.wishlist_rows(page._data()))
 
     def needs_note(self, hub):
-        return "" if hub.config.get('gamedb_enabled', False) else self.NEEDS
+        return "" if has_wishlist(hub) else self.NEEDS
 
     def clear(self):
         self.tiles = None
@@ -2364,7 +2365,7 @@ class DealsWidget(DashWidget):
     def fill(self, hub):
         self.clear()
         self.count.setText("")
-        if not hub.config.get('gamedb_enabled', False):
+        if not has_wishlist(hub):
             # Off Home (has_content); Customise still shows the card, so say why.
             self.body.addWidget(label(self.NEEDS, "Muted", wrap=True))
             return

@@ -244,7 +244,7 @@ window (or at a big Size) the page tabs fold into **More** first, then the label
   **System** (four tiles — jobs, disk free, health, Proton — each opening its page; wide adds
   the one thing that needs you, such as a GE-Proton update with Install), News (with
   thumbnails), Recently installed (never-played games get a **New** pill), **Wishlist** (your
-  Game-db wishlist in one ranked list: games on sale and unreleased ones together, each row
+  Game-db or Steam wishlist in one ranked list: games on sale and unreleased ones together, each row
   saying why — "-40% today", "Out in 12 days · pre-order" — plus who among your friends owns
   it while Friends is on; Small and Tall are rows, Wide and Full are store-art tiles with the
   reason as a pill; it was Wishlist deals and Upcoming, and a saved layout with either keeps
@@ -508,7 +508,7 @@ main action, X opens its options: pause, stop, move up or down in the install qu
 download or install finishes, a banner under the clock says so for ten seconds instead of a
 toast; View jumps to the game or the row.
 
-The **Discover** tab has shelves of news for your games, sales from your Game-db wishlist,
+The **Discover** tab has shelves of news for your games, sales from your Game-db or Steam wishlist,
 coming-soon games and the latest news. A opens a story in a reader (LB/RB step through the
 shelf, X opens the article in the browser or copies its link) or a deal's options (open in
 Steam, **Get it**, show the game). Without Game-db a card says so and X hides it.
@@ -600,7 +600,8 @@ whole):
 ## Game-db integration (optional)
 
 Game-db ("The Backlog") is a separate, private web app — you need an account on a Game-db
-instance to use this; without one the Deals page stays hidden. It syncs your Steam wishlist and library and prices them via IsThereAnyDeal and GG.deals.
+instance to use this; without one, Deals, Home's Wishlist card and the price alerts read your
+Steam wishlist instead. It syncs your Steam wishlist and library and prices them via IsThereAnyDeal and GG.deals.
 Nexus reads one read-only endpoint, `GET /api/nexus/v1/summary`, with a personal token:
 
 1. On Game-db, open **Account → Desktop app tokens**, create a token (`gdb_…`) and copy it —
@@ -1223,7 +1224,9 @@ Nexus normally watches your downloads only while its window is open. Two options
 
 **Alerts** (Settings → Alerts, config `[alerts]`) each come once: a wishlist game at its
 all-time low (on sale — a low at full price isn't news), any sale above a cut you choose (off by
-default), a wishlist game appearing on FitGirl, a FitGirl update of a game you installed, a new
+default). The wishlist is Game-db's, or without Game-db your Steam wishlist: Steam doesn't say
+what a game's lowest price was, so the all-time-low alert then needs an IsThereAnyDeal key.
+The others: a wishlist game appearing on FitGirl (Game-db only), a FitGirl update of a game you installed, a new
 GE-Proton. They go to the phone targets in `[notify]` (ntfy / KDE Connect) and, with no window
 open, to the desktop. The first check only records what's already true, so switching alerts on
 doesn't send forty old lows. `nexus-cli --check-alerts [--dry-run]` checks now.

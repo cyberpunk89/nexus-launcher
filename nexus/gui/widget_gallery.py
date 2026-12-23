@@ -313,7 +313,7 @@ class GalleryTile(QFrame):
         self._sync_note()
 
     def set_needs(self, needs: str):
-        """What the card needs ("Needs Game-db · Open Settings"): shown instead of
+        """What the card needs ("Needs Steam or Game-db · Open Settings"): shown instead of
         the note or the reason, and a click opens Settings instead of adding."""
         needs = needs or ''
         if needs != self.needs:

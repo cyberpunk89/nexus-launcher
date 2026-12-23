@@ -71,6 +71,59 @@ class Alerts(unittest.TestCase):
                                       self.s), [])
         self.assertEqual(alerts.proton_alerts('GE-Proton11-11', False), [])
 
+    def test_another_wishlist_source_is_recorded_first(self):
+        """w-292: from Game-db to the Steam wishlist (or a key that brings the
+        lows) every sale there already is would look new."""
+        low = [wish(1, 'One', atHistoricalLow=True, cutPct=40, historicalLowStr='€10')]
+        more = low + [wish(2, 'Two', atHistoricalLow=True, cutPct=50, historicalLowStr='€10')]
+        got = lambda src, items: {'source': src, 'items': items, 'error': ''}   # noqa: E731
+        new = lambda *a: [i['title'] for i in alerts.fresh_deals(got(*a), self.s)]  # noqa: E731
+        alerts.fresh('atl', [], self.s)                     # an older version primed it, empty
+        self.assertEqual(new('steam-lows', low), [])
+        self.assertEqual(new('steam-lows', more), ['Two'])
+        self.assertEqual(new('steam-lows', more), [])
+        self.assertEqual(new('gamedb', more + [wish(3, 'Three', atHistoricalLow=True, cutPct=9)]), [])
+
+    def test_a_wishlist_that_cannot_be_read_forgets_nothing(self):
+        low = {'source': 'gamedb', 'error': '',
+               'items': [wish(1, 'One', atHistoricalLow=True, cutPct=40)]}
+        alerts.fresh_deals(low, self.s)
+        for failed in (None, {'source': 'gamedb', 'items': None, 'error': 'offline'}):
+            self.assertEqual(alerts.fresh_deals(failed, self.s), [])
+        self.assertEqual(alerts.fresh_deals(low, self.s), [])       # still known
+
+    def _steam(self, answer, s=None, key=None):
+        from nexus import gamedb, localdeals
+        with mock.patch.object(gamedb, 'configured', return_value=False), \
+                mock.patch.object(localdeals, 'available', return_value=True), \
+                mock.patch.object(localdeals, 'itad_key', return_value=key), \
+                mock.patch.object(localdeals, 'summary', return_value=answer) as asked:
+            return alerts.wishlist(s or self.s), asked
+
+    def test_without_game_db_the_steam_wishlist_answers(self):
+        sale = wish(1, 'One', onSale=True, cutPct=60)
+        ok = {'data': {'wishlist': [sale]}, 'fetched_at': 1.0, 'error': None, 'partial': None}
+        self.assertEqual(self._steam(ok)[0], {'source': 'steam', 'items': [sale], 'error': ''})
+        lows = {**ok, 'data': {'wishlist': [wish(1, 'One', historicalLowStr='€5')]}}
+        self.assertEqual(self._steam(lows)[0]['source'], 'steam-lows')
+        for bad in ({**ok, 'error': {'kind': 'private', 'message': 'private'}},
+                    {**ok, 'partial': {'loaded': 3, 'total': 90}},      # more to come
+                    {**ok, 'fetched_at': None, 'data': {}}):
+            self.assertIsNone(self._steam(bad)[0]['items'], bad)
+        done = {**ok, 'partial': {'loaded': 90, 'total': 90}}
+        self.assertEqual(self._steam(done)[0]['items'], [sale])
+
+    def test_steam_is_not_asked_when_nothing_could_alert(self):
+        """Steam's prices say nothing about lows: without the sale alert or a
+        key there is no reason to ask."""
+        ok = {'data': {'wishlist': []}, 'fetched_at': 1.0, 'error': None, 'partial': None}
+        lows_only = dict(self.s, sale=False)
+        got, asked = self._steam(ok, lows_only)
+        self.assertIsNone(got)
+        asked.assert_not_called()
+        self.assertEqual(self._steam(ok, lows_only, key='k')[0]['items'], [])
+        self.assertIsNone(self._steam(ok, dict(lows_only, atl=False), key='k')[0])
+
     def test_fitgirl_matches_are_already_new(self):
         news = [{'appid': '7', 'title': 'Hades', 'slug': 'hades'}]
         self.assertEqual(len(alerts.fresh('fitgirl', alerts.fitgirl_alerts(news), self.s,
@@ -375,6 +428,38 @@ class AgentTasks(unittest.TestCase):
             check.assert_not_called()
             cli.cmd_check_alerts(True, False)
             check.assert_called_once()
+
+    def test_check_alerts_and_the_agent_tell_a_steam_sale(self):
+        """w-292: no Game-db, a Steam account, the sale alert on."""
+        from nexus import gamedb, localdeals, repackfeed
+        alerts.STATE.unlink(missing_ok=True)
+        self.addCleanup(alerts.STATE.unlink, missing_ok=True)
+        s = {'free': False, 'atl': True, 'sale': True, 'sale_min_cut': 50, 'fitgirl': True,
+             'repack_updates': True, 'proton': True}
+        games = [wish(1, 'One', onSale=True, cutPct=60)]
+        answer = lambda **k: {'data': {'wishlist': list(games)}, 'fetched_at': 1.0,   # noqa: E731
+                              'error': None, 'partial': None}
+        sent = []
+        with mock.patch.object(gamedb, 'configured', return_value=False), \
+                mock.patch.object(gamedb, 'sync_games') as sync, \
+                mock.patch.object(localdeals, 'available', return_value=True), \
+                mock.patch.object(localdeals, 'itad_key', return_value=None), \
+                mock.patch.object(localdeals, 'summary', side_effect=answer), \
+                mock.patch.object(alerts, 'settings', return_value=s), \
+                mock.patch.object(repackfeed, 'updates', return_value={}), \
+                patch_cli('load_registry', return_value={'games': {}}), \
+                patch_cli('ge_update', return_value=(None, False)), \
+                patch_cli('send_alerts', side_effect=lambda new, **k: sent.append(
+                    [i['title'] for i in new])), \
+                mock.patch('sys.stdout', io.StringIO()):
+            self.assertEqual(self.agent.task_deals(), A.EVERY['deals'])
+            games.append(wish(2, 'Two', onSale=True, cutPct=75))
+            self.agent.task_deals()
+            games.append(wish(3, 'Three', onSale=True, cutPct=80))
+            cli.cmd_check_alerts(True, False)
+            cli.cmd_check_alerts(True, False)
+            sync.assert_not_called()
+        self.assertEqual(sent, [[], ['Two'], ['Three'], []])
 
     def test_check_alerts_includes_free_without_gamedb(self):
         from nexus import freebies, gamedb, repackfeed

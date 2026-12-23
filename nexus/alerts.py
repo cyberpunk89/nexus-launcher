@@ -1,7 +1,8 @@
 """Alerts worth a push to the phone (config [notify]) and, with no Nexus
 window open, a desktop notification: a wishlist game at its all-time low
 (or on a big sale), a wishlist game appearing on FitGirl, a newer repack of
-an installed game, a new GE-Proton. Each is sent once — remembered by a key
+an installed game, a new GE-Proton. The wishlist and its prices come from
+Game-db, or without it from the Steam wishlist (wishlist()). Each is sent once — remembered by a key
 in DATA_DIR/alerts.json, edited under a lock so the GUI and the background
 agent never both send one.
 
@@ -79,10 +80,61 @@ def _edit():
             net.save_json(STATE, data)
 
 
+# ── the wishlist the deal alerts read ────────────────────────────────────
+
+def wishlist(s: dict, cache_only: bool = False) -> dict | None:
+    """{'source': 'gamedb'|'steam'|'steam-lows', 'items': [...] or None, 'error': text}:
+    Game-db's wishlist, or without Game-db the Steam wishlist of the account
+    on this PC (localdeals, w-292). None when there is no source, or nothing
+    here could alert: Steam's store has no lowest prices of its own, so without
+    an IsThereAnyDeal key only the sale alert can. `items` is None when the
+    list couldn't be read, or is still loading: that says nothing about which
+    sales ended, so the caller leaves the remembered alerts alone."""
+    from . import gamedb
+    cfg = gamedb.settings()
+    if gamedb.configured(cfg):
+        try:
+            res = gamedb.summary(cache_only=cache_only)
+        except gamedb.GameDbError as e:
+            return {'source': 'gamedb', 'items': None, 'error': f"Game-db: {e}"}
+        return {'source': 'gamedb', 'error': '',
+                'items': ((res or {}).get('data') or {}).get('wishlist') or []}
+    from . import localdeals
+    if cfg.get('url_error') or not (s.get('sale') or s.get('atl') and localdeals.itad_key()) \
+            or not localdeals.available():
+        return None
+    res = localdeals.summary(cache_only=cache_only)
+    err, part = res.get('error') or {}, res.get('partial') or {}
+    loading = part.get('loaded', 0) < part.get('total', 0)
+    items = None if err or loading or not res.get('fetched_at') else \
+        (res.get('data') or {}).get('wishlist') or []
+    # A key added later brings every low there already is: another source.
+    lows = any((g.get('price') or {}).get('historicalLowStr') for g in items or ())
+    return {'source': 'steam-lows' if lows else 'steam', 'items': items,
+            'error': err.get('message') or ''}
+
+
+def fresh_deals(got: dict | None, s: dict) -> list[dict]:
+    """The new lows and sales of a wishlist() answer. Another source than last
+    time writes prices its own way, so its first answer is only recorded, as a
+    kind's first check is."""
+    if not got or got['items'] is None:
+        return []
+    with _edit() as data:
+        if data.get('deals_from', 'gamedb') != got['source']:
+            data['deals_from'] = got['source']
+            data['primed'] = [k for k in data['primed'] if k not in TRANSIENT]
+    new = []
+    for kind, items in deal_alerts(got['items'], s).items():
+        new += fresh(kind, items, s)
+    return new
+
+
 # ── what's true now, per kind ────────────────────────────────────────────
 
 def deal_alerts(wishlist: list, s: dict) -> dict[str, list[dict]]:
-    """{'atl': [...], 'sale': [...]} for the wishlist as Game-db sees it."""
+    """{'atl': [...], 'sale': [...]} for the wishlist, in the shape
+    Game-db gives it (localdeals builds the same)."""
     out = {'atl': [], 'sale': []}
     for g in wishlist or ():
         p = g.get('price') or {}

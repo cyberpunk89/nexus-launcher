@@ -81,7 +81,8 @@ heroic = true             # add installed repacks to Heroic as sideloaded apps
 # min_minutes = 3                        # shorter installs don't push (try: nexus-cli --notify-test)
 
 [alerts]                  # pushed to [notify] once each (and on the desktop when no window is open)
-# atl = true                             # a wishlist game at its all-time low (on sale)
+# atl = true                             # a wishlist game at its all-time low (on sale); without
+#                                        # Game-db this needs an IsThereAnyDeal key ([itad] key)
 # sale_min_cut = 0                       # also any wishlist sale of at least this % (0 = off)
 # fitgirl = true                         # a wishlist game appears on FitGirl
 # repack_updates = true                  # FitGirl posts an update of a game you installed

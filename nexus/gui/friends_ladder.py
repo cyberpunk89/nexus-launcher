@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import QApplication, QHBoxLayout, QPushButton
 
 from nexus import smart, social, storeinfo
 
-from .common import alive
+from .common import alive, has_wishlist
 from .fmt import fmt_duration
 from .friends import _and, _ts, FRIENDS
 from .theme import SP
@@ -32,7 +32,7 @@ def digest(w, hub) -> dict:
     """The digest for what the window holds now (the gallery seeds `w._clock`)."""
     wishlist = []
     page = getattr(hub, 'dealspage', None)
-    if page is not None and hub.config.get('gamedb_enabled', True):
+    if page is not None and (hub.config.get('gamedb_enabled', True) or has_wishlist(hub)):
         wishlist = list((page._data() or {}).get('wishlist') or [])
     facts = hub._smart_facts() if hasattr(hub, '_smart_facts') else {}
     return social.friends_digest(FRIENDS.data, getattr(hub, '_games', None) or (), facts,

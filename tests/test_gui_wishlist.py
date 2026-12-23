@@ -1,6 +1,6 @@
 """The Wishlist card (w-163): Deals and Upcoming in one ranked list. The rank
 (gamedb.wishlist_rows), the merge of the two saved widgets (dash_normalize),
-the card's states and sizes, and the gallery's "Needs Game-db" tile."""
+the card's states and sizes, and the gallery's "Needs Steam or Game-db" tile."""
 
 import itertools
 import unittest
@@ -329,13 +329,14 @@ class Card(unittest.TestCase):
         self.assertTrue(w.has_content(hub_for(self.summary())))
         w.fill(hub_for(self.summary(), enabled=False))
         self.assertEqual([x for x in texts(w) if 'Game-db' in x or 'Settings' in x],
-                         ["Needs Game-db · Open Settings"])    # Customise shows it in the body
+                         ["Needs Steam or Game-db · Open Settings"])  # Customise: in the body
         self.assertFalse(w.findChildren(QPushButton, 'Primary'))
 
     def test_needs_note_for_the_gallery(self):
         w = D.DealsWidget()
         self.addCleanup(w.deleteLater)
-        self.assertEqual(w.needs_note(hub_for({}, enabled=False)), "Needs Game-db · Open Settings")
+        self.assertEqual(w.needs_note(hub_for({}, enabled=False)),
+                         "Needs Steam or Game-db · Open Settings")
         self.assertEqual(w.needs_note(hub_for(self.summary())), "")
         self.assertEqual(D.DashWidget.needs_note(w, hub_for({})), "")
 

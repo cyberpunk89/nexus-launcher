@@ -7526,6 +7526,37 @@ class Window(unittest.TestCase):
         w.dashboard.relayout(force=True)
         self.assertFalse(up.isVisibleTo(w.dashboard))       # no Game-db: no card
 
+    def test_the_steam_wishlist_feeds_home_and_theatre_without_game_db(self):
+        """w-292: the Wishlist card and Theatre's Discover read the Deals page,
+        whichever wishlist it has."""
+        from nexus.gui import window as winmod
+        w = self.win
+        w._dash_timer.stop()
+        w.config['gamedb_enabled'] = False
+        w.prefs.dashboard = [{'id': 'deals', 'size': 'small', 'hidden': False}]
+        with mock.patch.object(winmod.localdeals, 'available', return_value=True), \
+                mock.patch.object(w.dealspage, 'refresh'):
+            w._sync_deals()
+        w.dealspage.res = {'configured': True, 'url': None, 'source': 'steam', 'summary': {
+            'wishlist': [{'appid': 11, 'title': 'Hades II', 'headerImage': None,
+                          'steamUrl': 'https://store.steampowered.com/app/11/',
+                          'price': {'onSale': True, 'cutPct': 30, 'currentStr': '€17'}}]}}
+        w.dealspage._loaded = True
+        w.dashboard.relayout(force=True)
+        w.dashboard.refresh(['deals'])
+        card = w.dashboard.widgets['deals']
+        self.assertTrue(card.isVisibleTo(w.dashboard))
+        self.assertEqual(card.needs_note(w), "")
+        self.assertIn("-30% today", [x.text() for x in card.findChildren(QLabel)])
+        with mock.patch.object(w.theatre.discover, 'set_data') as fed:
+            w._feed_theatre_discover()
+        self.assertTrue(fed.call_args[0][2]['gamedb_on'])
+        with mock.patch.object(winmod.localdeals, 'available', return_value=False):
+            w._sync_deals()                                  # no Steam account either
+        w.dashboard.relayout(force=True)
+        self.assertFalse(card.isVisibleTo(w.dashboard))
+        self.assertIn("Steam or Game-db", card.needs_note(w))
+
     def test_friends_arriving_after_game_db_refill_the_wishlist(self):
         """w-163: the friend line comes with a Friends refresh, not only the
         next Game-db one."""
@@ -7550,7 +7581,7 @@ class Window(unittest.TestCase):
 
     def test_wishlist_needs_game_db_in_customise_and_settings_opens(self):
         """w-163: with Game-db off the card is not on Home, and Customise lists it
-        as "Needs Game-db · Open Settings" (no connect hint on Home)."""
+        as "Needs Steam or Game-db · Open Settings" (no connect hint on Home)."""
         w = self.win
         w._dash_timer.stop()
         w.config['gamedb_enabled'] = False
@@ -7562,7 +7593,7 @@ class Window(unittest.TestCase):
                           if b.text() == "Open Settings"])
         d.set_editing(True)
         tile = d.gallery.tile('deals')
-        self.assertEqual(tile.note.text(), "Needs Game-db · Open Settings")
+        self.assertEqual(tile.note.text(), "Needs Steam or Game-db · Open Settings")
         opened = []
         w._open_settings = lambda *a: opened.append(a)
         tile.face.click()

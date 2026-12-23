@@ -1766,8 +1766,9 @@ class SettingsPage(QWidget):
         sec = self._group(cat, 'what', "What to tell you", 'bell',
                           "Each alert comes once, on the desktop and to your phone.")
         self.al_atl = Switch()
-        self._row(sec, "A wishlist game hits its all-time low", "", self.al_atl,
-                  keywords="price deal atl", key='atl')
+        self._row(sec, "A wishlist game hits its all-time low",
+                  "Without Game-db, this needs an IsThereAnyDeal key (Accounts and keys).",
+                  self.al_atl, keywords="price deal atl steam itad", key='atl')
         self.al_sale = _combo((("Off", 0), ("25% off or more", 25), ("50% off or more", 50),
                                ("75% off or more", 75)), 180)
         self._row(sec, "Any wishlist sale", "", self.al_sale, keywords="discount price deal",

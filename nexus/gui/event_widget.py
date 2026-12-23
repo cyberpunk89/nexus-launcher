@@ -20,6 +20,7 @@ from nexus.events import MONTHS
 from nexus.platform import profile
 
 from . import effects, home_feed, motion
+from .common import has_wishlist
 from .dashboard import _visible_games
 from .gameinfo import is_installed
 from .insight_widgets import _day, InsightWidget
@@ -287,7 +288,7 @@ class SleeveLayout(Layout):
         return profile.other_day() or _day((self.w.data(hub) or {}).get('today')) or home_feed.today()
 
     def _summary(self, hub) -> dict:
-        if not (getattr(hub, 'config', None) or {}).get('gamedb_enabled', False):
+        if not getattr(hub, 'config', None) or not has_wishlist(hub):
             return {}
         try:
             return hub.dealspage._data() or {}

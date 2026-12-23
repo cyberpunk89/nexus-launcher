@@ -19,7 +19,7 @@ from nexus.features import has
 from nexus.platform import profile
 
 from .. import smart, updates
-from .common import alive, CONFIG_PATH, HOME
+from .common import alive, CONFIG_PATH, has_wishlist, HOME
 from .fmt import fmt_size
 from .restyle import Restyler
 from . import effects, seasons
@@ -1164,7 +1164,7 @@ class MainWindow(LibraryMixin, CategoriesMixin, CollectionsMixin, FriendsMixin, 
             return
         loading = loading is True
         news_on = bool(self.config.get('news', True))
-        gamedb_on = bool(self.config.get('gamedb_enabled'))
+        gamedb_on = has_wishlist(self)              # or the Steam wishlist (w-292)
         items = (getattr(self.newspage, 'data', None) or {}).get('items') or [] if news_on else []
         free = self.dealspage.free_items()
         self.theatre.discover.set_data(items, getattr(self.dealspage, 'res', None) or {}, {

@@ -16,7 +16,9 @@ account's sign-in token, as they do in the store's own launcher. Deals › Free 
 current giveaways from GamerPower (`www.gamerpower.com`), an ordinary download with no id.
 Without Game-db, Deals reads your Steam wishlist: Steam is asked for the list of the Steam
 account on this computer (public lists only) and for the prices and release dates of those
-games. If you add an IsThereAnyDeal key in Settings, the Steam ids of those games (no name, no
+games. While the wishlist alerts are on (the sale alert, or the all-time-low alert with an
+IsThereAnyDeal key), that also happens in the background, at most about once an hour. If you
+add an IsThereAnyDeal key in Settings, the Steam ids of those games (no name, no
 account) go to `api.isthereanydeal.com` to fetch their lowest prices; the key stays in
 `config.toml`.
 

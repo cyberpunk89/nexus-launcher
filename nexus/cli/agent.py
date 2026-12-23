@@ -259,19 +259,13 @@ class Agent:
 
     def task_deals(self) -> float:
         from nexus import alerts as A, gamedb
-        if not gamedb.configured():
-            return EVERY['deals']
-        try:
-            res = gamedb.summary()
-        except gamedb.GameDbError as e:
-            _say(f"[!] Game-db: {e}")
-            return EVERY['deals']
-        wishlist = ((res or {}).get('data') or {}).get('wishlist') or []
         s = A.settings()
-        new = []
-        for kind, items in A.deal_alerts(wishlist, s).items():
-            new += A.fresh(kind, items, s)
-        send_alerts(new, desktop=not instance.window_running())
+        got = A.wishlist(s)
+        if got and got['error'] and got['items'] is None:
+            _say(f"[!] {got['error']}")
+        send_alerts(A.fresh_deals(got, s), desktop=not instance.window_running())
+        if not (got and got['source'] == 'gamedb' and got['items'] is not None):
+            return EVERY['deals']
         if not playing():
             res = gamedb.sync_games()                   # itself at most every 6 h
             if res['status'] == 'failed':
@@ -537,18 +531,14 @@ def cmd_check_alerts(as_json: bool, dry_run: bool) -> None:
     from nexus import alerts as A, gamedb, repackfeed
     s = A.settings()
     found: list[dict] = []
-    if gamedb.configured():
-        try:
-            res = gamedb.summary(cache_only=dry_run)
-        except gamedb.GameDbError:
-            res = None
-        for items in A.deal_alerts(((res or {}).get('data') or {}).get('wishlist') or [],
-                                   s).values():
+    deals = A.wishlist(s, cache_only=dry_run)
+    if deals and dry_run:
+        for items in A.deal_alerts(deals['items'] or [], s).values():
             found += items
-        if not dry_run:
-            from nexus import gamedb_upload
-            gamedb.sync_games()
-            gamedb_upload.upload_all()          # play sessions and library, when switched on
+    if gamedb.configured() and not dry_run:
+        from nexus import gamedb_upload
+        gamedb.sync_games()
+        gamedb_upload.upload_all()              # play sessions and library, when switched on
     if s.get('free'):
         from nexus import freebies
         found += A.free_alerts(freebies.load(cache_only=dry_run)['items'], freebies.services())
@@ -561,8 +551,10 @@ def cmd_check_alerts(as_json: bool, dry_run: bool) -> None:
     if dry_run:
         new = found
     else:
-        new = []
+        new = A.fresh_deals(deals, s)
         for kind in A.KINDS:
+            if kind in A.TRANSIENT:
+                continue                    # the deals, just done
             if kind == 'free' and not s.get('free'):
                 continue                    # off: don't prime it, or turning it on floods
             new += A.fresh(kind, [i for i in found if i['kind'] == kind], s)

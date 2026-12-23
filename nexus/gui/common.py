@@ -28,6 +28,13 @@ def alive(*objs) -> bool:
     return all(o is not None and not sip.isdeleted(o) for o in objs)
 
 
+def has_wishlist(hub) -> bool:
+    """The window's Deals page has a wishlist to read: Game-db's, or without
+    Game-db the Steam account's own (w-256; Home and Theatre since w-292)."""
+    return bool(hub.config.get('gamedb_enabled')) \
+        or getattr(getattr(hub, 'dealspage', None), '_gamedb', False) is True
+
+
 # deleteLater() from Python hands the object to Qt, and sip lets go of its
 # wrapper. A lambda slot holding `self` then makes a cycle the garbage
 # collector may clear (the lambda loses its closure) while Qt still delivers
