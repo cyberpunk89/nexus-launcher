@@ -28,6 +28,9 @@ from .theme import apply_appearance, EVENT, FS, G, LOOK, normalize_appearance, P
 from .topbar import _TabHandle, TopBar, Wordmark
 from .ticket import TicketButton
 from .snow import SnowLayer
+from .win_categories import CategoriesMixin
+from .win_collections import CollectionsMixin
+from .win_friends import FriendsMixin
 from .win_library import LibraryMixin
 from .win_nav import NavigationMixin
 from .win_controller import ControllerMixin
@@ -53,12 +56,12 @@ class PageSplitter(QSplitter):
         return _PageHandle(self.orientation(), self)
 
 
-class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, DownloadsMixin,
-                 ActionsMixin, QMainWindow):
+class MainWindow(LibraryMixin, CategoriesMixin, CollectionsMixin, FriendsMixin, NavigationMixin,
+                 ControllerMixin, PlayMixin, DownloadsMixin, ActionsMixin, QMainWindow):
     """The one window. Its parts live in mixins, one module each: win_library,
-    win_nav, win_controller, win_play, win_downloads and win_actions; what
-    stays here is construction, the top bar, appearance, settings and
-    quitting."""
+    win_categories, win_collections, win_friends, win_nav, win_controller,
+    win_play, win_downloads and win_actions; what stays here is construction,
+    the top bar, appearance, settings and quitting."""
     (HOME, LIBRARY, SYSTEM, SETTINGS, INSTALL, PROTON, NEWS, DEALS, ARTWORK) = (
         'home', 'library', 'system', 'settings', 'install', 'proton', 'news', 'deals',
         'artwork')
@@ -1032,7 +1035,7 @@ class MainWindow(LibraryMixin, NavigationMixin, ControllerMixin, PlayMixin, Down
         """The event's Japanese kickers (w-199), live: the Continue and Jump
         back in headings and the Home widget."""
         from .event_widget import EventWidget
-        from .library import ShelfRow
+        from .shelves import ShelfRow
         for row in self.findChildren(ShelfRow):
             row.sync_kicker()
         for w in self.findChildren(EventWidget):
@@ -1789,7 +1792,7 @@ from .setup import found_counts, SetupPage  # noqa: E402
 from .palette import action_entries, CommandPalette  # noqa: E402
 from .tray import Tray, tray_available  # noqa: E402
 from .updater import Updater  # noqa: E402
-from .library import HomeView  # noqa: E402
+from .home_view import HomeView  # noqa: E402
 from .newspage import NewsPage  # noqa: E402
 from .prefs import LibraryPrefs  # noqa: E402
 from .protonpage import ProtonPage  # noqa: E402

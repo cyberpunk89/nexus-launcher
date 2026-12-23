@@ -18,7 +18,7 @@ from .motion import settle_in
 from .theme import build_stylesheet, collection_look, FONTS, FS, G, MS, P, SP
 # The spotlight subclasses Home's carousel, so this one is needed up front
 # (library.py imports nothing from here).
-from .library import FollowHero
+from .hero import FollowHero
 from .pipeline_view import StageTrack
 
 
@@ -2581,7 +2581,9 @@ from .gameinfo import (can_quick_play, is_installed, live_kicker, now_playing,  
     played_minutes, session_minutes, SOURCE_LABEL)
 from .input import focus_and_reveal  # noqa: E402
 from .jobs import cli_json  # noqa: E402
-from .library import Dwell, featured_games, ShelfRow, surprise_pick  # noqa: E402
+from .hero import Dwell  # noqa: E402
+from .shelves import ShelfRow  # noqa: E402
+from nexus.picks import featured_games, surprise_pick  # noqa: E402
 from .actions import TrailerOverlay  # noqa: E402
 from .friends import FRIENDS, who_text  # noqa: E402
 from nexus import smart  # noqa: E402
@@ -2597,7 +2599,8 @@ from nexus import categories  # noqa: E402
 from nexus.features import has  # noqa: E402
 from .category import (BROWSE_TAB, CategoryPage, CategoryTabs, GAMES_TAB,  # noqa: E402
     NO_GAMES as CAT_NO_GAMES, SORT_NAMES)
-from .library import HomeView, KeepPlace  # noqa: E402
+from .home_view import HomeView  # noqa: E402
+from .library import KeepPlace  # noqa: E402
 from .widgets import (clear_layout, EmptyState, FlowLayout, glyph_pixmap, icon_button,  # noqa: E402
     icon_label, label, plain_label, SegmentedControl, set_glyph_icon)
 from .topbar import Wordmark  # noqa: E402

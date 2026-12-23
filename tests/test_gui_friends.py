@@ -1264,7 +1264,7 @@ class _Together(_FriendsWindow):
         return next(r for r in form.rows if r.name == name)
 
     def pick_index(self):
-        from nexus.gui.win_library import PICK_FRIENDS
+        from nexus.gui.win_categories import PICK_FRIENDS
         return self.win.filter.findData(PICK_FRIENDS)
 
 

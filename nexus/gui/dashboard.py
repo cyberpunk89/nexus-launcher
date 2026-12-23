@@ -23,7 +23,8 @@ from .common import alive, COLLECTION_NAMES
 from .layouts import (dash_preset, HomeHistory, HomeSnap, layout_for, MAX_LAYOUTS, MY_HOME,
     OLD_HOME, PRESET_DENSITY, PRESET_LABELS, PROMPT_MAX)
 from .fmt import fmt_ago, fmt_hours, fmt_relative, fmt_size
-from .library import _pickable, Dwell, FollowHero, pick_kicker, VIBE_LABELS, vibe_pools
+from nexus.picks import _pickable, pick_kicker, VIBE_LABELS, vibe_pools
+from .hero import Dwell, FollowHero
 from .moments import DISK_FULL
 from .grid_flow import drop_before, move_target
 from .home_feed import HomeFeed, today  # noqa: F401
@@ -3885,7 +3886,8 @@ from .customise_panel import CustomisePanel  # noqa: E402
 from .popover import Popover  # noqa: E402
 from .layouts_bar import LayoutsView, time_rule_body  # noqa: E402
 from .jobs import cli_cache_forget, cli_json  # noqa: E402
-from .library import featured_games, ShelfRow  # noqa: E402
+from .shelves import ShelfRow  # noqa: E402
+from nexus.picks import featured_games  # noqa: E402
 from .newspage import news_style, NewsArt, your_games_first  # noqa: E402
 from .system import _add, _bar_rows, _columns, _day_bars, play_rows  # noqa: E402
 from .theatre import _search_norm  # noqa: E402

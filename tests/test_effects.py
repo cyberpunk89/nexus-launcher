@@ -409,7 +409,7 @@ class Window(_RibbonWindow):
 
     def test_japanese_kickers_only_while_worn_and_jp_accents_on(self):
         import dataclasses
-        from nexus.gui.library import ShelfRow
+        from nexus.gui.shelves import ShelfRow
         ev = dataclasses.replace(self.win._events_cat[0], jp={'kicker': "ショー", 'resume': "つづき"})
         self.win._events_cat = [ev]
         row = ShelfRow("Continue", 150)

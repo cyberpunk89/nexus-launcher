@@ -1278,7 +1278,7 @@ class _Rich(_Window):
 
     def order(self):
         """Browse's group layout as ('kicker', group) and row keys."""
-        from nexus.gui.library import BrowseKicker
+        from nexus.gui.shelves import BrowseKicker
         out = []
         for wdg in self.win.home._order:
             out.append(('kicker', wdg.gkey) if isinstance(wdg, BrowseKicker) else wdg.key)
@@ -1375,7 +1375,7 @@ class Browse(_Rich):
         self.assertEqual(w.home.row_for('src:steam').count_label.text(), "2990")
 
     def test_continue_wide_yours_looks(self):
-        from nexus.gui.library import HomeView
+        from nexus.gui.home_view import HomeView
         home = self.win.home
         cont = home.row_for('smart:continue')
         self.assertEqual(cont.kind, 'wide')
@@ -1412,7 +1412,7 @@ class Browse(_Rich):
         self.assertIs(QApplication.focusWidget(), first)
 
     def test_home_mode_unchanged(self):
-        from nexus.gui.library import BrowseHead, BrowseKicker
+        from nexus.gui.shelves import BrowseHead, BrowseKicker
         hv = self.win.homeview
         self.assertEqual(hv.mode, 'home')
         self.assertIsNone(hv.head)
@@ -1579,7 +1579,7 @@ class Spines(_Rich):
         self.assertEqual(new.cards[0].width(), round(196 * 1.25))
 
     def test_kickers_disc_reason_and_all(self):
-        from nexus.gui.library import GROUP_REASON
+        from nexus.gui.shelves import GROUP_REASON
         home = self.win.home
         g = home.kicker('genres')
         self.assertEqual(g.text.text(), "Genres")
@@ -1667,7 +1667,7 @@ class Spines(_Rich):
 
     def test_studios_strip_shows_only_with_a_group(self):
         from nexus import categories
-        from nexus.gui.library import HomeView
+        from nexus.gui.home_view import HomeView
         hv = HomeView('shelves')
         self.addCleanup(hv.deleteLater)
         games = [{'slug': f'g{i}', 'display_name': f'G{i}'} for i in range(5)]

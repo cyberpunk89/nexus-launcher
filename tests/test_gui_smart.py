@@ -16,7 +16,7 @@ if nx is not None:
     from PyQt6.QtCore import QEvent, QPoint
     from PyQt6.QtWidgets import QApplication
     from nexus import features
-    from nexus.gui.library import ShelfRow
+    from nexus.gui.shelves import ShelfRow
 
 
 def ago(days):

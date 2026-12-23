@@ -4,10 +4,7 @@ No Qt imports."""
 
 from dataclasses import dataclass, field
 
-# Pick for me's vibe chips (w-91): (key, chip label). Every key but 'any' is
-# a smart rule (nexus/smart.py), so a chip only shows when that rule has games.
-VIBES = (('any', "Any"), ('short', "Quick session"), ('coop', "Co-op"),
-         ('unfinished', "Unfinished"), ('almost', "Almost done"), ('never', "Never played"))
+from nexus.picks import VIBES
 
 
 # The options the edit bar cycles with a button (w-137): key -> (button

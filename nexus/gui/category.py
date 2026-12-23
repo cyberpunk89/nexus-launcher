@@ -15,7 +15,8 @@ from PyQt6.QtCore import pyqtSignal, QPoint, Qt
 from PyQt6.QtWidgets import QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
 from .. import categories, smart
 from .common import alive
-from .library import _TileSignals, LibraryView, ListView, ShelfRow
+from .library import _TileSignals, LibraryView, ListView
+from .shelves import ShelfRow
 from .theme import G, scaled, SP
 from .tiles import GameTile
 from .widgets import clear_layout, FlowLayout, label, SegmentedControl, set_glyph_icon

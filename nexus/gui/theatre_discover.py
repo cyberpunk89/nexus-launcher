@@ -228,7 +228,7 @@ class TheatreDiscover(QScrollArea):
         any_cards = False
         for title, kind, items in found:
             any_cards = True
-            from .library import ShelfRow
+            from .shelves import ShelfRow
             cards = []
             for i, it in enumerate(items):
                 c = TheatreCard(kind, it, images, owned=it.get('appid') in owned)

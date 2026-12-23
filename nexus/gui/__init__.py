@@ -72,11 +72,12 @@ from .actions import (
     TrailerOverlay)  # noqa: F401
 from .overlay import Overlay  # noqa: F401
 from .modal import Modal  # noqa: F401
-from .library import (
-    _EdgeFade, _ShelfScroll, _TileSignals, Dwell, featured_games, FollowHero, HeroCarousel,
-    HomeView, KeepPlace,
-    LibraryView, ListView, pick_kicker, shelf_page_target, ShelfRow, surprise_pick, VIBES,
-    vibe_pools)  # noqa: F401
+from nexus.picks import (
+    featured_games, pick_kicker, surprise_pick, VIBES, vibe_pools)  # noqa: F401
+from .library import _TileSignals, KeepPlace, LibraryView, ListView  # noqa: F401
+from .shelves import _EdgeFade, _ShelfScroll, shelf_page_target, ShelfRow  # noqa: F401
+from .hero import Dwell, FollowHero, HeroCarousel  # noqa: F401
+from .home_view import HomeView  # noqa: F401
 from .dashboard import (
     _game_store_id, _visible_games, ClickRow, CollectionsWidget,
     DASH_BG_LABELS, dash_cols, dash_default, dash_kind_defaults, DASH_DEFAULT_SIZE, DASH_DENSITY, DASH_KINDS,
@@ -145,6 +146,9 @@ from .theatre_game import (_news_html, fact_text, SECTIONS, TheatreDetails, Thea
 from .topbar import _TabHandle, CollectionChip, TopBar, TopIcon, Wordmark  # noqa: F401
 from .topbar import CollectionLookPicker, NavPill  # noqa: F401
 from .win_library import LibraryMixin  # noqa: F401
+from .win_categories import CategoriesMixin  # noqa: F401
+from .win_collections import CollectionsMixin  # noqa: F401
+from .win_friends import FriendsMixin  # noqa: F401
 from .win_nav import NavigationMixin  # noqa: F401
 from .win_controller import ControllerMixin  # noqa: F401
 from .win_play import last_exit_code, PlayMixin  # noqa: F401

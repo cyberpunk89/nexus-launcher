@@ -61,7 +61,7 @@ class PreviewView:
         return self._bench
 
     def make_shelf(self, title, games, kind='cover', link=None, smart=None, tip='', look=None):
-        from .library import HomeView
+        from .home_view import HomeView
         return HomeView._shelf(self, title, games, (), kind, link, add=False, smart=smart,
                                tip=tip, look=look)
 

@@ -28,7 +28,7 @@ from . import home_feed
 from .dashboard import _visible_games
 from .event_widget import EventWidget, Layout, layout
 from .insight_widgets import _day
-from .library import _pickable
+from nexus.picks import _pickable
 from .shelfedit import cover_thumb
 from .theme import FONTS, FS, G, P, R, scaled, SP
 from .widgets import label, plain_label
