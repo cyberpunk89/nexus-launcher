@@ -1,5 +1,6 @@
 """Jobs (every CLI action is one), JSON queries to the CLI, worker threads."""
 
+import atexit
 import codecs
 import json
 import re
@@ -494,7 +495,20 @@ class _Task(QRunnable):
         except Exception as e:            # handed to the callback, never lost
             result, error = None, e
         self.fn = None                    # nothing of the caller's is freed here later
-        _DISPATCH.done.emit(self.token, result, error)
+        try:
+            _DISPATCH.done.emit(self.token, result, error)
+        except (AttributeError, RuntimeError):      # Nexus quit meanwhile: nobody to tell
+            pass
+
+
+def finish_threads(ms: int = 3000):
+    """Before Python goes away: drop the reads still waiting and give the
+    running ones a moment. One that ends later, with PyQt half gone, aborts the
+    whole process (a crash on quit)."""
+    pool = QThreadPool.globalInstance()
+    if pool is not None:
+        pool.clear()
+        pool.waitForDone(ms)
 
 
 _DISPATCH: '_Dispatch | None' = None
@@ -507,6 +521,7 @@ def in_thread(fn, callback):
     global _DISPATCH
     if _DISPATCH is None:
         _DISPATCH = _Dispatch()
+        atexit.register(finish_threads)          # runs before PyQt's own, registered earlier
     _DISPATCH.next += 1
     _DISPATCH.callbacks[_DISPATCH.next] = callback
     QThreadPool.globalInstance().start(_Task(fn, _DISPATCH.next))
