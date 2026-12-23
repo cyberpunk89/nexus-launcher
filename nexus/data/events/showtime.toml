@@ -1,6 +1,7 @@
 # Showtime (w-199): the release of Stranger Than Heaven on PC, 15 January 2027,
-# with a week before and two after. The format is described in nexus/events.py;
-# festive.toml is the plain example. Festive runs 1 Dec to 6 Jan: no overlap.
+# from New Year's Day to two weeks after. The format is described in
+# nexus/events.py; festive.toml is the plain example. Festive still runs until
+# 6 Jan: priority 1 beats its 0 in those six days, as Vespers' does.
 #
 # IP rule (the repo is public): original art and palettes only. No game
 # logos, key art or character names. The game's title is plain text here
@@ -10,8 +11,9 @@
 
 key = "showtime"
 name = "Showtime"
-start = 2027-01-07
+start = 2027-01-01
 end = 2027-01-29
+priority = 1
 game = "Stranger Than Heaven"
 release = 2027-01-15
 appid = 4260840

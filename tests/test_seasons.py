@@ -90,7 +90,7 @@ class Offer(unittest.TestCase):
     def test_once_per_season_across_the_new_year(self):
         block = {**EMPTY, 'offered': 2026}
         self.assertIsNone(seasons.should_offer(block, {}, self.DEC))
-        self.assertIsNone(seasons.should_offer(block, {}, date(2027, 1, 4)))
+        self.assertIsNone(seasons.should_offer(block, {}, date(2027, 1, 4), FEST))
         self.assertIsNotNone(seasons.should_offer(block, {}, date(2027, 12, 2)))
 
     def test_not_over_the_festive_look_already(self):

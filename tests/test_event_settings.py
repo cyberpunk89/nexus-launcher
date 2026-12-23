@@ -475,7 +475,7 @@ class Cards(Base):
         self.assertEqual(highlights(self.cat[0], dict(self.cat[0].knobs)),
                          "Snow on Home and Theatre · the Advent widget on Home")
         showtime = next(e for e in events.bundled() if e.key == 'showtime')
-        self.assertEqual(days_to(showtime, date(2026, 12, 8)), 30)
+        self.assertEqual(days_to(showtime, date(2026, 12, 8)), 24)
 
 
 if __name__ == '__main__':

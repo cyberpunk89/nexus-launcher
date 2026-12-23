@@ -15,7 +15,7 @@ except ImportError:             # run as tests.<module>
     from tests.test_events import event_toml, write_events
 
 from nexus import events  # noqa: E402
-from nexus.gui import theme  # noqa: E402
+from nexus.gui import seasons, theme  # noqa: E402
 
 
 def showtime() -> events.Event:
@@ -27,18 +27,34 @@ class File(unittest.TestCase):
         ev = showtime()
         self.assertEqual((ev.name, ev.game), ("Showtime", "Stranger Than Heaven"))
         self.assertEqual((ev.start, ev.end, ev.release),
-                         (date(2027, 1, 7), date(2027, 1, 29), date(2027, 1, 15)))
+                         (date(2027, 1, 1), date(2027, 1, 29), date(2027, 1, 15)))
         self.assertEqual(ev.appid, 4260840)
         self.assertEqual([lk['key'] for lk in ev.looks], ['showroom', 'poster'])
         self.assertEqual([t['key'] for t in ev.themes], ['showroom', 'poster'])
         self.assertIn('{game}', ev.offer)
         self.assertEqual(ev.jp, {'kicker': "ショータイム", 'resume': "つづきから"})
 
-    def test_does_not_overlap_festive(self):
-        festive = next(e for e in events.bundled() if e.key == 'festive')
-        for day in (date(2027, 1, 6), date(2027, 1, 7)):
-            self.assertNotEqual(events.status(festive, day) == 'now',
-                                events.status(showtime(), day) == 'now')
+    def test_opens_on_new_years_day_over_festive(self):
+        """Festive runs until 6 January: Showtime is the one on from the 1st,
+        and is offered to someone wearing Festive."""
+        cat = events.bundled()
+        for day, want in ((date(2026, 12, 31), 'festive'), (date(2027, 1, 1), 'showtime'),
+                          (date(2027, 1, 6), 'showtime'), (date(2027, 1, 29), 'showtime')):
+            self.assertEqual(seasons.current(day, cat).key, want, day)
+        self.assertIsNone(seasons.current(date(2027, 1, 30), cat))
+        festive = next(e for e in cat if e.key == 'festive')
+        own = nx.APPEARANCE_DEFAULT
+        block = seasons.after_try(events.clean_events(None), own, festive, date(2026, 12, 20))
+        worn = {**own, **seasons.season_look(festive)}
+        self.assertNotEqual(getattr(seasons.should_offer(block, worn, date(2026, 12, 31), cat),
+                                    'key', None), 'showtime')
+        self.assertEqual(seasons.should_offer(block, worn, date(2027, 1, 1), cat).key, 'showtime')
+        block = seasons.after_try(block, worn, showtime(), date(2027, 1, 1))
+        out, ap, back = seasons.settle(block, {**own, **seasons.season_look(showtime())},
+                                       date(2027, 1, 30), cat)
+        self.assertTrue(back)                                   # both over: the own look
+        self.assertEqual(seasons.look_part(ap), seasons.look_part(own))
+        self.assertIsNone(out['borrowed'])
 
     def test_knobs_resolve(self):
         k = events.resolve_knobs(showtime(), {})
@@ -58,9 +74,9 @@ class File(unittest.TestCase):
         self.assertEqual([(s['place'], s['year']) for s in ev.stops],
                          [("Kokura", 1915), ("Kure", 1929), ("Osaka", 1943), ("Atami", 1951),
                           ("Tokyo", 1965)])
-        nights = [events.stop_on(ev, date(2027, 1, d)) for d in range(7, 30)]
+        nights = [events.stop_on(ev, date(2027, 1, d)) for d in range(1, 30)]
         self.assertEqual(nights, sorted(nights))
-        self.assertTrue(all(nights.count(i) in (4, 5) for i in range(5)))
+        self.assertTrue(all(nights.count(i) in (5, 6) for i in range(5)))
 
     def test_themes_and_looks_register_and_read_well(self):
         for key, kind in (('showroom', 'dark'), ('poster', 'light')):
