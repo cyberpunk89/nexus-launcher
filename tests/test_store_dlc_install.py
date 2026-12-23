@@ -133,11 +133,13 @@ class Install(GogDlc):
         self.world.maps['dlc/big.bin'] = bytes(1_000_000)
         self.get = FakeGet(self.world.routes(self.serve))
         free = shutil.disk_usage(self.tmp)._replace(free=1_600_000)    # the game fits, not Maps
-        with mock.patch.object(shutil, 'disk_usage', return_value=free):
+        real = si._ships                # Windows has no Proton: count what Proton ships as here
+        ships = mock.patch.object(si, '_ships', lambda d, kind: real(d, 'proton'))
+        with ships, mock.patch.object(shutil, 'disk_usage', return_value=free):
             code, out, err = self.install()
         self.assertEqual(code, 1)
         self.assertFalse(self.base.exists())
-        with mock.patch.object(shutil, 'disk_usage', return_value=free):
+        with ships, mock.patch.object(shutil, 'disk_usage', return_value=free):
             self.assertEqual(self.install('--dlc', 'none')[0], 0)
 
     def test_a_dlc_that_fails_to_download_leaves_the_game_installed(self):

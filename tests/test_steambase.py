@@ -28,6 +28,8 @@ try:
 except ImportError:
     vdf = None
 
+# The feature is off in the Windows edition; these need the hook's real path on a sh line.
+POSIX_LINE = "a Steam launch line is a sh line: a Windows path's backslashes don't fit"
 HAS_SH = os.path.exists('/bin/sh') and sys.platform != 'win32'
 POE2 = '2694490'
 TOK = '/data/steam-hook/nexus-steam-hook 2694490'
@@ -290,7 +292,8 @@ class LocalConfig(unittest.TestCase):
                              .replace('"LaunchOptions"\t\t"A=1', '"launchoptions"\t\t"A=1'))
         raw, span, has_block = steam.launch_options_raw(self.path, '10')
         self.assertEqual((raw, has_block), ('A=1 %command%', True))
-        self.assertEqual(self.path.read_text()[span[0]:span[1]], raw)
+        with open(self.path, encoding='utf-8', newline='') as f:     # as written, CRLF and all
+            self.assertEqual(f.read()[span[0]:span[1]], raw)
         self.assertEqual(steam.launch_options_raw(self.path, '30')[0], self.esc)
         self.assertEqual(steam.launch_options_raw(self.path, '20')[::2], (None, True))
         self.assertEqual(steam.launch_options_raw(self.path, '99')[::2], (None, False))
@@ -956,6 +959,7 @@ class OffAll(unittest.TestCase):
         self.assertEqual([(r['status'], r['title'].startswith('Steam account 222')) for r in rows],
                          [('warn', True)])
 
+    @unittest.skipIf(sys.platform == 'win32', POSIX_LINE)
     def test_other_quoting_removed_by_its_own_text(self):
         h = str(steambase.hook_path())
         self.put('10', '222', f"'{h}' 10 %command% -dx12")
@@ -967,12 +971,14 @@ class OffAll(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(self.raw('10', '222'), '%command% -dx12')
 
+    @unittest.skipIf(sys.platform == 'win32', POSIX_LINE)
     def test_escaped_quotes_around_the_token(self):
         h = str(steambase.hook_path())
         self.put('10', '222', f'FOO=\\"a b\\" {h} 10 %command% -x \\"y\\"')
         self.assertEqual(self.cli('--steam-base', '10', 'off')[0], 0)
         self.assertEqual(self.raw('10', '222'), 'FOO=\\"a b\\" %command% -x \\"y\\"')
 
+    @unittest.skipIf(sys.platform == 'win32', POSIX_LINE)
     def test_off_one_leaves_other_games(self):
         h = str(steambase.hook_path())
         self.put('10', '222', f"{h} 10 %command%")
