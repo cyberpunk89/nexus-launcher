@@ -23,7 +23,7 @@ from . import effects, home_feed, motion
 from .dashboard import _visible_games
 from .gameinfo import is_installed
 from .insight_widgets import _day, InsightWidget
-from .theme import EVENT, event_piece, FONTS, G, GRAD, jp_text, P, R, scaled, SP, tour_now
+from .theme import EVENT, event_piece, FONTS, FS, G, GRAD, jp_text, P, R, scaled, SP, tour_now
 from .ticket import TicketButton
 from .widgets import label, plain_label
 
@@ -56,6 +56,9 @@ class Layout:
 
     def build(self, hub):
         raise NotImplementedError
+
+    def paint_behind(self):
+        """What the layout draws on the card itself, behind its widgets."""
 
 
 class EventWidget(InsightWidget):
@@ -96,6 +99,12 @@ class EventWidget(InsightWidget):
         lay = self.lay(hub)
         if lay is not None:
             lay.build(hub)
+
+    def paintEvent(self, ev):
+        super().paintEvent(ev)
+        lay = self.lay(self._hub) if self._hub is not None else None
+        if lay is not None:
+            lay.paint_behind()
 
 
 # ---- the record sleeve's pure rules (no Qt, no clock) ----
@@ -340,25 +349,34 @@ class SleeveLayout(Layout):
         ev, st = s['ev'], s['state']
         col = QVBoxLayout()
         col.setSpacing(SP['1_5'])
-        jp = jp_text('kicker')
-        if jp:                          # w-199: the event's Japanese kicker, small, above
-            k = label(jp, "AdventKicker")
-            f = QFont(k.font())
-            f.setFamily(FONTS.jp)
-            k.setFont(f)
-            col.addWidget(k)
-        col.addWidget(label("Now showing" if st == 'owned' else "Upcoming show", "AdventKicker"))
+        self._kickers(col, "Now showing" if st == 'owned' else "Upcoming show")
         title = plain_label(ev.game, "DashTitle", wrap=True)     # Nexus's own type: plain text
         col.addWidget(title)
         if st != 'owned':
             col.addWidget(self._countdown(countdown_text(ev.release, s['today'])))
         tour = tour_now(s['today'])
         if tour is not None:
-            col.addWidget(TourLine(*tour))
+            self.tour_line = TourLine(*tour)
+            col.addWidget(self.tour_line)
         col.addSpacing(SP['1'])
         col.addWidget(self._cta(hub, s))
         col.addStretch()
         return col
+
+    def _kickers(self, col: QVBoxLayout, text: str):
+        """The event's Japanese kicker (w-199), small, above the plain one."""
+        jp = jp_text('kicker')
+        if jp:
+            col.addWidget(self._jp_label(jp))
+        col.addWidget(label(text, "AdventKicker"))
+
+    @staticmethod
+    def _jp_label(text: str) -> QWidget:
+        k = label(text, "AdventKicker")
+        f = QFont(k.font())
+        f.setFamily(FONTS.jp)
+        k.setFont(f)
+        return k
 
     def _countdown(self, text: str) -> QWidget:
         return label(text, "Muted")
@@ -518,6 +536,84 @@ class RecordPlayer(QWidget):
         return QBrush(g)
 
 
+class TourList(QWidget):
+    """The event's whole tour as a set list, for the middle of the wide card:
+    a stop a row down a line, its town and year, tonight's in the accent."""
+    ROW, WIDTH = 21, 148
+
+    def __init__(self, at: int, stops: tuple):
+        super().__init__()
+        self.at, self.stops = at, stops
+        self.setFixedSize(scaled(self.WIDTH), scaled(self.ROW) * (len(stops) + 1))
+        self.setAccessibleName(f"Tonight: {stops[at]['place']}, {stops[at]['year']}")
+
+    def paintEvent(self, _ev):
+        pt = QPainter(self)
+        pt.setRenderHint(QPainter.RenderHint.Antialiasing)
+        row, d = scaled(self.ROW), scaled(6)
+        rest, on = QColor(P['muted']), QColor(P['accent'])
+        f = QFont(FONTS.ui)
+        f.setPixelSize(FS['xs'])
+        f.setWeight(QFont.Weight.DemiBold)
+        pt.setFont(f)
+        pt.setPen(on)
+        pt.drawText(QRectF(d * 3, 0, self.width(), row),
+                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, "On tour")
+        f.setPixelSize(FS['sm'])
+        for i, stop in enumerate(self.stops):
+            c = QPointF(d + 1, row * (i + 1.5))
+            if i:
+                pt.setPen(QPen(on if i <= self.at else rest, 1.5))
+                pt.drawLine(QPointF(c.x(), c.y() - row + d), QPointF(c.x(), c.y() - d))
+            pt.setPen(Qt.PenStyle.NoPen)
+            pt.setBrush(on if i <= self.at else rest)
+            pt.drawEllipse(c, d / 2, d / 2)
+            if i == self.at:
+                pt.setPen(QPen(on, 1.2))
+                pt.setBrush(Qt.BrushStyle.NoBrush)
+                pt.drawEllipse(c, d * 0.9, d * 0.9)
+            f.setWeight(QFont.Weight.DemiBold if i == self.at else QFont.Weight.Normal)
+            pt.setFont(f)
+            text = QRectF(d * 3, row * (i + 1), self.width() - d * 3, row)
+            pt.setPen(QColor(P['text'] if i == self.at else P['subtext']))
+            pt.drawText(text, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, stop['place'])
+            pt.setPen(on if i == self.at else rest)
+            pt.drawText(text, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, str(stop['year']))
+        pt.end()
+
+
+class ShowStage(QWidget):
+    """The wide card's one row: the words, the tour in the middle, the record
+    player on the right. A card too narrow for the tour in the middle says
+    tonight's stop under the days."""
+    TOUR_FROM = 720                             # the row's width the tour needs
+
+    def __init__(self, words: QVBoxLayout, tour: QWidget | None, line: QWidget | None,
+                 art: QWidget):
+        super().__init__()
+        self.tour, self.line, self.art = tour, line, art
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, SP['4'], 0)
+        row.setSpacing(SP['4'])
+        row.addLayout(words)
+        row.addStretch(1)
+        if tour is not None:
+            row.addWidget(tour, 0, Qt.AlignmentFlag.AlignVCenter)
+            row.addStretch(1)
+        row.addWidget(art, 0, Qt.AlignmentFlag.AlignBottom)
+        self._fit()
+
+    def _fit(self):
+        if self.tour is not None:
+            roomy = self.width() >= scaled(self.TOUR_FROM)
+            self.tour.setVisible(roomy)
+            self.line.setVisible(not roomy)
+
+    def resizeEvent(self, ev):
+        super().resizeEvent(ev)
+        self._fit()
+
+
 @layout('player')
 class PlayerLayout(SleeveLayout):
     """The countdown beside the event's record player (widget_art 'player'); the
@@ -525,6 +621,7 @@ class PlayerLayout(SleeveLayout):
     WebP plugin)."""
 
     DAYS_PX = 46                    # the big day count on the wide card
+    ARCS = (0.56, 0.74, 0.92)       # the sun's arcs: radii, as shares of the card's height
 
     @staticmethod
     def rendered() -> bool:
@@ -538,7 +635,27 @@ class PlayerLayout(SleeveLayout):
         if not self.rendered():
             return super()._picture(days, name)
         wide = self.w.size_ == 'wide'
-        return RecordPlayer(self.w, EVENT['key'], scaled(204 if wide else 150), wide, days)
+        return RecordPlayer(self.w, EVENT['key'], scaled(160 if wide else 150), wide, days)
+
+    def paint_behind(self):
+        """A low sun's arcs (never rays) behind the player, off the card's
+        lower edge, in the look's two colours."""
+        stage = self.w.findChild(ShowStage)
+        if stage is None:
+            return
+        pt = QPainter(self.w)
+        pt.setRenderHint(QPainter.RenderHint.Antialiasing)
+        card = QRectF(self.w.rect()).adjusted(1, 1, -1, -1)
+        clip = QPainterPath()
+        clip.addRoundedRect(card, R['card'], R['card'])
+        pt.setClipPath(clip)
+        c = QPointF(stage.art.mapTo(self.w, stage.art.rect().center()).x(), card.bottom())
+        for i, share in enumerate(self.ARCS):
+            ink = QColor(P['accent'] if i % 2 == 0 else GRAD['dusk'][1])
+            ink.setAlphaF(0.24 - 0.05 * i)
+            pt.setPen(QPen(ink, card.height() * 0.045))
+            pt.drawEllipse(c, card.height() * share, card.height() * share)
+        pt.end()
 
     def _countdown(self, text: str) -> QWidget:
         """The days as a big number in the event's face, on the wide card."""
@@ -561,7 +678,20 @@ class PlayerLayout(SleeveLayout):
         row.addStretch()
         return box
 
+    def _kickers(self, col: QVBoxLayout, text: str):
+        """On the wide card both on one line: the card stays low."""
+        jp = jp_text('kicker')
+        if self.w.size_ != 'wide' or not jp or not self.rendered():
+            return super()._kickers(col, text)
+        row = QHBoxLayout()
+        row.setSpacing(SP['2'])
+        row.addWidget(label(text, "AdventKicker"))
+        row.addWidget(self._jp_label(jp))
+        row.addStretch()
+        col.addLayout(row)
+
     def _words(self, hub, s) -> QVBoxLayout:
+        self.tour_line, self.tour = None, tour_now(s['today'])
         col = super()._words(hub, s)
         if self.w.size_ == 'wide' and self.rendered():
             for i in range(col.count()):
@@ -574,12 +704,8 @@ class PlayerLayout(SleeveLayout):
     def _arrange(self, art: QWidget, col: QVBoxLayout):
         if self.w.size_ != 'wide' or not isinstance(art, RecordPlayer):
             return super()._arrange(art, col)
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 0, SP['4'], 0)
-        row.setSpacing(SP['4'])
-        row.addLayout(col, 1)
-        row.addWidget(art, 0, Qt.AlignmentFlag.AlignBottom)
-        self.w.body.addLayout(row)
+        self.w.body.addWidget(ShowStage(col, TourList(*self.tour) if self.tour else None,
+                                        self.tour_line, art))
 
 
 # ---- the stone plaque (Vespers, w-238): free-to-play rules (no Qt, no clock) ----

@@ -363,6 +363,24 @@ class Player(Case):
             hub.dashboard.feed.data = {'today': '2027-02-03'}           # the event is over
             self.assertIsNone(self.make(hub).findChild(EW.TourLine))
 
+    def test_the_tour_fills_the_middle_of_a_wide_card(self):
+        import dataclasses
+        hub = self.hub()
+        stops = tuple({'place': p, 'year': 1900 + i} for i, p in enumerate(("Ona", "Twill")))
+        ev = dataclasses.replace(hub._events_cat[0], stops=stops, start=date(2027, 1, 1),
+                                 end=date(2027, 2, 2))
+        self.assertIsNone(self.make(self.hub(), 'wide').findChild(EW.TourList))     # no tour
+        with mock.patch.dict(EVENT, {'tour': ev}):
+            w = self.make(hub, 'wide')
+            stage, tour, line = (w.findChild(c) for c in (EW.ShowStage, EW.TourList, EW.TourLine))
+            for width, in_the_middle in ((EW.ShowStage.TOUR_FROM + 40, True), (560, False)):
+                stage.resize(EW.scaled(width), 170)
+                stage._fit()                                      # hidden: no resize event
+                self.assertEqual((not tour.isHidden(), not line.isHidden()),
+                                 (in_the_middle, not in_the_middle), width)
+            w.grab()                                              # the arcs and the list paint
+            self.assertIsNone(self.make(hub, 'small').findChild(EW.TourList))
+
     def test_without_the_pictures_it_is_the_drawn_sleeve(self):
         with mock.patch.object(EW.RecordPlayer, 'ready', staticmethod(lambda _e: False)):
             w = self.make(self.hub())
