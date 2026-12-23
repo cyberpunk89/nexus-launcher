@@ -22,7 +22,7 @@ from .tiles import GameTile
 from .widgets import clear_layout, FlowLayout, label, SegmentedControl, set_glyph_icon
 from .mosaic import (KIND_WORDS, SORT_NAMES, COVER_MAX, WALL_COVERS, KIND_TINT, CONTINUE_CHARS, NO_GAMES, HOME_TILE, BROWSE_TAB, GAMES_TAB, _short, story, stat_items, _played, studio_items, merged_line, story_lines, two_lines, _Mosaic, _HeaderActions, MosaicHeader, StatBlock, _CachedLayer, CoverWallHeader, MosaicTile)  # noqa: F401  (moved; re-exported)
 from .studio import (StudioHeader, _StudioButton, StudioChip, StudioCard, _caption, timeline_layout, StudioTimeline, _Progress, game_meta, StudioGameCard)  # noqa: F401  (moved; re-exported)
-from .cathub import (CategoryTabs, CategoryHub)  # noqa: F401  (moved; re-exported)
+from .cathub import (CategoryTabs, CategoryTiles)  # noqa: F401  (moved; re-exported)
 
 
 CARD_CAP = 48               # a studio page's game cards before "Show all N games" (w-123)

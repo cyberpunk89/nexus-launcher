@@ -98,8 +98,9 @@ class SmartShelves(unittest.TestCase):
     @linux_features
     def test_first_run_shows_play_history_shelves_without_facts(self):
         self.win.apply_filter()                  # built before the feature set changed
-        self.assertEqual(self.smart_rows(), ["Continue playing", "Never played",
-                                             "Runs great on Linux"])
+        self.assertEqual(self.smart_rows(), ["Runs great on Linux"])   # Ready answers the others
+        self.assertIsNotNone(self.win.home.every.tile('smart:continue'))
+        self.assertIsNotNone(self.win.home.every.tile('smart:never'))
         note = self.win.home.head.note
         self.assertFalse(note.isHidden())
         self.assertIn("learns about your games", note.text())
@@ -108,9 +109,12 @@ class SmartShelves(unittest.TestCase):
         self.assertTrue(note.isHidden())
         self.assertEqual(self.win._smart_note(games()), '')
 
+    @linux_features
     def test_three_games_minimum(self):
+        self.win.apply_filter()
+        self.assertEqual(self.smart_rows(), ["Runs great on Linux"])
         self.load(games()[:2] + games()[3:])
-        self.assertEqual(self.smart_rows(), ["Never played"])
+        self.assertEqual(self.smart_rows(), [])
 
     @linux_features
     def test_no_linux_shelf_on_windows(self):
@@ -120,21 +124,22 @@ class SmartShelves(unittest.TestCase):
         features.FEATURES = features.WINDOWS
         try:
             self.win.apply_filter()
-            self.assertEqual(self.smart_rows(), ["Continue playing", "Never played"])
+            self.assertEqual(self.smart_rows(), [])
             self.win._feed_filter()
             self.assertNotIn('protondb', self.win.facet_panel._groups)
         finally:
             features.FEATURES = saved
 
+    @linux_features
     def test_hide_and_bring_back(self):
         w = self.win
-        w._hide_smart('smart:continue')
-        self.assertEqual(self.smart_rows()[:1], ["Never played"])
+        w._hide_smart('smart:linux')
+        self.assertEqual(self.smart_rows(), [])
         head = w.home.head
         self.assertEqual(head.btn_hidden.text(), "1 hidden")
         self.assertFalse(head.btn_hidden.isHidden())
-        w._unhide_smart('smart:continue')
-        self.assertEqual(self.smart_rows()[:2], ["Continue playing", "Never played"])
+        w._unhide_smart('smart:linux')
+        self.assertEqual(self.smart_rows(), ["Runs great on Linux"])
         self.assertTrue(head.btn_hidden.isHidden())
 
     def test_save_as_collection(self):
@@ -148,9 +153,7 @@ class SmartShelves(unittest.TestCase):
 
     def test_see_all_opens_the_page_and_the_filter_still_works(self):
         w = self.win
-        row = w.home.row_for('smart:never')
-        self.assertEqual(row.title, "Never played")
-        row.see_all.emit()                          # w-98: the category's own page
+        w.home.every.tile('smart:never').click()    # w-98: the category's own page
         self.assertIs(w.views.currentWidget(), w.catpage)
         self.assertEqual(w.catpage.cat.key, 'smart:never')
         self.assertEqual(w._facets, {})

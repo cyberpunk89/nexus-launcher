@@ -46,7 +46,7 @@ ERA = 'era:'
 ERA_FIRST = smart.DECADE_FIRST             # everything older is one category, `era:old`
 STUDIO_KINDS = ('developer', 'publisher')
 STUDIO_DEFAULT = 'dev'       # the studios group lists developers unless told 'pub'
-STUDIO_MIN = 2               # games a studio needs for the hub and a page
+STUDIO_MIN = 2               # games a studio needs for a tile and a page
 STORE_KEYS = tuple(k for k, _t in smart.STORES)
 # The groups, in the order every place shows them.
 GROUPS = (('for_you', "For you"), ('yours', "Yours"), ('eras', "Decades"),
@@ -56,14 +56,13 @@ GROUPS = (('for_you', "For you"), ('yours', "Yours"), ('eras', "Decades"),
 SORTS = ('played', 'name', 'most', 'added', 'size', 'release', 'score', 'length')
 VIEWS = ('rows', 'grid', 'list')
 ROW_CAP = 20                 # tiles in one row of a page's Rows view (and of Browse)
-# Browse shows at most this many rows of a group (the rest: the hub).
+# Browse shows at most this many rows of a group (the rest: All categories).
 CAPS = {'for_you': 6, 'genres': 6, 'studios': 6}
 # For you rules the Library's first view already answers (its This week and
 # Not played yet sections), so they are not offered next to it.
 READY_REPEATS = ('smart:continue', 'smart:never')
+TAB_CAPS = {**CAPS, 'for_you': 4}
 SHORTCUTS = 8                # cards under the first view (shortcuts())
-# The All categories hub's place key: never a category (is_key is False).
-HUB = 'all'
 PIN_MAX = 6                  # pinned categories (tabs in the Library)
 
 # Glyphs (nexus/icons.py names): the smart rules and stores from ICONS, the
@@ -115,7 +114,7 @@ class Group:
     key: str
     title: str
     cats: tuple = ()
-    more: int = 0             # Browse: rows past the group's cap (in the hub)
+    more: int = 0             # Browse: rows past the group's cap (in All categories)
 
 
 @dataclass(frozen=True)
@@ -166,11 +165,6 @@ def kind_of(key) -> str | None:
 
 def is_key(key) -> bool:
     return kind_of(key) is not None
-
-
-def is_page_key(key) -> bool:
-    """A place the Library can show: a category, or the hub."""
-    return key == HUB or is_key(key)
 
 
 def collection_name(key) -> str | None:
@@ -481,20 +475,6 @@ def categories(games, facts, prefs: PrefsView, linux: bool = False, friends=None
     return out
 
 
-def any_category(games, facts, prefs: PrefsView, linux: bool = False, friends=None,
-                 now: datetime | None = None, studios: str = STUDIO_DEFAULT) -> bool:
-    """Whether categories() would list anything: stops at the first category
-    (the hub asks this to decide if it opens; building every group for it
-    cost as much as the page itself)."""
-    now = now or datetime.now()
-    index: dict = {}
-    for _gkey, keys in _keys(games, facts, prefs, linux, studios):
-        for k in keys:
-            if category(k, games, facts, prefs, linux, friends, now, index=index) is not None:
-                return True
-    return False
-
-
 _MIN_KINDS = ('smart', 'genre') + STUDIO_KINDS
 
 
@@ -514,7 +494,7 @@ def browse(groups, hidden=(), caps=None, rows: bool = False) -> list[Group]:
     """What Browse shows of `groups` (categories()): none of the `hidden`
     keys, a smart rule, genre or studio only with smart.MIN_GAMES games, at most
     `caps[group]` rows (CAPS by default; `more` counts the rest), empty
-    groups left out. The groups given are not changed: the hub shows them
+    groups left out. The groups given are not changed: All categories shows them
     all. `rows`: every category gets a row of its own (Theatre), so a decade
     needs smart.MIN_GAMES too; on a card one game is enough."""
     caps = CAPS if caps is None else caps
@@ -531,6 +511,14 @@ def browse(groups, hidden=(), caps=None, rows: bool = False) -> list[Group]:
         if cats:
             out.append(Group(g.key, g.title, tuple(cats), more))
     return out
+
+
+def tab_rows(groups, hidden=()) -> list[Group]:
+    """browse() for the Library's Categories tab (w-270): fewer For you
+    rows, none that Ready answers, and no stores (a store is a value of the
+    filter). The tab lists every category under them, these too."""
+    return browse([g for g in groups if g.key != 'stores'],
+                  {*(hidden or ()), *READY_REPEATS}, TAB_CAPS)
 
 
 def lookup(groups, key) -> Category | None:

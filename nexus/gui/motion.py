@@ -11,7 +11,7 @@ from contextlib import contextmanager
 
 from PyQt6 import sip
 from PyQt6.QtCore import (QEasingCurve, QEvent, QPoint, QPropertyAnimation, QRect, QRectF,
-    QSequentialAnimationGroup, Qt, QTimer, pyqtProperty)
+    QSequentialAnimationGroup, Qt, QTimer, QVariantAnimation, pyqtProperty)
 from PyQt6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPixmap, QRegion
 from PyQt6.QtWidgets import QWidget
 
@@ -217,6 +217,40 @@ class _Cover(QWidget):
         p = QPainter(self)
         p.setOpacity(max(0.0, min(1.0, 1.0 - self._t)))
         p.drawPixmap(self.rect(), self._pix)
+
+
+class Glide(QVariantAnimation):
+    """Scroll a scroll area to a place slowly: `Glide(area).to(y)`. From far
+    away only the last screen glides (nobody watches 3,000 games pass), a
+    turn of the wheel takes over, and with motion off it is just there."""
+
+    def __init__(self, area, ms: int = MS['shelf']):
+        super().__init__(area)
+        self._area, self._ms = area, ms
+        self.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self.valueChanged.connect(lambda v: area.verticalScrollBar().setValue(int(v)))
+        area.viewport().installEventFilter(self)
+
+    def eventFilter(self, _obj, ev):
+        if ev.type() == QEvent.Type.Wheel:
+            self.stop()
+        return False
+
+    def to(self, value: int):
+        bar = self._area.verticalScrollBar()
+        value = max(bar.minimum(), min(value, bar.maximum()))
+        self.stop()
+        ms, far = anim_ms(self._ms), self._area.viewport().height()
+        if ms and self._area.isVisible():
+            start = max(value - far, min(value + far, bar.value()))
+            bar.setValue(start)
+            if start != value:
+                self.setDuration(ms)
+                self.setStartValue(start)
+                self.setEndValue(value)
+                self.start()
+                return
+        bar.setValue(value)
 
 
 def settle_in(host, ms: int = MS['page'], shift=(0, 8), lag: int = 0):

@@ -440,16 +440,21 @@ class Browse(unittest.TestCase):
         self.assertEqual([g.key for g in out], ['yours'])
         self.assertEqual(C.browse([]), [])
 
-    def test_hub_key_is_not_a_category(self):
-        self.assertEqual(C.HUB, 'all')
-        self.assertFalse(C.is_key(C.HUB))
-        self.assertIsNone(C.from_chip(C.HUB))
-        self.assertIsNone(C.category(C.HUB, [], {}, prefs()))
-        self.assertTrue(C.is_page_key(C.HUB))
-        for k in ('fav', 'genre:RPG', 'src:steam', 'user:ab12'):
-            self.assertTrue(C.is_page_key(k), k)
-        for k in ('friends:1', 'bogus', None, ''):
-            self.assertFalse(C.is_page_key(k), k)
+    def test_tab_rows(self):
+        """w-270: the Categories tab's rows: four For you at most, none that
+        Ready's own sections answer, no stores; Theatre's browse() keeps
+        its own."""
+        out = C.tab_rows(self.full(), hidden={'fav'})
+        by = {g.key: [c.key for c in g.cats] for g in out}
+        self.assertEqual(len(by['for_you']), 4)
+        self.assertFalse(set(by['for_you']) & set(C.READY_REPEATS))
+        self.assertNotIn('stores', by)
+        self.assertNotIn('fav', by.get('yours', []))
+        self.assertIn('stores', [g.key for g in C.browse(self.full())])
+
+    def test_old_hub_key_is_not_a_category(self):
+        for k in ('all', 'friends:1', 'bogus', None, ''):
+            self.assertFalse(C.is_key(k), k)
         for gkey, _t in C.GROUPS:
             self.assertTrue(C.GROUP_GLYPH[gkey])
         self.assertEqual(C.Group('x', 'X').more, 0)
@@ -468,7 +473,7 @@ class Pins(unittest.TestCase):
                                'user:ab12'])
         for bad in (None, 'fav', {'fav': 1}, 7):
             self.assertEqual(C.clean_pins(bad), [], bad)
-        self.assertEqual(C.clean_pins(('fav', C.HUB)), ['fav'])      # the hub isn't one
+        self.assertEqual(C.clean_pins(('fav', 'all')), ['fav'])      # w-99's hub isn't one
 
     def test_toggle_adds_removes_and_refuses_seventh(self):
         pins = C.toggle_pin([], 'fav')
@@ -744,18 +749,7 @@ class StudioCounts(unittest.TestCase):
         self.assertNotIn('dev:', got)
 
 
-class AnyCategory(unittest.TestCase):
-    def test_matches_categories(self):
-        games, facts = studio_library()
-        for pool in (games, games[:1], []):
-            want = bool(C.categories(pool, facts, prefs()))
-            self.assertEqual(C.any_category(pool, facts, prefs()), want, len(pool))
-
-    def test_empty_shelf_counts(self):
-        shelf = {'id': 'user:1', 'title': 'Mine', 'removed': False}
-        p = prefs(shelves=(shelf,))
-        self.assertEqual(C.any_category([], {}, p), bool(C.categories([], {}, p)))
-
+class StudioIndex(unittest.TestCase):
     def test_studio_pass_matches_scan(self):
         # categories() builds the studio index once; each studio page must
         # equal what category() finds on its own

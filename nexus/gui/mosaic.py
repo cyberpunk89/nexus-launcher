@@ -20,7 +20,7 @@ SORT_NAMES = categories.SORT_MENU          # one list for every sort menu (w-265
 COVER_MAX = 6
 WALL_COVERS = 12               # the wall header cycles this many covers
 # The palette role a category tints its mosaic, glyph and tile with when it
-# has no colour of its own (w-113: More like this, the hub).
+# has no colour of its own (w-113: More like this, All categories).
 KIND_TINT = {'genre': 'col_sky', 'smart': 'accent', 'shelf': 'col_teal',
              'collection': 'col_gold', 'fav': 'col_gold', 'store': 'subtext',
              'era': 'accent', 'developer': 'col_gold', 'publisher': 'col_gold'}
@@ -28,8 +28,8 @@ NO_MENU = ('fav', 'store', 'era')          # nothing to do with them but look
 CONTINUE_CHARS = 24            # "Continue <name>": the name is cut after this many
 NO_GAMES = "No games here right now."
 HOME_TILE = 150                # a row's tiles: as on the Shelves view (HomeView.SHELF_TILE)
-# The pinned-tab strip's own tabs (never a category key; categories.HUB is
-# the desktop's All categories): Browse, and Theatre's All games.
+# The tab strip's own tabs (never a category key): Categories, and Ready
+# (Theatre: Browse, and All games).
 BROWSE_TAB, GAMES_TAB = 'browse', 'games'
 
 
@@ -909,9 +909,9 @@ class CoverWallHeader(_CachedLayer, _HeaderActions, _Mosaic):
 
 
 class MosaicTile(QPushButton, _Mosaic):
-    """A category as a tile (More like this, the All categories hub): the
+    """A category as a tile (More like this, All categories): the
     glyph, title and count over its mosaic. Focusable; a click or Enter
-    opens it (`opened`). set_category re-points it (the hub keeps its
+    opens it (`opened`). set_category re-points it (All categories keeps its
     tiles across a refresh)."""
     opened = pyqtSignal(str)
 
@@ -1004,7 +1004,7 @@ class MosaicTile(QPushButton, _Mosaic):
 
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
-        self._fit()                            # the hub sizes its tiles to the columns
+        self._fit()                            # All categories sizes its tiles to the columns
 
     def paintEvent(self, _ev):
         pt = QPainter(self)

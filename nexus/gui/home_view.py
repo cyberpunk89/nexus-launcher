@@ -14,10 +14,10 @@ class HomeView(QScrollArea, _TileSignals):
 
     mode='home'    — the Home page: the dashboard widgets (the Stage,
                      shelves and cards).
-    mode='shelves' — the Library's Browse view (w-99): a head (jump chips,
-                     All categories, N hidden, New shelf), the Installing
-                     row, then the category groups of nexus/categories.py,
-                     each under a kicker, one row per category."""
+    mode='shelves' — the Library's Categories tab (w-99, w-270): the
+                     Installing row, the category groups of
+                     nexus/categories.py, each under a kicker with one row
+                     per category, then every category as tiles."""
     clicked = pyqtSignal(dict, object)
     play = pyqtSignal(dict)
     menu = pyqtSignal(dict, QPoint)
@@ -29,7 +29,6 @@ class HomeView(QScrollArea, _TileSignals):
     shelf_menu = pyqtSignal(str, QPoint)   # a row's ⋮ (key, where)
     hidden_menu = pyqtSignal(QPoint)       # Browse's "N hidden"
     new_shelf = pyqtSignal()               # Browse's "New shelf"
-    open_hub = pyqtSignal(str)             # All categories ('') / All genres (a group key)
 
     SHELF_TILE = 150
     WIDE_TILE = 300
@@ -60,13 +59,18 @@ class HomeView(QScrollArea, _TileSignals):
         self._strips: dict[str, CategoryStrip] = {}       # Browse: group key -> its cards (w-115)
         self._order: list[QWidget] = []                   # Browse: group_lay's widgets
         self.head = None
+        self.every: CategoryTiles | None = None           # Browse: all of them, under the rows
+        self._glide = Glide(self)
         if mode == 'shelves':
+            self.every = CategoryTiles()
+            self.every.open_key.connect(self.show_filter)
+            self.extra.addWidget(self.every)
+            self.every.hide()
             # Into the layout before it is shown (a parentless shown widget
             # is a window).
             self.head = BrowseHead()
             self.head.hide()
             self.head.jump.connect(self.jump_to)
-            self.head.hub.connect(lambda: self.open_hub.emit(''))
             self.head.hidden_menu.connect(self.hidden_menu)
             self.head.new_shelf.connect(self.new_shelf)
             self.lay.insertWidget(0, self.head)
@@ -91,15 +95,20 @@ class HomeView(QScrollArea, _TileSignals):
             self.rows.addWidget(EmptyState(
                 G['library'], *empty_state_text(empty_text, repacks_on(self))))
 
-    def set_groups(self, groups, note: str = '', hidden: int = 0, can_add: bool = False):
+    def set_groups(self, groups, note: str = '', hidden: int = 0, can_add: bool = False,
+                   every=()):
         """Browse's groups (categories.browse()): a kicker each, then one row
         per category ({see all, ⋮}, at most categories.ROW_CAP tiles, the
         count says all). A row that's still there with games is kept and
         re-pointed (its tiles too); one with no game is made fresh, saying
         so (a shelf of yours). The same rows in the same order touch no
-        layout. `note`, `hidden` and `can_add` are for the head."""
+        layout. `note`, `hidden` and `can_add` are for the head; `every` is
+        all the groups there are (categories()), for the tiles at the end."""
         if self.head is None:
             return
+        self.every.set_groups(every)
+        self.every.setVisible(bool(every))
+        total = {g.key: len(g.cats) for g in every}
         self.head.set_state([(g.key, g.title) for g in groups], note, hidden, can_add)
         self.head.setVisible(bool(note))           # only the facts note shows (w-117)
         old_rows, self._group_rows = self._group_rows, {}
@@ -110,10 +119,10 @@ class HomeView(QScrollArea, _TileSignals):
             k = old_kick.pop(g.key, None)
             if k is None:
                 k = BrowseKicker(g.key, g.title)
-                k.hub.connect(self.open_hub)
+                k.hub.connect(self.show_all)
                 k.new_shelf.connect(self.new_shelf)
             k.set_can_add(can_add)
-            k.set_count(len(g.cats) + g.more, len(g.cats))
+            k.set_count(total.get(g.key, len(g.cats) + g.more), len(g.cats))
             self._kickers[g.key] = k
             order.append(k)
             if g.key in STRIP_GROUPS:                  # cards, not rows (w-115)
@@ -275,6 +284,17 @@ class HomeView(QScrollArea, _TileSignals):
             if target is not None:
                 focus_and_reveal(target)
 
+    def show_all(self, gkey: str):
+        """All genres: its tiles at the end of the page, the focus on the
+        first."""
+        tiles = self.every.tiles_in(gkey)
+        if not tiles:
+            return
+        self.widget().layout().activate()
+        y = self.every.section(gkey).mapTo(self.widget(), QPoint(0, 0)).y()
+        tiles[0].setFocus(Qt.FocusReason.TabFocusReason)
+        self._glide.to(y - SP['2'])
+
     def make_shelf(self, title, games, kind='cover', link=None, smart: str | None = None,
                    tip: str = '', look: tuple | None = None) -> 'ShelfRow':
         """A ShelfRow whose tiles are wired to this view (for the dashboard).
@@ -351,8 +371,10 @@ class HomeView(QScrollArea, _TileSignals):
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
+from .cathub import CategoryTiles  # noqa: E402
 from .friends import FRIENDS  # noqa: E402
 from .input import focus_and_reveal  # noqa: E402
+from .motion import Glide  # noqa: E402
 from .shelves import (BrowseHead, BrowseKicker, CategoryStrip, GROUP_ROLE, ShelfRow,  # noqa: E402
     STRIP_GROUPS)
 from .tiles import GameTile, SpineCard  # noqa: E402

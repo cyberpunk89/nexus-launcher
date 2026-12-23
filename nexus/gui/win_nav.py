@@ -77,7 +77,7 @@ class NavigationMixin:
         time), the Library's categories, and what Deals and News have loaded
         while their tabs show."""
         out = setting_entries(self._palette_settings(), self._open_settings)
-        out += category_entries(self._palette_groups(), self.open_category)
+        out += category_entries(self._all_groups(), self.open_category)
         if self._tab_on(self.DEALS):
             out += deal_entries(self.dealspage._data().get('wishlist') or [], self._palette_wish)
         if self._tab_on(self.NEWS):
@@ -231,8 +231,7 @@ class NavigationMixin:
             focus_and_reveal(t)
 
     # History holds places: a page id, or (LIBRARY, 'cat', key) for a
-    # category page in the Library (w-98) or the All categories hub (key
-    # categories.HUB, w-99).
+    # category page in the Library (w-98).
     def _place(self):
         cur = self.current()
         key = getattr(self, '_cat_key', None)
@@ -247,7 +246,7 @@ class NavigationMixin:
 
     def _place_ok(self, place) -> bool:
         if isinstance(place, tuple):
-            return not self._theatre and categories.is_page_key(place[2])
+            return not self._theatre and categories.is_key(place[2])
         return place in self.pages and self._page_shown(place)
 
     def _go_place(self, place):

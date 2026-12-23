@@ -2019,7 +2019,7 @@ class Caching(unittest.TestCase):
         view.tile_for('g1510').setFocus()
         self.assertEqual([press(up) for _ in range(3)], ['g1500', 'g40', 'g3'])
         # Without the glide: the heading is at the top, and the index hears of it.
-        with mock.patch('nexus.gui.library.anim_ms', lambda ms: 0):
+        with mock.patch('nexus.gui.motion.anim_ms', lambda ms, kind='move': 0):
             view.go_section(3)
         grid = view.flow_host
         head = grid.flow(grid.width()).heads[3][1]

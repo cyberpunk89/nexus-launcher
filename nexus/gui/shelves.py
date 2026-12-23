@@ -433,8 +433,9 @@ STRIP_GROUPS = {'eras': 'poster', 'genres': 'poster', 'studios': 'wordmark'}
 
 class BrowseKicker(QWidget):
     """A group's kicker on Browse (w-115): an icon disc in the group's
-    colour, the title, a one-line reason, and "All N ›" (the hub, at that
-    group) on For you when it has more than it shows, Genres and Studios."""
+    colour, the title (why it is there in its tooltip) and "All N ›" (all
+    its categories) on For you when it has more than it shows, Genres and
+    Studios."""
     hub = pyqtSignal(str)
     new_shelf = pyqtSignal()                 # Yours' New shelf (w-117)
 
@@ -457,22 +458,16 @@ class BrowseKicker(QWidget):
                                 P['subtext'])
         dl.addWidget(self.glyph, 0, Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(self.disc, 0, Qt.AlignmentFlag.AlignVCenter)
-        col = QVBoxLayout()
-        col.setContentsMargins(0, 0, 0, 0)
-        col.setSpacing(0)
         self.text = label(title, "KickerTitle")
-        col.addWidget(self.text)
-        self.reason = label(GROUP_REASON.get(gkey, ''), "Muted")
-        col.addWidget(self.reason)
-        lay.addLayout(col)
-        self.reason.setVisible(bool(self.reason.text()))   # in a layout first: no window
+        self.text.setToolTip(GROUP_REASON.get(gkey, ''))
+        lay.addWidget(self.text)
         lay.addStretch(1)
         self.btn_all = None
         if gkey in self.LINKS:
             b = self.btn_all = QPushButton("")
             b.setObjectName("Ghost")
             b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setToolTip("Every one, in All categories")
+            b.setToolTip("Every one, as tiles")
             b.clicked.connect(lambda: self.hub.emit(self.gkey))
             lay.addWidget(b, 0, Qt.AlignmentFlag.AlignVCenter)
         self.btn_new = None
@@ -501,7 +496,7 @@ class BrowseKicker(QWidget):
 
     def set_count(self, total: int, shown: int):
         """"All N ›": shown on Genres and Studios, and on For you only when
-        the hub has rows Browse leaves out."""
+        there are more than its rows."""
         b = self.btn_all
         if b is None:
             return
@@ -515,10 +510,8 @@ class BrowseKicker(QWidget):
 
 class BrowseHead(QWidget):
     """The top of Browse: a jump chip per group (scrolls there), then on
-    the right All categories (the hub), "N hidden" (bring a row back) and
-    New shelf; under them a muted note while the facts index is filling."""
+    the right "N hidden" (bring a row back) and New shelf; under them a muted note while the facts index is filling."""
     jump = pyqtSignal(str)
-    hub = pyqtSignal()
     hidden_menu = pyqtSignal(QPoint)
     new_shelf = pyqtSignal()
 
@@ -537,18 +530,16 @@ class BrowseHead(QWidget):
         rl = QHBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(SP['1'])
-        self.btn_hub = self._ghost("All categories", G['grid'], "Every category, as tiles")
-        self.btn_hub.clicked.connect(self.hub)
         self.btn_hidden = self._ghost("", None, "Bring back a row you hid")
         self.btn_hidden.clicked.connect(lambda: self.hidden_menu.emit(
             self.btn_hidden.mapToGlobal(QPoint(0, self.btn_hidden.height()))))
         self.btn_new = self._ghost("New shelf", G['plus'], "Make your own shelf from rules")
         self.btn_new.clicked.connect(self.new_shelf)
-        for b in (self.btn_hub, self.btn_hidden, self.btn_new):
+        for b in (self.btn_hidden, self.btn_new):
             rl.addWidget(b)
         lay.addWidget(self.bar)
-        # w-117: the jump chips are gone and the bar's buttons moved (All
-        # categories is a tab, N hidden and New shelf are in the Library's
+        # w-117: the jump chips are gone and the bar's buttons moved (N
+        # hidden and New shelf are in the Library's
         # ⋮ menu, New shelf also on the Yours kicker). The bar stays hidden:
         # its buttons keep the state those read.
         self.bar.hide()
@@ -594,7 +585,6 @@ class BrowseHead(QWidget):
             for b in old.values():
                 b.hide()
                 b.deleteLater()
-        self.btn_hub.setVisible(bool(groups))
         self.btn_hidden.setText(f"{hidden} hidden")
         self.btn_hidden.setVisible(hidden > 0)
         self.btn_new.setVisible(can_add)

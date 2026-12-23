@@ -31,7 +31,6 @@ class CategoriesMixin:
         `sort` is the page's sort until one is chosen for it."""
         if self._theatre or not self._can_open(key):
             return False
-        hub = key == categories.HUB
         before = self._place()
         if self.current() != self.LIBRARY:
             self.go(self.LIBRARY, _history=_history)
@@ -44,7 +43,7 @@ class CategoriesMixin:
         self.filter_pop.close_popover(restore=False)
         self._lib_bar.hide()
         self.letters.hide()
-        self.views.setCurrentWidget(self.cathub if hub else self.catpage)
+        self.views.setCurrentWidget(self.catpage)
         self._refresh_category(sort)
         self._sync_cat_tabs()
         if self.input.mode in ('keyboard', 'pad'):
@@ -65,24 +64,9 @@ class CategoriesMixin:
         if place is not None:
             place.put_back()
 
-    def _hub_open(self) -> bool:
-        """All categories is the Library's view now."""
-        return getattr(self, '_cat_key', None) == categories.HUB
-
-    def _open_hub(self, group: str = ''):
-        """Browse's All categories, or a kicker's All genres (`group`: the
-        hub scrolls there)."""
-        if self.open_category(categories.HUB) and group:
-            self.cathub.jump_to(group)
-
     def _can_open(self, key) -> bool:
         """A page opens on a category with games, a shelf of yours (even
-        empty), or a Nexus genre before the facts index has any game. The
-        hub opens when there is a category to show."""
-        if key == categories.HUB:
-            return categories.any_category(self._category_pool(), self._smart_facts(),
-                                           self._prefs_view(), has('proton'),
-                                           FRIENDS.public_ids())
+        empty), or a Nexus genre before the facts index has any game."""
         if not categories.is_key(key):
             return False
         if self._category_for(key, keep_empty=False) is not None:
@@ -116,8 +100,7 @@ class CategoriesMixin:
         return cached[1]
 
     def _focus_category(self):
-        """Keys or pad: the page's first tile (the hub's: the one opened
-        last, or its jump's group), once laid out, unless something opened
+        """Keys or pad: the page's first tile, once laid out, unless something opened
         over it meanwhile (a palette, a modal, a sheet)."""
         if self._category_open() and self.current() == self.LIBRARY \
                 and self.nav_scope() is self and not self.palette.isVisible():
@@ -132,16 +115,7 @@ class CategoriesMixin:
 
     def _refresh_category(self, sort: str | None = None):
         """Fill the page from the library as it is now; a category that is
-        gone (its collection deleted, its shelf removed) closes it. The hub
-        shows every category of the pool, hidden rows too."""
-        if self._hub_open():
-            groups = self._hub_groups()
-            if not groups:
-                self.close_category(_history=False)
-                return
-            self.cathub.set_groups(groups)
-            self._shown_games = []          # no game tiles here: Ctrl+D, ranges, Surprise
-            return
+        gone (its collection deleted, its shelf removed) closes it."""
         cat = self._category_for(self._cat_key)
         if cat is None:
             self.close_category(_history=False)
@@ -157,7 +131,7 @@ class CategoriesMixin:
             self._after_category_fill(cat)
             return
         friends = FRIENDS.public_ids()
-        groups = categories.categories(pool, facts, self._prefs_view(), linux, friends)
+        groups = self._all_groups()
         cuts = categories.cuts(cat, facts, linux)
         cut_games = {c.key: smart.games_for(c.key, list(cat.games), facts, linux=linux)
                      for c in cuts}
@@ -197,7 +171,7 @@ class CategoriesMixin:
             return
         self.prefs.category_pins = pins
         self.prefs.save()
-        if self._category_open() and not self._hub_open():
+        if self._category_open():
             self.catpage.set_pin_state(self._pin_state(self._cat_key))
         self._sync_cat_tabs()
         theatre = getattr(self, 'theatre', None)
@@ -206,13 +180,12 @@ class CategoriesMixin:
 
     def _sync_cat_tabs(self):
         """The strip: Ready · Categories │ the pins (w-269); its current tab
-        is the place the Library shows (none on a page that isn't pinned,
-        Categories in the hub)."""
+        is the place the Library shows (none on a page that isn't pinned)."""
         cats = self._pinned_cats() if self.prefs.category_pins else []
-        if self._category_open() and not self._hub_open():
+        if self._category_open():
             key = self._cat_key
         else:
-            key = BROWSE_TAB if self._view == 'home' or self._hub_open() else GAMES_TAB
+            key = BROWSE_TAB if self._view == 'home' else GAMES_TAB
         tabs = [(GAMES_TAB, "Ready"), (BROWSE_TAB, "Categories")] \
             + [(c.key, c.title) for c in cats]
         self.cat_tabs.set_tabs(tabs, key, divider_after=BROWSE_TAB)
@@ -295,7 +268,7 @@ class CategoriesMixin:
     # ---- Ready's foot: a few categories as cards (w-269) ----
     def _sync_ready_foot(self, on: bool):
         """Shown under the whole of Ready, not under a search or a filter."""
-        groups = self._palette_groups() if on else []
+        groups = self._all_groups() if on else []
         cats = categories.shortcuts(groups, self.prefs.category_pins, self.prefs.smart_hidden)
         if cats:
             self.ready_foot.set_cats(cats, sum(len(g.cats) for g in groups))
@@ -373,7 +346,7 @@ class CategoriesMixin:
     def _category_shown(self):
         """A cut, sort or view changed on the page: what Ctrl+D and a
         Shift-click range go by."""
-        if self._category_open() and not self._hub_open():
+        if self._category_open():
             self._shown_games = self.catpage.shown_games()
 
     def _open_shelf_key(self, key: str):
@@ -402,7 +375,7 @@ class CategoriesMixin:
 
     def _category_menu(self, key: str, pos: QPoint):
         """The page's ⋮: a collection's own sheet; a smart, genre or user
-        shelf's actions; a studio's Hide from Browse (w-114). (Favourites
+        shelf's actions; a studio's Hide from Categories (w-114). (Favourites
         and stores have none.)"""
         kind = categories.kind_of(key)
         if kind in categories.STUDIO_KINDS:
@@ -429,23 +402,22 @@ class CategoriesMixin:
         return [g for g in self._games if not g.get('hidden') and not g.get('dup_of')
                 and in_own(g)]
 
-    def _hub_groups(self) -> list:
-        """Every category of the pool, grouped (the hub; uncapped, hidden
-        rows included)."""
-        return categories.categories(self._category_pool(), self._smart_facts(),
-                                     self._prefs_view(), has('proton'), FRIENDS.public_ids())
-
-    def _palette_groups(self) -> list:
-        """The hub's groups for Ctrl+K (w-189), kept until the library list,
-        the facts file, the collections (names, looks or who's in them), the
-        shelves, the friends or the Installed / Everything switch change:
-        at 3,000 games they take ~100 ms."""
+    def _all_groups(self) -> list:
+        """Every category of the pool, grouped, uncapped, hidden rows
+        included: for the Categories tab, Ready's foot and Ctrl+K (w-189).
+        Kept until the library list, the facts file, the favourites, the
+        collections (names, looks or who's in them), the shelves, the
+        friends or the Installed / Everything switch change: at 3,000 games
+        they take ~100 ms."""
         sig = (self._facts_stamp, self._prefs_view(), self.prefs.show_owned,
                self.prefs.owned_view, getattr(self, '_collections_stamp', 0),
+               frozenset(self.prefs.favorites), frozenset(self.prefs.hidden),
                self._friend_ids())
-        memo = getattr(self, '_palette_memo', None)
+        memo = getattr(self, '_groups_memo', None)
         if memo is None or memo[0] is not self._games or memo[1] != sig:
-            memo = self._palette_memo = (self._games, sig, self._hub_groups())
+            memo = self._groups_memo = (self._games, sig, categories.categories(
+                self._category_pool(), self._smart_facts(), self._prefs_view(),
+                has('proton'), FRIENDS.public_ids()))
         return memo[2]
 
     @staticmethod
@@ -495,15 +467,14 @@ class CategoriesMixin:
         return "More appear as Nexus learns about your games" + (
             f" · {have} of {len(could)}" if could else '')
 
-    def _browse_groups(self, games) -> tuple[list, str, int, bool]:
+    def _browse_groups(self, games) -> tuple[list, str, int, bool, list]:
         """What HomeView.set_groups needs for Browse: the groups of
         nexus/categories.py over the games it shows, capped and without the
-        rows you hid (categories.browse), the head's note, how many are
-        hidden, and New shelf."""
-        groups = categories.categories(games, self._smart_facts(), self._prefs_view(),
-                                       has('proton'), FRIENDS.public_ids())
-        return (categories.browse(groups, self.prefs.smart_hidden), self._smart_note(games),
-                len(self._hidden_keys()), True)
+        rows you hid (categories.tab_rows), the head's note, how many are
+        hidden, New shelf, and every group whole."""
+        groups = self._all_groups()
+        return (categories.tab_rows(groups, self.prefs.smart_hidden), self._smart_note(games),
+                len(self._hidden_keys()), True, groups)
 
     def _hidden_keys(self) -> list[str]:
         """What Browse's "N hidden" brings back: hidden rows that can still
@@ -669,8 +640,8 @@ class CategoriesMixin:
         return items
 
     def _studio_actions(self, key: str) -> list[tuple]:
-        """A studio page's ⋮ (w-114): only Hide from Browse."""
-        return [("Hide from Browse", G['eye_off'], lambda: self._hide_smart(key))]
+        """A studio page's ⋮ (w-114): only Hide from Categories."""
+        return [("Hide from Categories", G['eye_off'], lambda: self._hide_smart(key))]
 
     def _choose(self, name: str, items: list[tuple], sub: str, pos: QPoint):
         """Items as the desktop menu, or the ActionSheet when a pad is driving."""

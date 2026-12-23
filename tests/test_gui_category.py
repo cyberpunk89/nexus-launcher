@@ -1002,8 +1002,7 @@ class _Window(unittest.TestCase):
 class Routing(_Window):
     def test_see_all_opens_page_for_each_kind(self):
         w = self.win
-        rows = {r.title: r for r in w.home.findChildren(nx.ShelfRow) if not r.isHidden()}
-        rows["Steam"].see_all.emit()                       # a store row
+        w.home.every.tile('src:steam').click()              # a store: a tile, no row
         self.assertTrue(self.on_page('src:steam'))
         self.assertEqual(len(self.slugs()), 12)
         self.assertTrue(w._lib_bar.isHidden())
@@ -1012,16 +1011,17 @@ class Routing(_Window):
         self.assertFalse(w._category_open())
         self.assertIs(w.views.currentWidget(), w.home)
         self.assertFalse(w._lib_bar.isHidden())
-        # A smart row's See all, and its title.
-        row = w.home.row_for('smart:continue')
-        self.assertEqual(row.title, "Continue playing")
+        self.assertIsNone(w.home.row_for('smart:continue'))   # Ready answers it
+        # A row's See all, and its title.
+        row = w.home.row_for('col:Couch')
+        self.assertEqual(row.title, "Couch")
         row.see_all.emit()
-        self.assertTrue(self.on_page('smart:continue'))
+        self.assertTrue(self.on_page('col:Couch'))
         w.close_category()
         from PyQt6.QtTest import QTest
         from PyQt6.QtCore import Qt
         QTest.mouseClick(row.name_label, Qt.MouseButton.LeftButton)
-        self.assertTrue(self.on_page('smart:continue'))
+        self.assertTrue(self.on_page('col:Couch'))
         # Favourites, a collection, a shelf you built, a genre.
         for key, want in (('fav', ['s5']), ('col:Couch', ['r1', 's3']), ('genre:RPG', ['s1', 's2'])):
             self.assertTrue(w.open_category(key), key)
@@ -1126,22 +1126,22 @@ class History(_Window):
         w.activateWindow()
         bar = w.home.verticalScrollBar()
         self.assertGreater(bar.maximum(), 0)
-        bar.setValue(bar.maximum())
-        tile = self.browse_row("Steam").tiles[4]
+        bar.setValue(20)
+        tile = self.browse_row("Couch").tiles[1]
         tile.setFocus()
         self.pump()
-        self.browse_row("Steam").see_all.emit()
-        self.assertTrue(self.on_page('src:steam'))
+        self.browse_row("Couch").see_all.emit()
+        self.assertTrue(self.on_page('col:Couch'))
         self.pump()
         w.go_back()
         self.pump(6)
         self.assertFalse(w._category_open())
         self.assertIs(w.views.currentWidget(), w.home)
-        self.assertEqual(bar.value(), bar.maximum())
+        self.assertEqual(bar.value(), 20)
         from PyQt6.QtWidgets import QApplication
         self.assertIs(QApplication.focusWidget(), tile)
         w.go_forward()                                  # and forward again
-        self.assertTrue(self.on_page('src:steam'))
+        self.assertTrue(self.on_page('col:Couch'))
 
     def test_escape_closes_page(self):
         w = self.win
@@ -1270,9 +1270,9 @@ class _Rich(_Window):
         super().setUp()
         self.load()
 
-    def load(self, games=None, idx=None):
+    def load(self, games=None, idx=None, couch=('b3', 'n4')):
         w = self.win
-        w.prefs.collections = {'Couch': ['b3', 'n4']}
+        w.prefs.collections = {'Couch': list(couch)}
         w.prefs.favorites = {'b1', 'n2'}
         w._mirror_collections()
         gs, ix = rich_library()
@@ -1291,42 +1291,42 @@ class _Rich(_Window):
             out.append(('kicker', wdg.gkey) if isinstance(wdg, BrowseKicker) else wdg.key)
         return out
 
-    def on_hub(self) -> bool:
-        w = self.win
-        return w.views.currentWidget() is w.cathub and w._hub_open()
-
 
 @unittest.skipIf(nx is None, "PyQt6 not available")
 class Browse(_Rich):
     def test_groups_kickers_order(self):
         from nexus import categories, smart
+        from nexus.features import has
         w = self.win
         o = self.order()
         kick = [x[1] for x in o if isinstance(x, tuple)]
-        self.assertEqual(kick, ['for_you', 'yours', 'genres', 'stores'])
+        self.assertEqual(kick, ['for_you', 'yours', 'genres'])           # no stores
         i = {g: o.index(('kicker', g)) for g in kick}
         for_you = o[i['for_you'] + 1:i['yours']]
-        self.assertEqual(len(for_you), 6)                                 # capped
+        self.assertEqual(len(for_you), 4)                                 # capped
+        self.assertFalse(set(for_you) & set(categories.READY_REPEATS))
         self.assertEqual(for_you, [k for k in smart.rule_keys(True) if k in for_you])
         self.assertEqual(o[i['yours'] + 1:i['genres']], ['fav', 'col:Couch'])
         # Genres are one strip of posters (w-115), capped at 6.
-        self.assertEqual(o[i['genres'] + 1:i['stores']], ['strip:genres'])
+        self.assertEqual(o[i['genres'] + 1:], ['strip:genres'])
         posters = w.home.strip('genres').cards
         self.assertEqual(len(posters), 6)
         self.assertTrue(all(c.key.startswith('genre:') for c in posters))
         self.assertTrue(all(c.variant == 'poster' for c in posters))
         self.assertIsNone(w.home.strip('studios'))          # no studios group yet
-        self.assertEqual(o[i['stores'] + 1:], ['src:nexus', 'src:steam'])   # stores last
+        # Every category, the stores too, is a tile under the rows.
+        self.assertEqual(w.home.every.group_keys(), ['for_you', 'yours', 'genres', 'stores'])
+        total = len(w.home.every.tiles_in('for_you'))
+        self.assertEqual(total, len(smart.rule_keys(has('proton'))) - 1)
         head = w.home.head
         self.assertEqual([b.text() for b in head.chips().values()],
-                         ["For you", "Yours", "Genres", "Stores"])
+                         ["For you", "Yours", "Genres"])
         self.assertTrue(head.note.isHidden())                             # facts built
         self.assertIsNotNone(w.home.kicker('genres').btn_all)
-        self.assertIsNone(w.home.kicker('stores').btn_all)
+        self.assertEqual(w.home.kicker('for_you').btn_all.text(), f"All {total} ›")
         self.assertEqual(w.home.kicker('yours').text.text(), "Yours")
         # Installing sits above the groups; with a job it is the rows layout.
         self.assertEqual(w.home.lay.indexOf(head), 0)
-        self.assertEqual(categories.HUB, 'all')
 
     def test_reload_repoints_rows_and_tiles_by_key(self):
         w = self.win
@@ -1343,7 +1343,8 @@ class Browse(_Rich):
         now = {r.key: r for r in w.home.group_rows()}
         self.assertEqual({k: id(r) for k, r in now.items()}, {k: id(r) for k, r in rows.items()})
         self.assertEqual({id(t) for r in now.values() for t in r.tiles}, tiles)
-        self.assertIs(now['src:steam'].tiles[0].game, w.game(now['src:steam'].tiles[0].game['slug']))
+        tile = now['smart:unfinished'].tiles[0]
+        self.assertIs(tile.game, w.game(tile.game['slug']))
 
     def test_reload_keeps_scroll_place(self):
         w = self.win
@@ -1358,11 +1359,12 @@ class Browse(_Rich):
 
     def test_rows_capped_count_shows_total(self):
         from nexus import categories
-        row = self.win.home.row_for('src:steam')
+        self.load(couch=[f'b{i}' for i in range(40)])
+        row = self.win.home.row_for('col:Couch')
         self.assertEqual(len(row.tiles), categories.ROW_CAP)
         self.assertEqual(row.count_label.text(), "40")
-        # See all opens the store's page on Name, as the row once was.
-        row.see_all.emit()
+        # A store's tile opens its page on Name.
+        self.win.home.every.tile('src:steam').click()
         self.assertTrue(self.on_page('src:steam'))
         self.assertEqual(self.win.catpage.sort.currentData(), 'name')
         self.assertEqual(len(self.win.catpage.cat.games), 40)
@@ -1371,7 +1373,7 @@ class Browse(_Rich):
         from nexus import categories
         from nexus.gui.tiles import GameTile
         gs, idx = rich_library(n_steam=2990, n_nexus=10)
-        self.load(gs, idx)
+        self.load(gs, idx, couch=[f'b{i}' for i in range(2990)])
         w = self.win
         rows = w.home.group_rows()
         self.assertTrue(rows)
@@ -1379,19 +1381,17 @@ class Browse(_Rich):
             self.assertLessEqual(len(r.tiles), categories.ROW_CAP, r.key)
         live = [t for t in w.home.findChildren(GameTile) if not t.isHidden()]
         self.assertLessEqual(len(live), len(rows) * categories.ROW_CAP)
-        self.assertEqual(w.home.row_for('src:steam').count_label.text(), "2990")
+        self.assertEqual(w.home.row_for('col:Couch').count_label.text(), "2990")
 
-    def test_continue_wide_yours_looks(self):
+    def test_yours_looks(self):
         from nexus.gui.home_view import HomeView
         home = self.win.home
-        cont = home.row_for('smart:continue')
-        self.assertEqual(cont.kind, 'wide')
-        self.assertEqual(cont.tile_w, HomeView.WIDE_TILE)
-        self.assertEqual(home.row_for('smart:never').kind, 'cover')
+        self.assertEqual({(r.kind, r.tile_w) for r in home.group_rows()},
+                         {('cover', HomeView.SHELF_TILE)})
         fav = home.row_for('fav')
         self.assertEqual(fav.look[0], nx.G['star'])
         self.assertIn(fav.look[1], ('col_gold', 'accent'))
-        self.assertIsNone(home.row_for('src:steam').look)
+        self.assertIsNone(home.row_for('smart:short').look)
         # A collection with a look wears it; a recolour makes the row again.
         w = self.win
         w.prefs.collection_look['Couch'] = {'icon': 'heart', 'color': 'rose'}
@@ -1437,12 +1437,9 @@ class Browse(_Rich):
             self.assertIsNone(w.home.row_for(key), key)
         self.assertEqual(w.prefs.smart_hidden, ['fav', 'col:Couch', 'src:steam'])
         self.assertEqual(w.home.head.btn_hidden.text(), "3 hidden")
-        # Gone from Browse only: the hub and the page still have them.
-        w._open_hub()
-        self.assertTrue(self.on_hub())
+        # Gone from the rows only: the tiles and the page still have them.
         for key in ('fav', 'col:Couch', 'src:steam'):
-            self.assertIsNotNone(w.cathub.tile(key), key)
-        w.close_category()
+            self.assertIsNotNone(w.home.every.tile(key), key)
         w.input.mode = 'pad'
         w._smart_hidden_menu(QPoint())
         texts = [b.text() for b in w.sheet.findChildren(QPushButton)
@@ -1484,33 +1481,30 @@ class Browse(_Rich):
             features.FEATURES = features.ALL
             self.load([dict(g) for g in gs], idx)
             keys = [r.key for r in self.win.home.group_rows()]
-            self.assertIn('src:heroic', keys)
+            self.assertIn('smart:unfinished', keys)
+            self.assertIsNotNone(self.win.home.every.tile('smart:linux'))
+            self.assertIsNotNone(self.win.home.every.tile('src:heroic'))
             features.FEATURES = features.WINDOWS
             self.load([dict(g) for g in gs], idx)
             keys = [r.key for r in self.win.home.group_rows()]
             self.assertNotIn('smart:linux', keys)
-            self.assertNotIn('src:heroic', keys)
-            self.win._open_hub()
-            self.assertIsNone(self.win.cathub.tile('smart:linux'))
-            self.assertIsNone(self.win.cathub.tile('src:heroic'))
+            self.assertIsNone(self.win.home.every.tile('smart:linux'))
+            self.assertIsNone(self.win.home.every.tile('src:heroic'))
         finally:
             features.FEATURES = saved
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")
 class Spines(_Rich):
-    """w-115: a spine leads every Browse row but Continue playing; the
+    """w-115: a spine leads every row of the Categories tab; the
     kickers wear a disc and a reason; Genres (and Studios) are strips."""
 
-    def test_every_row_but_continue_has_a_spine(self):
+    def test_every_row_has_a_spine(self):
         from nexus import categories
         from nexus.gui.tiles import SpineCard
+        self.load(couch=[f'b{i}' for i in range(40)])
         home = self.win.home
         for r in home.group_rows():
-            if r.key == 'smart:continue':
-                self.assertIsNone(r.spine)
-                self.assertFalse(r.head.isHidden())          # its title stays
-                continue
             self.assertIsInstance(r.spine, SpineCard, r.key)
             self.assertTrue(r.head.isHidden(), r.key)
             self.assertIs(r.row.itemAt(0).widget(), r.spine)  # first in the row
@@ -1518,12 +1512,11 @@ class Spines(_Rich):
             self.assertEqual(r.spine.size().width(), r.tile_w)
             self.assertEqual(r.spine.title, r.title)
             self.assertLessEqual(len(r.spine.games), SpineCard.FAN)
-        steam = home.row_for('src:steam')
-        self.assertTrue(steam.spine.sub.startswith("40 games"), steam.spine.sub)
-        self.assertEqual(steam.spine.role, 'subtext')                     # Stores grey
-        self.assertEqual(home.row_for('smart:never').spine.role, 'col_mint')   # For you
+        big = home.row_for('col:Couch')
+        self.assertTrue(big.spine.sub.startswith("40 games"), big.spine.sub)
+        self.assertEqual(home.row_for('smart:short').spine.role, 'col_mint')   # For you
         self.assertIn(home.row_for('fav').spine.role, ('col_gold', 'accent'))
-        self.assertEqual(len(steam.tiles), categories.ROW_CAP)
+        self.assertEqual(len(big.tiles), categories.ROW_CAP)
 
     def test_spine_opens_the_page_and_its_menu(self):
         from PyQt6.QtCore import Qt
@@ -1533,29 +1526,29 @@ class Spines(_Rich):
         asked = []
         w.home.shelf_menu.connect(lambda k, _p: asked.append(k))
         w.input.mode = 'pad'                                  # the sheet, not a QMenu.exec
-        spine = w.home.row_for('src:steam').spine
+        spine = w.home.row_for('smart:short').spine
         spine.setFocus()
         from PyQt6.QtGui import QKeyEvent
         from PyQt6.QtCore import QEvent
         # X on a pad (straight to the card: a key click would set the mode to keys)
         spine.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Menu,
                                       Qt.KeyboardModifier.NoModifier))
-        self.assertEqual(asked, ['src:steam'])
+        self.assertEqual(asked, ['smart:short'])
         rows = [b.text() for b in w.sheet.findChildren(QPushButton)
                 if b.objectName() == 'SheetRow' and b.isVisibleTo(w.sheet)]
         self.assertIn("See all", rows)
         w._escape()
         w.input.mode = 'mouse'
-        self.assertIs(w.home.row_for('src:steam').btn_menu, spine.btn_menu)
+        self.assertIs(w.home.row_for('smart:short').btn_menu, spine.btn_menu)
         QTest.keyClick(spine, Qt.Key.Key_Return)                          # A
         self.pump()
-        self.assertTrue(self.on_page('src:steam'))
+        self.assertTrue(self.on_page('smart:short'))
 
     def test_left_from_the_first_tile_is_the_spine(self):
         from PyQt6.QtCore import Qt
         w = self.win
         w.activateWindow()
-        row = w.home.row_for('src:steam')
+        row = w.home.row_for('smart:short')
         nav = w.spatial
         row.tiles[0].setFocus()
         self.pump()
@@ -1590,12 +1583,12 @@ class Spines(_Rich):
         home = self.win.home
         g = home.kicker('genres')
         self.assertEqual(g.text.text(), "Genres")
-        self.assertEqual(g.reason.text(), GROUP_REASON['genres'])
+        self.assertEqual(g.text.toolTip(), GROUP_REASON['genres'])
         self.assertEqual(g.role[0], 'col_sky')
         self.assertEqual(g.btn_all.text(), "All 8 ›")                     # 8 genres, 6 shown
         self.assertFalse(g.btn_all.isHidden())
         self.assertEqual(home.kicker('for_you').role[0], 'col_mint')
-        self.assertEqual(home.kicker('stores').role[0], 'subtext')
+        self.assertIsNone(home.kicker('stores'))
         self.assertEqual(home.kicker('yours').role[0], home.row_for('fav').spine.role)
         self.assertIn('rgba(', home.kicker('genres').disc.styleSheet())
 
@@ -1614,13 +1607,13 @@ class Spines(_Rich):
         w = self.win
         w.activateWindow()
         home = w.home
-        spine = home.row_for('src:steam').spine
+        spine = home.row_for('smart:short').spine
         cards = list(home.strip('genres').cards)
         spine.setFocus()
         self.pump()
         self.load()                                    # a reload keeps the place
         self.pump(6)
-        self.assertIs(home.row_for('src:steam').spine, spine)
+        self.assertIs(home.row_for('smart:short').spine, spine)
         self.assertEqual(home.strip('genres').cards, cards)
         self.assertIs(QApplication.focusWidget(), spine)
         cards[2].setFocus()
@@ -1698,17 +1691,17 @@ class Spines(_Rich):
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")
-class Hub(unittest.TestCase):
+class Tiles(unittest.TestCase):
     def groups(self):
         from nexus import categories
         gs, idx = rich_library()
         return categories.categories(gs, idx['games'], categories.PrefsView(), linux=True)
 
     def hub(self):
-        from nexus.gui.category import CategoryHub
+        from nexus.gui.category import CategoryTiles
         from PyQt6.QtCore import QCoreApplication, QEvent
         from PyQt6.QtWidgets import QApplication
-        h = CategoryHub()
+        h = CategoryTiles()
 
         def gone():
             h.close()
@@ -1757,133 +1750,60 @@ class Hub(unittest.TestCase):
         self.assertEqual(len(h.findChildren(MosaicTile)), sum(len(g.cats) for g in groups)
                          + 1)                          # the dropped one waits for deleteLater
 
-    def test_jump_to_group(self):
-        from PyQt6.QtCore import QPoint
-        from PyQt6.QtWidgets import QApplication
+    def test_columns_share_the_width(self):
         h = self.hub()
-        before = QApplication.focusWidget()
-        h.jump_to('stores')
-        first = h.tiles_in('stores')[0]
-        self.assertIs(h.tile_for(), first)                  # where the window focuses
-        QApplication.processEvents()                         # the second, laid-out pass
-        bar = h.verticalScrollBar()
-        self.assertGreater(bar.value(), 0)
-        y = first.mapTo(h.viewport(), QPoint(0, 0)).y()
-        self.assertTrue(0 <= y < h.viewport().height(), y)
-        self.assertIs(QApplication.focusWidget(), before)   # the hub never moves the focus
-        h.jump_to('nope')                                        # nothing happens
-        QApplication.processEvents()
-        self.assertIs(h.tile_for(), first)
-
-    def test_view_protocol_noops(self):
-        h = self.hub()
-        self.assertEqual((h.tiles, h.games, h.shown_games()), ({}, {}, []))
-        self.assertIsNone(h.tile_for('b1'))
-        self.assertIs(h.tile_for(), h.tiles_in('for_you')[0])
-        h.reveal('b1')
-        h.mark_selected({'b1'})
-        h.set_jobs(None)
-        h.set_friends_badge(True)
-        h.refresh_friends()
-        h.tile('genre:RPG').click()                               # opened last: Back lands there
-        self.assertIs(h.tile_for(), h.tile('genre:RPG'))
+        widths = {t.width() for t in h.tiles_in('genres')}
+        self.assertEqual(widths, {h.tile_width()})
+        self.assertLessEqual(3 * h.tile_width() + 32, 900)
+        h.resize(560, 600)
+        self.assertEqual({t.width() for t in h.tiles_in('genres')}, {h.tile_width()})
+        self.assertIsNone(h.section('nope'))
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")
-class HubHistory(_Rich):
-    def test_hub_tile_page_back_back_to_browse_scroll(self):
-        w = self.win
-        bar = w.home.verticalScrollBar()
-        bar.setValue(bar.maximum() // 3)
-        self.pump()
-        before = bar.value()
-        self.assertGreater(before, 0)
-        w.home.head.btn_hub.click()
-        self.assertTrue(self.on_hub())
-        self.assertEqual(w._place(), (w.LIBRARY, 'cat', 'all'))
-        self.assertTrue(w._lib_bar.isHidden())
-        self.assertEqual(w._shown_games, [])             # no game tiles: Ctrl+D picks nothing
-        w.cathub.tile('genre:RPG').click()
-        self.assertTrue(self.on_page('genre:RPG'))
-        self.assertTrue(w.go_back())
-        self.assertTrue(self.on_hub())
-        self.assertIs(w.cathub.tile_for(), w.cathub.tile('genre:RPG'))
-        self.assertTrue(w.go_back())
-        self.pump(6)
-        self.assertFalse(w._category_open())
-        self.assertIs(w.views.currentWidget(), w.home)
-        self.assertEqual(bar.value(), before)
-
-    def test_all_genres_opens_hub_at_genres(self):
-        w = self.win
-        w.home.kicker('genres').btn_all.click()
-        self.pump(6)
-        self.assertTrue(self.on_hub())
-        self.assertGreater(w.cathub.verticalScrollBar().value(), 0)
-        self.assertEqual(w.cathub._last, w.cathub.tiles_in('genres')[0].key)
-
-    def test_keys_focus_jumped_group_once_unless_covered(self):
+class TilesInTheTab(_Rich):
+    """w-270: every category, as tiles, ends the Categories tab."""
+    def test_back_from_a_tiles_page_returns_to_it(self):
         from PyQt6.QtWidgets import QApplication
-        from nexus.gui.category import MosaicTile
         w = self.win
         w.activateWindow()
         w.input.mode = 'keyboard'
-        moves = []
-        orig = MosaicTile.focusInEvent
-        def spy(t, ev):                       # a Qt virtual: must return None
-            moves.append(t.key)
-            orig(t, ev)
-        with mock.patch.object(MosaicTile, 'focusInEvent', spy):
-            w.home.kicker('genres').btn_all.click()
-            self.pump(6)
-        first = w.cathub.tiles_in('genres')[0]
-        self.assertIs(QApplication.focusWidget(), first)
-        self.assertEqual(moves, [first.key])                     # once, straight there
-        # Something opens over the hub before the deferred focus: it stays put.
-        w.close_category()
         w.home.kicker('genres').btn_all.click()
-        w._new_shelf()                                           # the shelf modal
-        self.pump(6)
-        self.assertTrue(w.modal.isVisible())
-        self.assertNotIsInstance(QApplication.focusWidget(), MosaicTile)
-        w._escape()
         self.pump()
-
-    def test_hub_is_history_place(self):
-        w = self.win
-        w._open_hub()
-        w.go(w.HOME)
+        w.home._glide.stop()
+        tile = w.home.every.tiles_in('genres')[-1]
+        tile.setFocus()
+        bar = w.home.verticalScrollBar()
+        bar.setValue(bar.maximum())
+        before = bar.value()
+        tile.click()
+        self.assertTrue(self.on_page(tile.key))
         self.assertTrue(w.go_back())
-        self.assertEqual(w.current(), w.LIBRARY)
-        self.assertTrue(self.on_hub())
-        self.assertTrue(w.go_forward())
-        self.assertEqual(w.current(), w.HOME)
-
-    def test_escape_from_hub(self):
-        w = self.win
-        w._open_hub()
-        w.search.clearFocus()
-        w._escape()
-        self.assertFalse(w._category_open())
+        self.pump(6)
         self.assertIs(w.views.currentWidget(), w.home)
-        self.assertFalse(w._lib_bar.isHidden())
+        self.assertEqual(bar.value(), before)
+        self.assertIs(QApplication.focusWidget(), tile)
 
-    def test_theatre_hub_does_nothing(self):
+    def test_all_genres_goes_to_their_tiles(self):
+        from PyQt6.QtCore import QPoint
+        from PyQt6.QtWidgets import QApplication
         w = self.win
-        w._theatre = True
-        try:
-            self.assertFalse(w.open_category('all'))
-            self.assertFalse(w._category_open())
-        finally:
-            w._theatre = False
-
-    def test_reveal_a_game_closes_the_hub(self):
-        w = self.win
-        w._open_hub()
-        w._reveal_game('b7')
+        w.activateWindow()
+        with mock.patch('nexus.gui.motion.anim_ms', lambda ms, kind='move': 0):
+            w.home.kicker('genres').btn_all.click()
+            self.pump()
+        self.assertIs(w.views.currentWidget(), w.home)            # no page of its own
+        self.assertGreater(w.home.verticalScrollBar().value(), 0)
+        first = w.home.every.tiles_in('genres')[0]
+        self.assertIs(QApplication.focusWidget(), first)
+        y = first.mapTo(w.home.viewport(), QPoint(0, 0)).y()
+        self.assertTrue(0 <= y < w.home.viewport().height(), y)
         self.assertFalse(w._category_open())
-        self.assertEqual(w.selected, ['b7'])
 
+    def test_the_hub_is_no_place(self):
+        w = self.win
+        self.assertFalse(w.open_category('all'))
+        self.assertFalse(w._category_open())
 
 
 @unittest.skipIf(nx is None, "PyQt6 not available")
@@ -2146,18 +2066,6 @@ class Pins(_Rich):
         w._pad_action('view')
         self.assertNotEqual(w.catpage.view, was)
         self.assertTrue(self.on_page('src:steam'))
-
-    def test_hub_is_under_categories(self):
-        w = self.win
-        w.prefs.category_pins = ['fav']
-        w.apply_filter()
-        w._open_hub()
-        self.assertTrue(self.on_hub())
-        self.assertEqual(self.tabs().current(), 'browse')
-        self.assertFalse(self.tabs().isHidden())
-        self.tabs().button('fav').click()
-        self.assertTrue(self.on_page('fav'))
-
 
 
 class _Theatre(_Rich):
@@ -3153,7 +3061,7 @@ class StudioRouting(_Window):
         w._choose = lambda name, items, sub, pos: got.append((name, [t for t, _g, _f in items],
                                                               items))
         w.catpage.header.btn_more.click()
-        self.assertEqual(got[0][:2], ("Square Enix", ["Hide from Browse"]))
+        self.assertEqual(got[0][:2], ("Square Enix", ["Hide from Categories"]))
         got[0][2][0][2]()
         self.assertIn('dev:square enix', w.prefs.smart_hidden)
 

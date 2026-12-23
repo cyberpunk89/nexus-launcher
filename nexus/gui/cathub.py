@@ -1,20 +1,20 @@
-"""Pinned-category tabs and the All categories hub (split out of category.py,
-w-128)."""
+"""The Library's tabs (CategoryTabs) and every category as tiles
+(CategoryTiles, the foot of the Categories tab)."""
 
-from PyQt6.QtCore import pyqtSignal, QPoint, Qt, QTimer
-from PyQt6.QtWidgets import QApplication, QFrame, QHBoxLayout, QMenu, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtCore import pyqtSignal, QPoint, Qt
+from PyQt6.QtWidgets import QApplication, QFrame, QHBoxLayout, QMenu, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 from .theme import G, scaled, SP
 from .widgets import FlowLayout, label, SegmentedControl, set_glyph_icon
 from .mosaic import _short, MosaicTile
 
 
 class CategoryTabs(QWidget):
-    """Pinned categories as underline tabs (w-100): Browse (or All games),
-    each pin, All categories. `set_tabs` rebuilds the tabs only when they
+    """The Library's tabs, underlined (w-100): Ready, Categories (Theatre:
+    Browse, All games), then each pin. `set_tabs` rebuilds the tabs only when they
     change (the same ones just move `current`); `picked(key)` is a click
     or A on one. Titles are cut at TITLE_CHARS, and the pins' shortened
     further, the long ones first, when the strip is too narrow for them
-    all (the first and last tab, the way back, stay whole)."""
+    all (the page's own tabs, the way back, stay whole)."""
     picked = pyqtSignal(str)
 
     TITLE_CHARS = 18
@@ -210,48 +210,29 @@ class CategoryTabs(QWidget):
         return self.seg.buttons() if self.seg is not None else []
 
 
-class CategoryHub(QScrollArea):
-    """All categories (w-99): every category as a MosaicTile, grouped under
-    the same kickers as Browse, rows you hid from Browse included. One of
-    the Library's views like CategoryPage (the window routes it as the
-    place key categories.HUB); it has no game tiles, so the view calls are
-    no-ops and tile_for gives the tile to focus."""
-    back = pyqtSignal()                     # the crumb
+class CategoryTiles(QWidget):
+    """Every category as a MosaicTile, by group, the ones hidden from the
+    rows included (w-99; the foot of the Categories tab since w-270)."""
     open_key = pyqtSignal(str)              # a tile
 
     TILE_MIN = 260                          # a tile's narrowest (scaled); columns share the rest
 
     def __init__(self):
         super().__init__()
-        self.setObjectName("CategoryHub")
-        self.setWidgetResizable(True)
-        self.setFrameShape(QFrame.Shape.NoFrame)
-        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        host = QWidget()
-        lay = self._lay = QVBoxLayout(host)
-        lay.setContentsMargins(SP['5'], SP['4'], SP['5'], SP['6'])
+        self.setObjectName("CategoryTiles")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, SP['4'], 0, 0)
         lay.setSpacing(SP['3'])
-        self.btn_back = QPushButton("Library")
-        self.btn_back.setObjectName("Ghost")
-        self.btn_back.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_back.setToolTip("Back to the Library (Esc)")
-        set_glyph_icon(self.btn_back, G['chevron_left'], 15, 'subtext')
-        self.btn_back.clicked.connect(self.back)
-        lay.addWidget(self.btn_back, 0, Qt.AlignmentFlag.AlignLeft)
-        self.title = label("All categories", "CatTitle")
+        self.title = label("All categories", "KickerTitle")
         lay.addWidget(self.title)
         self.sections_lay = QVBoxLayout()
         self.sections_lay.setContentsMargins(0, 0, 0, 0)
         self.sections_lay.setSpacing(SP['5'])
         lay.addLayout(self.sections_lay)
-        lay.addStretch(1)
-        self.setWidget(host)
         self._sig = None
         self._tiles: dict[str, MosaicTile] = {}
         self._sections: dict[str, tuple[QWidget, FlowLayout]] = {}
         self._order: list[str] = []                 # group keys, as shown
-        self._last: str | None = None               # the tile opened last (Back lands there)
-        self._jump: str | None = None
 
     # ---- filling ----
     def set_groups(self, groups):
@@ -284,7 +265,7 @@ class CategoryHub(QScrollArea):
                 t = old_tiles.pop(c.key, None)
                 if t is None:
                     t = MosaicTile(c)
-                    t.opened.connect(self._opened)
+                    t.opened.connect(self.open_key)
                 else:
                     t.set_category(c)
                 if t.parentWidget() is not inner:
@@ -306,8 +287,7 @@ class CategoryHub(QScrollArea):
 
     def tile_width(self) -> int:
         """As many columns as fit tiles of TILE_MIN, sharing the width."""
-        m = self._lay.contentsMargins()
-        avail = max(1, self.viewport().width() - m.left() - m.right())
+        avail = max(1, self.width())
         gap, least = SP['4'], scaled(self.TILE_MIN)
         cols = max(1, (avail + gap) // (least + gap))
         return max(least if cols > 1 else 1, (avail - gap * (cols - 1)) // cols)
@@ -323,7 +303,7 @@ class CategoryHub(QScrollArea):
         self._size_tiles(self._tiles.values())
 
     def _section(self, title: str) -> tuple[QWidget, FlowLayout]:
-        box = QWidget(self.widget())
+        box = QWidget(self)
         box.setObjectName("HubSection")
         lay = QVBoxLayout(box)
         lay.setContentsMargins(0, SP['2'], 0, 0)
@@ -333,10 +313,6 @@ class CategoryHub(QScrollArea):
         flow = FlowLayout(tiles, margin=0, spacing=SP['4'])
         lay.addWidget(tiles)
         return box, flow
-
-    def _opened(self, key: str):
-        self._last = key
-        self.open_key.emit(key)
 
     # ---- where to go ----
     def group_keys(self) -> list[str]:
@@ -352,68 +328,6 @@ class CategoryHub(QScrollArea):
     def tile(self, key: str) -> MosaicTile | None:
         return self._tiles.get(key)
 
-    def jump_to(self, gkey: str):
-        """Scroll to a group (All genres): now, and once more after the next
-        layout pass (a child timer on a bound method, so it dies with the
-        hub). The group's first tile becomes tile_for(), where the window
-        puts the focus (keys or pad, no overlay up); the hub never moves
-        the focus itself, least of all from a timer."""
-        tiles = self.tiles_in(gkey)
-        if not tiles:
-            return
-        self._jump = gkey
-        self._last = tiles[0].key                   # Back and the focus land here
-        self._scroll_to_jump()
-        t = QTimer(self)
-        t.setSingleShot(True)
-        t.timeout.connect(self._scroll_to_jump)
-        t.timeout.connect(t.deleteLater)
-        t.start(0)
-
-    def _scroll_to_jump(self):
-        sec = self._sections.get(self._jump or '')
-        if sec is None:
-            return
-        self.widget().layout().activate()
-        y = sec[0].mapTo(self.widget(), QPoint(0, 0)).y()
-        self.verticalScrollBar().setValue(max(0, y - SP['2']))
-
-    # ---- what the window asks of a Library view (no game tiles here) ----
-    @property
-    def tiles(self) -> dict:
-        return {}
-
-    @property
-    def games(self) -> dict:
-        return {}
-
-    def tile_for(self, slug: str | None = None):
-        """The tile to focus: the one opened last, else the first."""
-        if slug:
-            return None
-        t = self._tiles.get(self._last) if self._last else None
-        if t is not None:
-            return t
-        for gkey in self._order:
-            ts = self.tiles_in(gkey)
-            if ts:
-                return ts[0]
-        return None
-
-    def shown_games(self) -> list[dict]:
-        return []
-
-    def reveal(self, _slug):
-        pass
-
-    def mark_selected(self, _slugs):
-        pass
-
-    def set_jobs(self, _jobs):
-        pass
-
-    def set_friends_badge(self, _on):
-        pass
-
-    def refresh_friends(self):
-        pass
+    def section(self, gkey: str) -> QWidget | None:
+        sec = self._sections.get(gkey)
+        return sec[0] if sec is not None else None

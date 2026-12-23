@@ -2217,18 +2217,19 @@ class Window(unittest.TestCase):
         self.assertIn('cat:src:steam', [e.key for e in self._entries(p, 'category')])
 
     def test_palette_categories_memoised(self):
+        from nexus import categories
         w = self.win
-        with mock.patch.object(w, '_hub_groups', wraps=w._hub_groups) as hub:
-            w._palette_memo = None
-            first = w._palette_groups()
-            self.assertIs(w._palette_groups(), first)
+        with mock.patch('nexus.categories.categories', wraps=categories.categories) as hub:
+            w._groups_memo = None
+            first = w._all_groups()
+            self.assertIs(w._all_groups(), first)
             self._palette("a")
             self.assertEqual(hub.call_count, 1)
             w._on_library({'games': fake_games(), 'disks': []}, '')   # a new library list
-            w._palette_groups()
+            w._all_groups()
             self.assertEqual(hub.call_count, 2)
             w.prefs.collections = {'New': []}
-            w._palette_groups()
+            w._all_groups()
             self.assertEqual(hub.call_count, 3)
 
     def test_palette_deals_and_news_from_loaded_data(self):
@@ -2337,19 +2338,20 @@ class Window(unittest.TestCase):
         self.assertEqual(w.prefs.palette_recent, before)
 
     def test_palette_category_memo_follows_members_and_friends(self):
+        from nexus import categories
         w = self.win
         w.prefs.collections = {'Cosy': ['alpha']}
         w._on_library({'games': fake_games(), 'disks': []}, '')
-        with mock.patch.object(w, '_hub_groups', wraps=w._hub_groups) as hub:
-            w._palette_groups()
-            w._palette_groups()
+        with mock.patch('nexus.categories.categories', wraps=categories.categories) as hub:
+            w._all_groups()
+            w._all_groups()
             self.assertEqual(hub.call_count, 1)
             w.prefs.collections['Cosy'].append('gamma')          # in place, same names
             w._collections_changed()
-            w._palette_groups()
+            w._all_groups()
             self.assertEqual(hub.call_count, 2)
             with mock.patch.object(nx.FRIENDS, 'public_ids', return_value={'765'}):
-                w._palette_groups()
+                w._all_groups()
             self.assertEqual(hub.call_count, 3)
 
     # ---- Ctrl+K verbs (w-194) ----

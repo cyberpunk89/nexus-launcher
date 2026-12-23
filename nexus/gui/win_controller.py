@@ -481,9 +481,8 @@ class ControllerMixin:
             self._toggle_filter()                   # w-117: View is the Filter popover
         elif act == 'view' and self.current() == self.LIBRARY:
             page, views = self.catpage, categories.VIEWS    # a category's page: its own views
-            if not self._hub_open():
-                page.set_view(views[(views.index(page.view) + 1) % len(views)])
-                QTimer.singleShot(anim_ms(50), self._focus_category)
+            page.set_view(views[(views.index(page.view) + 1) % len(views)])
+            QTimer.singleShot(anim_ms(50), self._focus_category)
         elif act == 'search':
             if self.desk_search.isVisible():
                 self.desk_search.type(' ')           # Y on the keyboard: a space

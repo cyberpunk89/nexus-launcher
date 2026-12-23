@@ -5,15 +5,15 @@ import html
 from bisect import bisect_right
 from typing import NamedTuple
 
-from PyQt6.QtCore import (pyqtSignal, QEasingCurve, QEvent, QItemSelection, QItemSelectionModel,
-    QPoint, QRect, QSize, Qt, QTimer, QVariantAnimation)
+from PyQt6.QtCore import (pyqtSignal, QEvent, QItemSelection, QItemSelectionModel,
+    QPoint, QRect, QSize, Qt, QTimer)
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (QApplication, QHeaderView, QScrollArea, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..features import has
 from .fmt import fmt_hours, fmt_relative, fmt_size
-from .theme import FONTS, FS, G, MS, P, R, scaled, SP, TILE_LIFT, TILE_W
+from .theme import FONTS, FS, G, P, R, scaled, SP, TILE_LIFT, TILE_W
 
 
 class _TileSignals:
@@ -273,9 +273,7 @@ class LibraryView(QScrollArea, _TileSignals):
         self._pin: int | None = None             # a place tile_for asked for
         self._sections: list = []                # facets.sections: (heading, short, start)
         self._section = -1                       # the one at the top of the view
-        self._glide = QVariantAnimation(self)    # to a section, slowly
-        self._glide.setEasingCurve(QEasingCurve.Type.InOutCubic)
-        self._glide.valueChanged.connect(lambda v: self.verticalScrollBar().setValue(int(v)))
+        self._glide = Glide(self)                # to a section
         self._sel: set = set()
         self._job_of: dict = {}
         self.flow_host.installEventFilter(self)
@@ -507,28 +505,7 @@ class LibraryView(QScrollArea, _TileSignals):
             return
         tile.setFocus(Qt.FocusReason.TabFocusReason)
         host = self.flow_host
-        self._glide_to(host.y() + tile.y() - scaled(host.HEAD) - 2 * SP['2'])
-
-    def _glide_to(self, value: int):
-        """Scroll there slowly; from far away only the last screen glides."""
-        bar = self.verticalScrollBar()
-        value = max(bar.minimum(), min(value, bar.maximum()))
-        self._glide.stop()
-        ms, far = anim_ms(MS['shelf']), self.viewport().height()
-        if ms and self.isVisible():
-            start = max(value - far, min(value + far, bar.value()))
-            bar.setValue(start)
-            if start != value:
-                self._glide.setDuration(ms)
-                self._glide.setStartValue(start)
-                self._glide.setEndValue(value)
-                self._glide.start()
-                return
-        bar.setValue(value)
-
-    def wheelEvent(self, ev):
-        self._glide.stop()
-        super().wheelEvent(ev)
+        self._glide.to(host.y() + tile.y() - scaled(host.HEAD) - 2 * SP['2'])
 
     def keyPressEvent(self, ev):
         """PgUp and PgDn go from section to section (a page without them)."""
@@ -603,8 +580,8 @@ class KeepPlace:
     def __enter__(self):
         f = QApplication.focusWidget()
         self.focus = None
-        self.stop = None                          # a spine or a strip card (w-115)
-        if isinstance(f, (SpineCard, CategoryCard)) and self.scope.isAncestorOf(f):
+        self.stop = None                          # a spine, a strip card or a tile
+        if isinstance(f, (SpineCard, CategoryCard, MosaicTile)) and self.scope.isAncestorOf(f):
             self.stop = self._stop_id(f)
         if isinstance(f, GameTile) and self.scope.isAncestorOf(f):
             row = f.parentWidget()
@@ -653,9 +630,9 @@ class KeepPlace:
 
     def _stop_id(self, w) -> tuple | None:
         """A spine is its row's first stop: ('spine', the row); a strip
-        card is its category: ('card', key)."""
-        if isinstance(w, CategoryCard):
-            return ('card', w.key)
+        card or a category's tile is its category: ('card' or 'tile', key)."""
+        if isinstance(w, (CategoryCard, MosaicTile)):
+            return ('card' if isinstance(w, CategoryCard) else 'tile', w.key)
         row = w.parentWidget()
         while row is not None and not isinstance(row, ShelfRow):
             row = row.parentWidget()
@@ -663,6 +640,9 @@ class KeepPlace:
 
     def _find_stop(self, rows):
         kind, ident = self.stop
+        if kind == 'tile':
+            return next((t for t in self.scope.findChildren(MosaicTile)
+                         if t.key == ident and not t.isHidden()), None)
         for r in rows:
             if kind == 'spine' and r.spine is not None and self._id(r) == ident:
                 return r.spine
@@ -952,9 +932,11 @@ class ListView(QTableWidget):
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
-from .art import anim_ms, ART, rounded_pixmap  # noqa: E402
+from .art import ART, rounded_pixmap  # noqa: E402
 from .friends import FRIENDS  # noqa: E402
 from .gameinfo import SOURCE_LABEL  # noqa: E402
+from .mosaic import MosaicTile  # noqa: E402
+from .motion import Glide  # noqa: E402
 from .shelves import ShelfRow  # noqa: E402
 from .storage import SortItem  # noqa: E402
 from .tiles import CategoryCard, GameTile, SpineCard  # noqa: E402

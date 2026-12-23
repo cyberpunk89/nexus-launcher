@@ -50,7 +50,6 @@ class LibraryMixin:
             v.shelf_menu.connect(self._smart_menu)
             v.hidden_menu.connect(self._smart_hidden_menu)
             v.new_shelf.connect(self._new_shelf)
-            v.open_hub.connect(self._open_hub)
 
     def _see_all(self, chip, sort):
         """A source row's "See all" (Library Shelves, Home): that store's
@@ -217,11 +216,6 @@ class LibraryMixin:
         self.catpage.shown_changed.connect(self._category_shown)
         self.catpage.pin_asked.connect(self._toggle_pin)
         self.views.addWidget(self.catpage)
-        # All categories (w-99): the hub, routed as the place key categories.HUB.
-        self.cathub = CategoryHub()
-        self.cathub.back.connect(self.close_category)
-        self.cathub.open_key.connect(self.open_category)
-        self.views.addWidget(self.cathub)
         # The grid's index on its right: A-Z by name (w-116), else the
         # sections' short names (w-268).
         self.letters = SectionIndex()
@@ -469,7 +463,7 @@ class LibraryMixin:
         stay as they are when the game is already in what they show (a
         category page too: otherwise it closes)."""
         self.go(self.LIBRARY)
-        if self._hub_open() or self._category_open() and slug not in self.catpage.games \
+        if self._category_open() and slug not in self.catpage.games \
                 and not any(g.get('slug') == slug for g in self.catpage.cat.games):
             self.close_category()
         view = self._shown_view()
@@ -955,7 +949,7 @@ class LibraryMixin:
 from ..features import has  # noqa: E402
 from .actions import build_game_menu, game_actions  # noqa: E402
 from .art import anim_ms, ART  # noqa: E402
-from .category import CategoryHub, CategoryPage, CategoryTabs  # noqa: E402
+from .category import CategoryPage, CategoryTabs  # noqa: E402
 from .dashboard import _visible_games, mark_duplicates  # noqa: E402
 from .facetpanel import FacetPanel  # noqa: E402
 from .friends import FRIENDS  # noqa: E402
