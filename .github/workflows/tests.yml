@@ -19,7 +19,7 @@ jobs:
   test:
     name: ${{ matrix.os }} / py${{ matrix.python }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 35       # Windows takes about 19
     strategy:
       fail-fast: false
       matrix:
