@@ -73,6 +73,14 @@ def display_name() -> str:
     return f"Nexus ({platform.PROFILE.title()})" if platform.PROFILE else "Nexus"
 
 
+def refresh_start_scripts():
+    """An AppImage that was moved: the menu entry, the agent and Sunshine
+    start it through these two, which now point here (nexus/appimage.py)."""
+    if appimage.image():
+        platform.gui_command(_REPO)
+        NX.cli_command()
+
+
 def manager_exec() -> str:
     """Desktop-entry Exec for this app: `nexus` on PATH if there is one (e.g.
     the ~/.local/bin symlink), else the repo's bin/nexus — quoted per the
@@ -344,6 +352,7 @@ def main():
     app.setStyle('Fusion')
     return_freed_images()
     NX.migrate()                          # fitgirl-install dirs -> nexus (once)
+    refresh_start_scripts()
     app.setApplicationName(display_name())
     # The Wayland app-id: lets niri/docks match the icon and lets users write
     # window rules for app-id="nexus".

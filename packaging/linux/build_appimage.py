@@ -51,6 +51,8 @@ QT_DROP = re.compile(r'(Qt6?(WebEngine|WebChannel|Quick|Qml|Pdf|Designer|3D|Char
                      r'TextToSpeech|Sql|Test|Help)|^(qml|translations|qsci|bindings|lupdate|uic)$'
                      r'|^(sqldrivers|designer|qmltooling|qmllint|qmlls|virtualkeyboard|webview|'
                      r'sceneparsers|renderers|geometryloaders|position|sensors|texttospeech)$)')
+# ... but the FFmpeg plugin (trailers, sounds) is linked against these.
+QT_KEEP = re.compile(r'^Qt6(Qml|QmlMeta|QmlModels|QmlWorkerScript|Quick)$')
 PY_DROP = ('test', 'idlelib', 'tkinter', 'turtledemo', 'ensurepip', 'lib2to3', 'pydoc_data')
 
 
@@ -112,7 +114,9 @@ def stage_python(app: Path, cache: Path) -> Path:
     drop += [*site.glob('sdl2dll'), *site.glob('pip'), *site.glob('pip-*')]
     qt = site / 'PyQt6'
     drop += [p for d in (qt, qt / 'Qt6', qt / 'Qt6' / 'lib', qt / 'Qt6' / 'plugins')
-             for p in d.iterdir() if QT_DROP.search(p.name.removeprefix('lib').split('.')[0])]
+             for p in d.iterdir()
+             if QT_DROP.search(name := p.name.removeprefix('lib').split('.')[0])
+             and not (d.name == 'lib' and QT_KEEP.match(name))]
     for p in drop:
         if p.is_dir() and not p.is_symlink():
             shutil.rmtree(p)
@@ -148,10 +152,13 @@ def check(app: Path, site: Path) -> None:
     plugins = site / 'PyQt6' / 'Qt6' / 'plugins'
     for lib in (plugins / 'platforms' / 'libqxcb.so', *plugins.glob('platforms/libqwayland*.so'),
                 *plugins.glob('multimedia/*.so')):
-        out = subprocess.run(['ldd', str(lib)], capture_output=True, text=True).stdout
-        missing = [ln.split()[0] for ln in out.splitlines() if 'not found' in ln]
+        out = subprocess.run(['ldd', str(lib)], capture_output=True, text=True,
+                             env={**os.environ, 'LC_ALL': 'C'}).stdout
+        # A Qt library from this machine means ours is missing.
+        missing = {ln.split()[0] for ln in out.splitlines() if 'not found' in ln
+                   or (ln.strip().startswith('libQt6') and str(app) not in ln)}
         if missing:
-            raise SystemExit(f"{lib.name} doesn't find {', '.join(missing)}")
+            raise SystemExit(f"{lib.name} doesn't find {', '.join(sorted(missing))}")
 
 
 def main() -> None:

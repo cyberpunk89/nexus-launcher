@@ -111,6 +111,17 @@ class Running(unittest.TestCase):
         folder = self.dir / '.local/share/nexus/bin'
         self.assertEqual(out, [str(folder / n) for n in ('nexus-cli', 'nexus-cli', 'nexus')])
 
+    def test_the_window_points_both_scripts_here_when_it_starts(self):
+        text = (ROOT / 'nexus' / 'gui' / 'app.py').read_text(encoding='utf-8')
+        body = re.search(r'\ndef refresh_start_scripts.*?(?=\n\n\n)', text, re.S).group(0)
+        self.assertIn('\n    refresh_start_scripts()\n', text.split('def main(')[1])
+        # gui isn't in the stand-in (no Qt there): run the function by itself
+        self.inside('from nexus import appimage, paths as NX, platform\n_REPO = NX.REPO\n' + body
+                    + '\nrefresh_start_scripts()')
+        for name in ('nexus', 'nexus-cli'):
+            script = self.dir / '.local/share/nexus/bin' / name
+            self.assertIn("Nexus.AppImage'", script.read_text())
+
     def test_a_moved_file_is_followed(self):
         folder = self.dir / 'bin'
         script = Path(appimage.start('nexus-cli', self.app, folder))
