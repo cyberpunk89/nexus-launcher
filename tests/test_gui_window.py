@@ -5,6 +5,7 @@ runs, nothing is fetched and the user's prefs are never written."""
 import json
 import os
 import sys
+import threading
 import time
 import unittest
 from types import SimpleNamespace
@@ -5050,11 +5051,69 @@ class Window(unittest.TestCase):
             w.toggle_quick()
         w.set_theatre(False)
 
+    def _sync_threads(self):
+        """win_controller's background work, done at once."""
+        def sync(fn, cb):
+            cb(fn(), None)
+        p = mock.patch('nexus.gui.win_controller.in_thread', sync)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_quick_menu_never_waits_on_the_system(self):
+        """w-301: power_caps() and power() run off the GUI thread. A system
+        that doesn't answer costs the POWER rows, not the menu; its answer
+        leaves an open menu alone and is there at the next opening."""
+        w = self.win
+        w.activateWindow()
+        main, seen, go = threading.get_ident(), [], threading.Event()
+        self.addCleanup(go.set)
+
+        def caps():
+            seen.append(threading.get_ident())
+            go.wait(20)
+            return {'sleep'}
+
+        def power(action):
+            seen.append(threading.get_ident())
+            return False
+        self.power_caps.side_effect, self.power.side_effect = caps, power
+        w.set_theatre(True)
+        q = w.quick
+        plain = ['settings', 'exit-theatre', 'quit']
+        w.toggle_quick()                                    # still no answer
+        self.assertEqual(list(q.buttons), plain)
+        w.toggle_quick()
+        w.toggle_quick()
+        self.assertLessEqual(len(seen), 1)                  # one question at a time
+        focus = QApplication.focusWidget()
+        go.set()
+        self._until(lambda: w._power_caps)
+        self.assertEqual(list(q.buttons), plain)            # open: nothing jumps
+        self.assertIs(QApplication.focusWidget(), focus)
+        w.toggle_quick()
+        w.toggle_quick()
+        self.assertEqual(list(q.buttons), plain + ['power-sleep'])
+        with mock.patch.object(w, 'toast') as toast:
+            q.buttons['power-sleep'].click()
+            self._until(lambda: toast.called)
+        self.assertIn("sleep", toast.call_args.args[0])
+        self._until(lambda: not w._power_reading)
+        self.assertNotIn(main, seen)
+        w.set_theatre(False)
+
+    def _until(self, ready, seconds=10):
+        end = time.monotonic() + seconds
+        while not ready() and time.monotonic() < end:
+            QApplication.processEvents()
+            time.sleep(0.005)
+        self.assertTrue(ready())
+
     def test_quick_menu_power_rows(self):
         """POWER rows follow power_caps() at the bottom; Sleep acts at once,
         Restart and Shut down ask in the panel (Cancel focused, B backs out),
         prefs are saved before power() runs, and a refusal only toasts."""
         w = self.win
+        self._sync_threads()
         w.activateWindow()
         w.set_theatre(True)
         q = w.quick
@@ -5101,6 +5160,7 @@ class Window(unittest.TestCase):
         the platform can disconnect, first in the section; it disconnects
         that pad's address, its removal is quiet and keeps Theatre, and its
         next power-on doesn't bring Theatre back after leaving by hand."""
+        self._sync_threads()
         w, toasts = self._auto_setup()
         q = w.quick
         g = w.ctrl.pads

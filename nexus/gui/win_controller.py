@@ -38,6 +38,9 @@ class ControllerMixin:
     """Part of MainWindow (nexus/gui/window.py), which mixes it in; `self` is
     the window."""
 
+    _power_caps = frozenset()       # what the system allows, as last read
+    _power_reading = False
+
     def _maybe_attract(self):
         """Start the screensaver, unless a game runs or something's open."""
         if not self._theatre or self._playing or self._launching \
@@ -531,11 +534,29 @@ class ControllerMixin:
         self.theatre_sheet.close_sheet()
         self.theatre_settings.close_sheet()
         game = now_playing(self._games)
+        self._read_power_caps()                         # for the next opening
         # Resume while a game runs or starts, else Exit Theatre; never a
         # row with a section (POWER), whatever joins the menu.
         self.quick.open(self._quick_rows(game), self._quick_pads(),
                         focus='resume' if game else 'exit-theatre', now_playing=game)
         self._update_hints()
+
+    def _read_power_caps(self):
+        """Ask the system what it allows (D-Bus on Linux, seconds when it's
+        stuck) off the GUI thread: on entering Theatre and at every opening
+        of the menu. An open menu keeps its rows, so nothing jumps."""
+        if self._power_reading:
+            return
+
+        def got(caps, err):
+            if not alive(self):
+                return
+            self._power_reading = False
+            if err is None:
+                self._power_caps = frozenset(caps)
+
+        self._power_reading = True
+        in_thread(platform.power_caps, got)
 
     def _quick_rows(self, game: dict | None = None) -> list:
         """The menu's rows, top to bottom: Resume (and Quit game) while `game`
@@ -553,10 +574,9 @@ class ControllerMixin:
                  QuickRow('quit', "Quit Nexus", G['close'])]
         if self._pad_off_target() is not None:          # Bluetooth, Linux
             rows.append(QuickRow('pad-off', "Turn off controller", G['gamepad'], section='POWER'))
-        caps = platform.power_caps()
         for action, label, glyph in (('sleep', "Sleep", 'moon'), ('restart', "Restart PC", 'restart'),
                                      ('shutdown', "Shut down", 'power')):
-            if action in caps:
+            if action in self._power_caps:
                 rows.append(QuickRow(f'power-{action}', label, G[glyph], section='POWER',
                                      danger=action != 'sleep'))
         return rows
@@ -622,10 +642,15 @@ class ControllerMixin:
         the tray, so the window stays; a refusal toasts and the row stays."""
         self.quick.close_menu(restore=False)
         self.prefs.save()
-        if not platform.power(action):
-            self.toast("Couldn't " + {'sleep': "sleep", 'restart': "restart",
-                                      'shutdown': "shut down"}[action] + " — the system refused.",
-                       'error')
+
+        def done(ok, _err):
+            if not ok and alive(self):
+                self.toast("Couldn't " + {'sleep': "sleep", 'restart': "restart",
+                                          'shutdown': "shut down"}[action]
+                           + " — the system refused.", 'error')
+
+        power = platform.power
+        in_thread(lambda: power(action), done)      # it answers once the system took it
 
     def _ask_power(self, action: str):
         game = self.quick.now_game
@@ -702,6 +727,7 @@ class ControllerMixin:
             self.focus_ring.nudge()
             self.cursor_hider.start()
             self._on_activity()                   # the screensaver clock starts
+            self._read_power_caps()               # the quick menu's POWER rows
             self._feed_theatre_week()
             self._feed_theatre_insights()
             self.background.set_wash(True)        # w-65: the tint follows focus, low wash
