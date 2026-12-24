@@ -31,6 +31,8 @@ heroic = true             # add installed repacks to Heroic as sideloaded apps
 # trash_repack = true                    # move a repack to the Trash once it's installed
 # subvolumes = false                     # on btrfs each game gets its own subvolume so it can
                                          # be snapshotted (default true); false = plain folders
+# unpack = "run"                         # GOG games: "run" their installer, or "extract" it with
+                                         # innoextract (no installer runs; needs innoextract)
 
 # On Windows (the config lives in %APPDATA%\nexus-launcher\config.toml):
 # base = 'D:\Games'                      # default: \Games on the fixed drive with most free
@@ -38,6 +40,9 @@ heroic = true             # add installed repacks to Heroic as sideloaded apps
                                          # network drives and Program Files (Doctor warns).
 # scan_dir = '~\Downloads'
 # [runner], [snapshots] and the Proton keys below are ignored there.
+
+[saves]
+# auto_backup = true                     # back up a game's saves after a session that changed them
 
 [snapshots]               # btrfs game snapshots (Undo update)
 # keep = 1                               # per game (1-20); older ones are removed automatically
@@ -70,6 +75,19 @@ heroic = true             # add installed repacks to Heroic as sideloaded apps
                           # show a notice with a link (nothing is downloaded); false = never ask
 # github_token = ""       # optional: sent with that request (only raises GitHub's rate limit)
 
+[deals]                   # the Deals page without Game-db
+# country = "US"          # two letters, for Steam store prices (default: the system's region)
+
+[itad]
+# key = ""                # optional IsThereAnyDeal key (or ITAD_API_KEY): lowest prices on Deals
+
+[epic]                    # the store accounts you signed in to
+# send_playtime = false   # send play time back to Epic after a session
+
+[gog]
+# send_playtime = false   # send play time back to GOG after a session
+# prefer_native = true    # Linux: a GOG game with a Linux build installs that one
+
 [discord]
 # client_id = ""          # an application you created at discord.com/developers;
                           # repacks launched from Nexus then show "Playing <game>"
@@ -86,6 +104,7 @@ heroic = true             # add installed repacks to Heroic as sideloaded apps
 # sale_min_cut = 0                       # also any wishlist sale of at least this % (0 = off)
 # fitgirl = true                         # a wishlist game appears on FitGirl
 # repack_updates = true                  # FitGirl posts an update of a game you installed
+# free = false                           # a store gives a game away (off unless you turn it on)
 # proton = true                          # a new GE-Proton release (try: nexus-cli --check-alerts --dry-run)
 
 [session]                 # while a repack launched from Nexus plays; restored afterwards
@@ -103,6 +122,7 @@ heroic = true             # add installed repacks to Heroic as sideloaded apps
 [downloads]               # the Downloads page
 # queue_reorder = true                   # Move up / Move to top... in a card's ⋮ menu
 #                                        # (changes your torrent client's queue order)
+# slow_while_playing = false             # the torrent client's speed limit while a game runs
 
 [report]                  # "Report a problem"
 # relay = true                           # false hides "Send anonymously" (GitHub account path only)

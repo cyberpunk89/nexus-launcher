@@ -4,7 +4,9 @@ reader."""
 
 import contextlib
 import io
+import re
 import sys
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -32,6 +34,11 @@ SWITCHES = {'steam': ('integrations', 'steam'), 'desktop': ('integrations', 'des
             'send_playtime_epic': ('epic', 'send_playtime'),
             'send_playtime_gog': ('gog', 'send_playtime')}
 OPT_IN = {'trash_repack', 'send_playtime_epic', 'send_playtime_gog'}
+
+# Every reader of the file besides the two load_config
+EVERYWHERE = (alerts.settings, notify.settings, session.settings, torrent.settings,
+              gamedb.settings, slowplay.option, updates.enabled, updates.token,
+              setupfacts._repacks_was, epic_content._prefer)
 
 
 class Readers(unittest.TestCase):
@@ -76,16 +83,13 @@ class Readers(unittest.TestCase):
 
     def test_a_section_that_is_a_plain_value_counts_as_not_set(self):
         plain, _ = self.both('')
-        everywhere = (alerts.settings, notify.settings, session.settings, torrent.settings,
-                      gamedb.settings, slowplay.option, updates.enabled, updates.token,
-                      setupfacts._repacks_was, epic_content._prefer)
         paths.CONFIG_PATH.write_text('')
-        want = [f() for f in everywhere]
+        want = [f() for f in EVERYWHERE]
         for sec in SECTIONS:
             for value in ('"x"', '[1]', '3'):
                 with self.subTest(section=sec, value=value):
                     self.assertEqual(self.both(f'{sec} = {value}\n')[0], plain)
-                    self.assertEqual([f() for f in everywhere], want)
+                    self.assertEqual([f() for f in EVERYWHERE], want)
 
     def test_values_of_the_wrong_type(self):
         c, _ = self.both('[install]\nbase = true\nscan_dirs = "~/one"\n[snapshots]\nkeep = inf\n'
@@ -114,6 +118,65 @@ class Readers(unittest.TestCase):
             s = gamedb.settings()
         self.assertEqual((s['enabled'], s['upload_library'], updates.enabled(),
                           alerts.settings()['atl']), (False,) * 4)
+
+
+class Example(unittest.TestCase):
+    """config.example.toml lists every key the app reads, and no other."""
+    # Read, but not for the example: old keys, and overrides for when Epic
+    # changes its launcher (vault: Config Keys).
+    UNLISTED = {('integrations', 'steam_mode'), ('heroic', 'proton'), ('epic', 'client_id'),
+                ('epic', 'client_secret'), ('epic', 'user_agent'), ('epic', 'label'),
+                ('epic', 'cdn')}
+    TEXT = (REPO / 'config.example.toml').read_text(encoding='utf-8')
+
+    def setUp(self):
+        self.addCleanup(paths.CONFIG_PATH.unlink, missing_ok=True)
+        paths.CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+    def test_as_shipped_it_changes_nothing(self):
+        paths.CONFIG_PATH.unlink(missing_ok=True)
+        plain = cli_config.load_config(), gui_config.load_config()
+        paths.CONFIG_PATH.write_text(self.TEXT, encoding='utf-8')
+        self.assertEqual((cli_config.load_config(), gui_config.load_config()), plain)
+
+    def test_it_lists_every_key_that_is_read(self):
+        lines = []
+        for ln in self.TEXT.splitlines():
+            m = re.match(r'(?:# )?([a-z_]+) = ', ln)
+            # the Windows block shows base and scan_dir a second time
+            if ln.startswith('[') or (m and "= '" not in ln):
+                lines.append(ln.removeprefix('# '))
+        data, read = tomllib.loads('\n'.join(lines)), set()
+
+        class Section(dict):
+            name = ''
+
+            def get(self, key, default=None):
+                read.add((self.name, key))
+                return super().get(key, default)
+
+            def __getitem__(self, key):
+                read.add((self.name, key))
+                return super().__getitem__(key)
+
+            def __contains__(self, key):
+                read.add((self.name, key))
+                return super().__contains__(key)
+
+        class File(dict):
+            def get(self, name, default=None):
+                s = Section(super().get(name, {}))
+                s.name = name
+                return s
+
+        with mock.patch.object(configfile, 'read', lambda path=None: File(data)), \
+                contextlib.redirect_stderr(io.StringIO()):
+            cli_config.load_config()
+            for reader in (gui_config.load_config, *EVERYWHERE):
+                reader()
+        listed = {(sec, key) for sec, keys in data.items() for key in keys}
+        self.assertEqual(sorted(read - self.UNLISTED - listed), [], "read, not in the example")
+        self.assertEqual(sorted(listed - read), [], "in the example, read by nothing")
 
 
 if __name__ == '__main__':
