@@ -13,6 +13,8 @@ import os
 import sys
 import threading
 
+from . import platform
+
 
 class CryptoError(Exception):
     """kind: 'unsupported' (no backend), 'tag' (authentication failed),
@@ -50,7 +52,7 @@ def _candidates():
         here = ""
     dirs = [d for d in (here, os.path.dirname(sys.executable),
                         getattr(sys, "_MEIPASS", "")) if d]
-    if os.name == "nt":
+    if platform.OS_NAME == 'windows':
         for d in dirs:
             for pat in ("libcrypto-3*.dll", "libcrypto-1_1*.dll"):
                 out += sorted(glob.glob(os.path.join(d, pat)), reverse=True)
@@ -68,7 +70,7 @@ def _candidates():
     found = ctypes.util.find_library("crypto")
     if found:
         out.append(found)
-    if os.name != "nt":
+    if platform.OS_NAME != 'windows':
         out += ["libcrypto.so.3", "libcrypto.so.1.1", "libcrypto.so"]
     seen, uniq = set(), []
     for p in out:

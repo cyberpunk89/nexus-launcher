@@ -19,7 +19,8 @@ import sys
 import time
 from pathlib import Path
 
-from nexus import __version__, features, platform
+from nexus import __version__, configfile, features, platform
+from nexus.configfile import CONFIG_SECRETS, SECRET_ENV
 from . import scrub as S
 from .crash import LOG_LINES
 
@@ -37,7 +38,7 @@ SETTINGS_ALLOW = (
     ('snapshots', 'keep'), ('theme', 'preset'), ('theatre', 'start'),
     ('agent', 'enabled'), ('report', 'relay'),
 )
-# Environment variables a report may show; cli/common.SECRET_ENV never.
+# Environment variables a report may show; configfile.SECRET_ENV never.
 ENV_ALLOW = ('NEXUS_FEATURES', 'NEXUS_DEV_WINDOWS', 'QT_QPA_PLATFORM', 'QT_SCALE_FACTOR',
              'QT_ENABLE_HIGHDPI_SCALING', 'PROTON_LOG', 'WINEDEBUG', 'DXVK_HUD')
 _SECRET_NAME = re.compile(r'(?i)token|password|passwd|secret|api_?key|credential')
@@ -201,17 +202,12 @@ def runtime_group(ctx: dict, rows=None) -> list[str]:
 
 def _config_data() -> dict:
     try:
-        import tomllib
-        from nexus.paths import CONFIG_PATH
-        with open(CONFIG_PATH, 'rb') as f:
-            return tomllib.loads(f.read().decode('utf-8-sig'))
-    except (OSError, ValueError, UnicodeDecodeError):
+        return configfile.read()
+    except (OSError, ValueError):
         return {}
 
 
 def settings_group(ctx: dict, data: dict | None = None) -> list[str]:
-    from nexus.cli.common import SECRET_ENV
-    from nexus.cli.info import CONFIG_SECRETS
     data = _config_data() if data is None else data
     secret = {(s, k) for s, k, _ in CONFIG_SECRETS}
     out = []

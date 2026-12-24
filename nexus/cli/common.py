@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 from nexus import paths as NX
+from nexus.configfile import SECRET_ENV
 from nexus import platform as nxplatform
 
 
@@ -394,8 +395,6 @@ WINE_ABORTS: list[str] = []      # "wine: Call from … to unimplemented functio
 # in the current folder — FitGirl's unpacker starts xtool.exe and friends
 # exactly that way, fails at once, and the installer then deletes the game.
 WINE_ENV_DROP = ('NoDefaultCurrentDirectoryInExePath',)
-# Nexus's own credentials: no installer or game needs to see them.
-SECRET_ENV = ('GITHUB_TOKEN', 'NEXUS_GAMEDB_TOKEN', 'STEAMGRIDDB_API_KEY', 'STEAM_WEB_API_KEY')
 
 
 def wine_env(base: dict | None = None) -> dict:

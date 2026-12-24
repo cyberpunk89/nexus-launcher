@@ -22,7 +22,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import net, paths, platform
+from . import configfile, net, paths, platform
 
 log = logging.getLogger(__name__)
 
@@ -77,8 +77,7 @@ def _forget(s: dict) -> None:
 
 
 def _enabled(store: str) -> bool:
-    from .cli.config import load_config
-    return bool(load_config().get(f'send_playtime_{store}'))
+    return configfile.load()[f'send_playtime_{store}']
 
 
 def _adapter(store: str):

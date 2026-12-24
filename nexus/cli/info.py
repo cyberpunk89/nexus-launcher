@@ -6,6 +6,7 @@ import sys
 from datetime import datetime
 
 from nexus import configfile, features, platform
+from nexus.configfile import CONFIG_SECRETS
 
 from .common import _cached_read, _load_toml, CONFIG_PATH, STEAM_ROOT
 
@@ -574,12 +575,6 @@ def cmd_gamedb(section: str, refresh: bool, as_json: bool, time_budget: str = '1
 
 
 # config.toml keys that hold credentials: (section, key, what it is)
-CONFIG_SECRETS = (('steamgriddb', 'api_key', 'SteamGridDB key'),
-                  ('gamedb', 'token', 'Game-db token'),
-                  ('torrent', 'password', 'torrent client password'),
-                  ('notify', 'ntfy_token', 'ntfy token'),
-                  ('steam', 'web_api_key', 'Steam Web API key'),
-                  ('itad', 'key', 'IsThereAnyDeal key'))
 
 
 def config_secrets_doctor(add, group: str) -> None:

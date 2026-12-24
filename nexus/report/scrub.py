@@ -200,9 +200,8 @@ def context() -> dict:
     credentials in config.toml and the environment. Never raises."""
     ctx = {'home': '', 'user': '', 'hosts': [], 'paths': [], 'games': [], 'secrets': []}
     try:
-        from nexus import paths
-        from nexus.cli.common import SECRET_ENV
-        from nexus.cli.info import CONFIG_SECRETS
+        from nexus import configfile, paths
+        from nexus.configfile import CONFIG_SECRETS, SECRET_ENV
     except Exception:                 # noqa: BLE001 — a scrubber with less to go on
         return ctx
     ctx['home'] = str(paths.HOME)
@@ -219,11 +218,8 @@ def context() -> dict:
         pass
     data = {}
     try:
-        import tomllib
-        with open(paths.CONFIG_PATH, 'rb') as f:
-            raw = f.read().decode('utf-8-sig')
-        data = tomllib.loads(raw)
-    except (OSError, ValueError, UnicodeDecodeError):
+        data = configfile.read()
+    except (OSError, ValueError):
         pass
     gd = data.get('gamedb') if isinstance(data.get('gamedb'), dict) else {}
     if gd.get('device'):

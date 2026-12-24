@@ -33,6 +33,7 @@ from nexus.launchedit import (DEFAULT_WRAPPER_RANK as _DEFAULT_WRAPPER_RANK,  # 
     ENV_KEY_RE as _ENV_KEY_RE, field_diff, frame_limit, frame_limit_env, place_items,
     place_wrapper, RESERVED_ENV as _RESERVED_ENV,
     UNSAFE_ENV_RE as _UNSAFE_ENV_RE, WRAPPER_RANK)
+from nexus.tips import LSFG_CONF, LSFG_LAYER, lsfg_installed  # noqa: E402,F401
 
 
 class LaunchParseError(ValueError):
@@ -567,15 +568,7 @@ def parse_perf_args(items: list[str]) -> dict:
 # lsfg-vk (Lossless Scaling frame generation as a Vulkan layer): one
 # [[profile]] per game in its conf.toml, matched on the game's exe name.
 
-LSFG_CONF = Path.home() / '.config/lsfg-vk/conf.toml'
-LSFG_LAYER = 'VkLayer_LSFGVK_frame_generation.json'
 LSFG_PREFIX = 'Nexus: '
-
-
-def lsfg_installed() -> bool:
-    dirs = [Path.home() / '.local/share/vulkan/implicit_layer.d',
-            Path('/usr/share/vulkan/implicit_layer.d'), Path('/etc/vulkan/implicit_layer.d')]
-    return any((d / LSFG_LAYER).exists() for d in dirs) and LSFG_CONF.exists()
 
 
 def _toml_chunks(text: str) -> list[str]:

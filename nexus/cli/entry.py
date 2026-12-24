@@ -827,7 +827,7 @@ def _hide_unavailable(parser) -> None:
 def _refuse_unavailable(parser, args) -> None:
     for a in _unavailable(parser):
         if getattr(args, a.dest) != a.default:
-            where = "on Windows" if sys.platform == 'win32' else "here (NEXUS_FEATURES)"
+            where = "on Windows" if platform.OS_NAME == 'windows' else "here (NEXUS_FEATURES)"
             print(f"{a.option_strings[0]} isn't available {where}.", file=sys.stderr)
             sys.exit(2)
 

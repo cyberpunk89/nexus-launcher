@@ -28,7 +28,7 @@ import re
 import time
 from datetime import datetime, timezone
 
-from nexus import facts, net, storeinfo
+from nexus import configfile, facts, net, storeinfo
 from nexus import paths as NX
 
 V = 1
@@ -77,11 +77,7 @@ def available() -> bool:
 def country() -> str:
     """Two letters for Steam's prices: [deals] country, else the system's own
     region, else US."""
-    from nexus.cli.config import load_config
-    try:
-        cc = str(load_config().get('deals_country') or '').strip()
-    except Exception:                       # noqa: BLE001
-        cc = ''
+    cc = configfile.load()['deals_country'] or ''
     if not re.fullmatch(r'[A-Za-z]{2}', cc):
         try:
             loc = locale.getlocale()[0] or ''
@@ -93,11 +89,7 @@ def country() -> str:
 
 
 def itad_key() -> 'str | None':
-    from nexus.cli.config import load_config
-    try:
-        return load_config().get('itad_key') or None
-    except Exception:                       # noqa: BLE001
-        return None
+    return configfile.load()['itad_key']
 
 
 def mask(text, key: 'str | None') -> str:

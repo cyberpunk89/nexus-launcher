@@ -2,7 +2,6 @@
 
 import hashlib
 import os
-import sys
 import time
 from pathlib import Path
 
@@ -11,7 +10,7 @@ from PyQt6.QtGui import (QBrush, QColor, QFont, QGuiApplication, QImage, QImageR
     QLinearGradient, QPainter, QPainterPath, QPixmap)
 from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 
-from nexus import net, paths as NX
+from nexus import net, paths as NX, platform
 
 from .motion import anim_ms  # noqa: F401  (NEXUS_NO_MOTION and the levels live there)
 from .theme import FONTS, P
@@ -645,7 +644,7 @@ def return_freed_images():
     160 MB still grew RSS to ~900 MB. A fixed threshold keeps every buffer of
     128 KB or more in its own mapping, unmapped on free. Called once, from
     main(); harmless where it doesn't apply."""
-    if not sys.platform.startswith('linux'):
+    if platform.OS_NAME != 'linux':
         return
     try:
         import ctypes

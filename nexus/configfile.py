@@ -14,6 +14,18 @@ from pathlib import Path
 
 from . import paths
 
+# The credentials config.toml can hold: (section, key, what it is).
+CONFIG_SECRETS = (('steamgriddb', 'api_key', 'SteamGridDB key'),
+                  ('gamedb', 'token', 'Game-db token'),
+                  ('torrent', 'password', 'torrent client password'),
+                  ('notify', 'ntfy_token', 'ntfy token'),
+                  ('steam', 'web_api_key', 'Steam Web API key'),
+                  ('itad', 'key', 'IsThereAnyDeal key'))
+# Nexus's own credentials in the environment: no installer or game needs to
+# see them, and no report shows them.
+SECRET_ENV = ('GITHUB_TOKEN', 'NEXUS_GAMEDB_TOKEN', 'STEAMGRIDDB_API_KEY', 'STEAM_WEB_API_KEY',
+              'ITAD_API_KEY')
+
 
 def as_bool(v, default: bool = True) -> bool:
     """`steam = "no"` is a truthy string; only real booleans, and the words

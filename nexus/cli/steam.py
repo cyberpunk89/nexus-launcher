@@ -10,7 +10,7 @@ import zlib
 from datetime import datetime
 from pathlib import Path
 
-from nexus import features, platform
+from nexus import configfile, features, platform
 
 from .common import (atomic_write, backup_file, log, make_slug, STEAM_CONFIG_VDF,
     STEAM_ROOT, VDF_ERRORS)
@@ -205,12 +205,14 @@ def resolve_steam_account() -> tuple[dict | None, str]:
     if not accounts:
         return None, 'no userdata profile on disk'
 
-    if STEAM_ACCOUNT_PIN:
-        hit = match_steam_account(STEAM_ACCOUNT_PIN, accounts)
+    # config again: only the CLI's main() sets the pin, the window's process doesn't
+    pin = STEAM_ACCOUNT_PIN or configfile.load()['steam_account']
+    if pin:
+        hit = match_steam_account(pin, accounts)
         if hit:
-            return hit, f'pinned to {STEAM_ACCOUNT_PIN!r}'
+            return hit, f'pinned to {pin!r}'
         known = ', '.join(steam_account_label(a) for a in accounts) or 'none'
-        print(f"  [!] Steam: pinned account {STEAM_ACCOUNT_PIN!r} not found "
+        print(f"  [!] Steam: pinned account {pin!r} not found "
               f"(have: {known}) — falling back to auto-detect.", file=sys.stderr)
 
     for a in accounts:

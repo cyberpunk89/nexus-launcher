@@ -30,7 +30,7 @@ from concurrent.futures import CancelledError, ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from .. import depot, net, paths, platform
+from .. import configfile, depot, net, paths, platform
 from . import account, Found
 from .epic_content import EpicError
 
@@ -51,8 +51,7 @@ _PAGE_CODE_RE = re.compile(r'authorizationCode["\']?\s*[:=]\s*["\']?([0-9A-Fa-f]
 
 def _cfg() -> dict:
     """config.toml, read when asked (the CLI has it loaded anyway)."""
-    from nexus.cli.config import load_config
-    return load_config()
+    return configfile.load()
 
 
 def client() -> dict:

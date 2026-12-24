@@ -595,6 +595,12 @@ class Whose(unittest.TestCase):
             w = F.whose({'steamid': None})
         self.assertEqual(w, {'steamid': str(76561197960265728 + 5), 'persona': 'Me',
                              'source': 'steam'})
+        two = [{'accountid': 1, 'account_name': 'one', 'logged_in': True, 'mtime': 2},
+               {'accountid': 2, 'account_name': 'two', 'mtime': 1}]
+        with mock.patch.object(steam, 'steam_accounts', return_value=two), \
+                mock.patch('nexus.configfile.load', return_value={'steam_account': 'two'}):
+            # the window's process, where the CLI's main() never set the pin
+            self.assertEqual(steam.resolve_steam_account()[0]['accountid'], 2)
         with mock.patch.object(steam, 'resolve_steam_account', return_value=(None, 'none')):
             self.assertIsNone(F.whose({'steamid': None})['steamid'])
 

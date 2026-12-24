@@ -18,8 +18,11 @@ import subprocess
 import tomllib
 from pathlib import Path
 
+from .launchedit import WRAPPER_RANK
 from .paths import PROTONGEN_CONFIG
 
+LSFG_CONF = Path.home() / '.config/lsfg-vk/conf.toml'
+LSFG_LAYER = 'VkLayer_LSFGVK_frame_generation.json'
 BUNDLED_RECIPES = Path(__file__).resolve().parent / 'data' / 'recipes.toml'
 PCI_IDS = [Path('/usr/share/hwdata/pci.ids'), Path('/usr/share/misc/pci.ids')]
 VENDORS = {'0x1002': 'amd', '0x10de': 'nvidia', '0x8086': 'intel'}
@@ -208,7 +211,6 @@ def this_pc(overrides: dict | None = None, hw: dict | None = None) -> dict:
     det.update({'rdna3': det['gen'] == 'rdna3', 'rdna4': det['gen'] == 'rdna4',
                 'rt': det['gen'] in RT_GENS})
     det['fsr4'] = det['rdna3'] or det['rdna4']
-    from nexus.cli.launchprofile import lsfg_installed, WRAPPER_RANK
     pkgs = {**_EXTRA_PKGS, **wrapper_pkgs()}
     names = sorted(set(WRAPPER_RANK) | {n for n in pkgs if n not in _EXTRA_PKGS})
     tools = {n: bool(shutil.which(n)) for n in names}
@@ -216,6 +218,12 @@ def this_pc(overrides: dict | None = None, hw: dict | None = None) -> dict:
     tools['vkbasalt'] = _vulkan_layer(*VKBASALT_LAYERS)
     return {**pc, 'tools': tools, 'pkg': {n: pkgs[n] for n in tools if n in pkgs},
             'detected': det, 'overrides': ov}
+
+
+def lsfg_installed() -> bool:
+    dirs = [Path.home() / '.local/share/vulkan/implicit_layer.d',
+            Path('/usr/share/vulkan/implicit_layer.d'), Path('/etc/vulkan/implicit_layer.d')]
+    return any((d / LSFG_LAYER).exists() for d in dirs) and LSFG_CONF.exists()
 
 
 def scan_game_dlls(folder, max_depth: int = 3, max_entries: int = 20000) -> dict:

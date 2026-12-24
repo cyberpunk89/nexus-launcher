@@ -785,7 +785,8 @@ class Config(unittest.TestCase):
             path.write_text('[epic]\nclient_id = " abc "\nclient_secret = "def"\n'
                             'user_agent = "UA/2"\nlabel = "Live-X"\n', encoding='utf-8')
             with mock.patch.object(cli_config, 'CONFIG_PATH', path), \
-                    mock.patch.object(gui_config, 'CONFIG_PATH', path):
+                    mock.patch.object(gui_config, 'CONFIG_PATH', path), \
+                    mock.patch('nexus.paths.CONFIG_PATH', path):
                 self.assertEqual([cli_config.load_config()[k] for k in self.KEYS],
                                  ['abc', 'def', 'UA/2', 'Live-X'])
                 self.assertFalse([k for k in gui_config.load_config() if k.startswith('epic_')])
