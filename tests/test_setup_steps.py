@@ -5,6 +5,8 @@ shows, and the service cards' answers. Offscreen, no CLI, no network."""
 import unittest
 from unittest import mock
 
+import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
+
 try:
     from test_gui_layout import nx
 except ImportError:             # run as tests.<module>

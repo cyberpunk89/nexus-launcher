@@ -11,6 +11,8 @@ from unittest import mock
 from PyQt6.QtCore import QEvent
 from PyQt6.QtGui import QFocusEvent
 
+import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
+
 try:
     from test_gui_layout import nx
 except ImportError:             # run as tests.<module>

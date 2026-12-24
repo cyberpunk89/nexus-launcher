@@ -9,6 +9,8 @@ import re
 import unittest
 from pathlib import Path
 
+import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
+
 NEXUS = Path(__file__).resolve().parent.parent / 'nexus'
 
 SHARED = ('net', 'gamedb', 'repackindex', 'repackfeed', 'torrent', 'hltb', 'storeinfo',

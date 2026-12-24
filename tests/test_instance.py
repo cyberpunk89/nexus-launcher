@@ -8,6 +8,8 @@ import sys
 import time
 import unittest
 
+import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
+
 try:
     from test_gui_layout import nx, REPO
 except ImportError:             # run as tests.<module>

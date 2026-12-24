@@ -5,6 +5,8 @@ nothing waits on the 90 ms tween (its end value is checked)."""
 import unittest
 from unittest import mock
 
+import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
+
 try:
     from test_gui_layout import nx
     from test_gui_category import lib_games

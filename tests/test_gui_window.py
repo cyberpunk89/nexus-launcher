@@ -11,6 +11,8 @@ from types import SimpleNamespace
 from datetime import datetime, timedelta
 from unittest import mock
 
+import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
+
 try:
     from test_gui_layout import nx, stop_leftovers, drop, flush_deletes, check_no_leaked_windows
 except ImportError:             # run as tests.<module>

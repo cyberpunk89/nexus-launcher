@@ -4,6 +4,7 @@ with the `cryptography` package as a second backend when it is installed."""
 import unittest
 from unittest import mock
 
+import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
 from nexus import crypto
 
 # NIST / McGrew-Viega GCM test cases, AAD empty.

@@ -7,6 +7,8 @@ import unittest
 from datetime import date
 from pathlib import Path
 
+import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
+
 try:
     from test_gui_layout import nx
     from test_events import event_toml, write_events

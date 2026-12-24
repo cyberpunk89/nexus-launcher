@@ -5,6 +5,8 @@ import sys
 import unittest
 from pathlib import Path
 
+import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
+
 try:
     import PyQt6.QtWidgets  # noqa: F401
 except ImportError:

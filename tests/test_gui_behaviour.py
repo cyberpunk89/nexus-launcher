@@ -7,6 +7,8 @@ import unittest
 from datetime import datetime
 from unittest import mock
 
+import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
+
 try:
     from test_gui_layout import nx, stop_leftovers, flush_deletes, check_no_leaked_windows
     from test_gui_window import fake_games

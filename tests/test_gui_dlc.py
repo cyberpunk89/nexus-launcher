@@ -5,6 +5,8 @@ name and id here is made up."""
 import unittest
 from unittest import mock
 
+import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
+
 try:
     from test_gui_layout import nx, stop_leftovers
 except ImportError:             # run as tests.<module>

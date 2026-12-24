@@ -6,6 +6,8 @@ Offscreen, every CLI call stubbed."""
 import unittest
 from unittest import mock
 
+import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
+
 try:
     from test_gui_layout import nx, check_no_leaked_windows
 except ImportError:             # run as tests.<module>

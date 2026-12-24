@@ -3,6 +3,8 @@ Invented titles only; no Qt, no network."""
 
 import unittest
 
+import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
+
 try:
     from nexus.gui import deal_model as dm
 except ImportError:         # pragma: no cover

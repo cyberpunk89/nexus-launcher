@@ -6,6 +6,8 @@ import ast
 import unittest
 from pathlib import Path
 
+import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
+
 ROOT = Path(__file__).resolve().parent.parent / 'nexus'
 # (module, the CLI module it asks) -> why. Add one only with a reason.
 ALLOWED = {
@@ -67,6 +69,28 @@ class Layers(unittest.TestCase):
                 if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name):
                     self.assertNotIn((n.value.id, n.attr), {('os', 'name'), ('sys', 'platform')},
                                      f"{mod}:{n.lineno}: use nexus.platform or features.has")
+
+
+class Sandboxed(unittest.TestCase):
+    def test_every_test_file_moves_home_before_it_loads_nexus(self):
+        """w-305: without tests.sandbox first, a test reads and writes the
+        real ~/.config/nexus and ~/.local/share/nexus."""
+        def names(node):
+            for n in ast.walk(node):
+                if isinstance(n, ast.Import):
+                    yield from ((a.name, n.lineno) for a in n.names)
+                elif isinstance(n, ast.ImportFrom):
+                    yield n.module or '', n.lineno
+        late = []
+        for p in sorted(Path(__file__).parent.glob('test_*.py')):
+            at = {}
+            for name, line in names(ast.parse(p.read_text('utf-8'))):
+                kind = 'sandbox' if name == 'tests.sandbox' else name.split('.')[0]
+                at[kind] = min(line, at.get(kind, line))
+            first = min((at[k] for k in ('nexus', 'test_gui_layout') if k in at), default=None)
+            if 'sandbox' not in at or (first is not None and at['sandbox'] > first):
+                late.append(p.name)
+        self.assertEqual(late, [], "import tests.sandbox before anything from nexus")
 
 
 if __name__ == '__main__':
