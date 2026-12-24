@@ -87,6 +87,31 @@ class Sending(Base):
         self.assertEqual(self.sent, [])
 
 
+class Overlap(Base):
+    def test_a_session_recorded_while_sending_stays_queued(self):
+        SP.record(EPIC, START, START + timedelta(minutes=10))
+
+        def post(*a):
+            SP.record(GOG, START, START + timedelta(minutes=20))
+            return self.post(*a)
+        self.assertEqual(SP.flush(post=post), {'sent': 1, 'kept': 0, 'dropped': 0})
+        self.assertEqual([s['store'] for s in self.queued()], ['gog'])
+        SP.flush(post=self.post)
+        self.assertEqual([m for m, *_ in self.sent], ['PUT', 'POST'])
+
+    def test_a_killed_flush_does_not_send_a_session_twice(self):
+        SP.record(EPIC, START, START + timedelta(minutes=10))
+        SP.record(EPIC, START, START + timedelta(minutes=20))
+
+        def post(*a):
+            if self.sent:
+                raise KeyboardInterrupt
+            return self.post(*a)
+        with self.assertRaises(KeyboardInterrupt):
+            SP.flush(post=post)
+        self.assertEqual(len(self.queued()), 1)
+
+
 class Failures(Base):
     def test_offline_401_429_and_5xx_wait_other_refusals_are_dropped(self):
         for status, kept in ((None, True), (401, True), (429, True), (503, True),

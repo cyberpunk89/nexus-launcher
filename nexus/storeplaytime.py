@@ -4,6 +4,8 @@ it, when that store's switch is on ([epic] / [gog] send_playtime, off by
 default). Sessions wait in a private queue (DATA_DIR/store-playtime/queue.json)
 and `flush` sends them; offline, a 401, 429 or 5xx keeps a session for next
 time, any other refusal drops it, and nothing older than KEEP_DAYS is sent.
+The queue is only changed under its lock, never held while sending: a game
+that closes meanwhile adds its session safely.
 
 - Epic: PUT library-service .../playtime/account/<account id>, the game's
   app name as artifactId, ISO start and end, a machine id kept here.
@@ -13,13 +15,14 @@ time, any other refusal drops it, and nothing older than KEEP_DAYS is sent.
 Only games installed from that store (registry `store` + `store_id`) are
 ever sent; a run under a minute is not."""
 
+import contextlib
 import json
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import net, paths
+from . import net, paths, platform
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +59,21 @@ def _save(data: dict) -> None:
         net.write_private(queue_path(), data)
     except OSError as e:
         log.warning("store play time: couldn't save the queue: %s", e)
+
+
+def _lock(name: str = 'queue.json'):
+    folder = queue_path().parent
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return platform.file_lock(folder / (name + '.lock'))
+
+
+def _forget(s: dict) -> None:
+    """Take one session, sent or dropped, out of the queue as it is now."""
+    with _lock():
+        data = _load()
+        with contextlib.suppress(ValueError):
+            data['sessions'].remove(s)
+        _save(data)
 
 
 def _enabled(store: str) -> bool:
@@ -96,25 +114,34 @@ def record(entry: dict, start: datetime, end: datetime) -> bool:
         return False
     if not _enabled(store):
         return False
-    data = _load()
-    data['sessions'].append({'store': store, 'game': game, 'slug': entry.get('slug'),
-                             'start': _utc(start).isoformat(), 'end': _utc(end).isoformat()})
-    _save(data)
+    try:
+        with _lock():
+            data = _load()
+            data['sessions'].append({
+                'store': store, 'game': game, 'slug': entry.get('slug'),
+                'start': _utc(start).isoformat(), 'end': _utc(end).isoformat()})
+            _save(data)
+    except OSError as e:
+        log.warning("store play time: couldn't queue a session: %s", e)
+        return False
     return True
 
 
-def _machine(data: dict) -> str:
-    if not data.get('machine'):
-        data['machine'] = str(uuid.uuid4())
-    return data['machine']
+def _machine() -> str:
+    with _lock():
+        data = _load()
+        if not data.get('machine'):
+            data['machine'] = str(uuid.uuid4())
+            _save(data)
+        return data['machine']
 
 
-def _request(s: dict, data: dict) -> tuple[str, str, dict]:
+def _request(s: dict) -> tuple[str, str, dict]:
     start, end = (datetime.fromisoformat(s[k]) for k in ('start', 'end'))
     if s['store'] == 'epic':
         z = lambda t: t.strftime('%Y-%m-%dT%H:%M:%S.000Z')     # noqa: E731
         return 'PUT', EPIC_URL.format(who=_who('epic')), {
-            'machineId': _machine(data), 'artifactId': s['game'],
+            'machineId': _machine(), 'artifactId': s['game'],
             'startTime': z(start), 'endTime': z(end), 'startSegment': True, 'endSegment': True}
     return 'POST', GOG_URL.format(game=s['game'], who=_who('gog')), {
         'session_date': int(start.timestamp()),
@@ -130,18 +157,28 @@ def flush(post=None, now: datetime | None = None) -> dict:
     (url, data, headers, method) -> bytes, for a test's stand-in."""
     post = post or _net_post
     now = _utc(now or datetime.now(timezone.utc))
-    data = _load()
-    keep, sent, dropped = [], 0, 0
+    try:
+        with _lock('flush'):                # one sender at a time: nothing goes twice
+            return _flush(post, now)
+    except OSError as e:
+        log.warning("store play time: couldn't open the queue: %s", e)
+        return {'sent': 0, 'kept': len(_load()['sessions']), 'dropped': 0}
+
+
+def _flush(post, now: datetime) -> dict:
+    kept, sent, dropped = 0, 0, 0
     tokens: dict[str, str | None] = {}
-    for s in data['sessions']:
+    for s in _load()['sessions']:
         try:
             end = datetime.fromisoformat(s['end'])
             if s.get('store') not in STORES or now - end > timedelta(days=KEEP_DAYS) \
                     or not _enabled(s['store']):
                 dropped += 1
+                _forget(s)
                 continue
         except (KeyError, TypeError, ValueError):
             dropped += 1
+            _forget(s)
             continue
         store = s['store']
         if store not in tokens:
@@ -150,21 +187,21 @@ def flush(post=None, now: datetime | None = None) -> dict:
             except NotSignedIn:
                 tokens[store] = None
         if not tokens[store]:
-            keep.append(s)                  # signed out for now: maybe later
+            kept += 1                       # signed out for now: maybe later
             continue
         try:
-            method, url, body = _request(s, data)
+            method, url, body = _request(s)
             post(url, json.dumps(body).encode(), {
                 'Authorization': f'Bearer {tokens[store]}',
                 'Content-Type': 'application/json'}, method)
             sent += 1
+            _forget(s)
         except net.NetError as e:
             status = getattr(e, 'status', None)
             if status is None or status in RETRY or status >= 500:
-                keep.append(s)
+                kept += 1
             else:
                 dropped += 1
+                _forget(s)
                 log.info("store play time: %s refused a session (HTTP %s)", store, status)
-    data['sessions'] = keep
-    _save(data)
-    return {'sent': sent, 'kept': len(keep), 'dropped': dropped}
+    return {'sent': sent, 'kept': kept, 'dropped': dropped}
