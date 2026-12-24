@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from nexus import pipeline, platform, saves
@@ -211,33 +212,57 @@ def _linked_prefix(entry: dict) -> bool:
     return bool(entry.get('wine_prefix')) and Path(entry['wine_prefix']).is_symlink()
 
 
-def cmd_uninstall(install_base: Path, slug: str, yes: bool = False,
-                  save_backup: bool = False, remove_snapshots: bool = False,
-                  adopted_skip: bool = True) -> None:
+@dataclass
+class _Game:
+    """What there is of one game to remove; None or empty for what isn't there."""
+    slug: str
+    entry: dict
+    dir: Path | None            # the folder Nexus owns
+    desktop: Path
+    artwork: Path | None
+    launcher: Path | None       # one of ours in LAUNCHERS_DIR; a launch.sh goes with the folder
+    unins: Path | None          # Windows: the game's own uninstaller
+    baseline: Path              # its integrity checksums: wrong for a reinstall
+    snaps: list                 # they hold copies of the saves: they go only when asked
+    save_src: object = None
+    save_hits: list = field(default_factory=list)
+
+    @property
+    def windows(self) -> bool:
+        return self.entry.get('platform') == 'windows'
+
+
+def _find_game(install_base: Path, slug: str) -> _Game:
     entry = registry_get(slug) or {}
-    owned_dir = _owned_game_dir(entry, install_base, slug)
-    if owned_dir is not None and not owned_dir.exists():
-        owned_dir = None
-    desktop = _desktop_path(slug)
-    artwork_dir = _owned_artwork_dir(entry, slug)
+    owned = _owned_game_dir(entry, install_base, slug)
+    artwork = _owned_artwork_dir(entry, slug)
     launcher = Path(entry['launcher']) if entry.get('launcher') else None
+    unins = Path(entry['uninstaller']) if (entry.get('platform') == 'windows'
+                                           and entry.get('uninstaller')) else None
+    return _Game(
+        slug=slug, entry=entry, dir=owned if owned and owned.exists() else None,
+        desktop=_desktop_path(slug), artwork=artwork if artwork and artwork.exists() else None,
+        launcher=launcher if (launcher and launcher.exists()
+                              and launcher.parent == LAUNCHERS_DIR) else None,
+        unins=unins if unins and unins.is_file() else None,
+        baseline=integrity_manifest_path(slug),
+        snaps=snapshot_dirs(entry, slug) if entry else [])
 
-    if not entry and not owned_dir and not desktop.exists():
-        print(f"Nothing found for slug '{slug}'")
-        sys.exit(1)
 
+def _refuse_if_in_use(g: _Game, yes: bool) -> bool:
+    """Stop (exit 2) while the game or, with a shortcut to remove, Steam runs.
+    Returns whether the game has a Steam shortcut."""
     # Deleting the folder of a running game fails halfway (Windows) or pulls
     # files out from under it (Linux); the GUI checks too, the CLI is the gate.
-    if entry and game_processes(entry):
-        print(f"'{entry.get('display_name') or slug}' is running. Quit it and try again; "
+    if g.entry and game_processes(g.entry):
+        print(f"'{g.entry.get('display_name') or g.slug}' is running. Quit it and try again; "
               f"nothing was removed.", file=sys.stderr)
         sys.exit(2)
-
     # Steam must be closed to remove the shortcut. Check this BEFORE deleting
     # anything: deleting the prefix and registry entry while leaving the
     # shortcut, its compatdata symlink and forced-tool mapping behind strands
     # all three with nothing left that knows about them.
-    has_shortcut = game_has_steam_shortcut(slug)
+    has_shortcut = game_has_steam_shortcut(g.slug)
     if has_shortcut and steam_is_running():
         if yes:
             print("Steam is running, and this game has a Steam shortcut that can only be "
@@ -247,188 +272,201 @@ def cmd_uninstall(install_base: Path, slug: str, yes: bool = False,
         if not _wait_for_steam_closed():
             print("Aborted — nothing was removed (Steam is still running).")
             sys.exit(2)
+    return has_shortcut
 
-    windows = entry.get('platform') == 'windows'
-    save_src, save_hits = None, []
-    # Windows looks only when it may back up (the manifest can be a download).
-    if owned_dir and (not windows or save_backup or not yes):
-        save_hits, save_src, why = _save_lookup(entry, owned_dir)[1:]
-        if why:
-            print(f"  {why}: nothing is backed up, and any saves in your user folder "
-                  f"are left where they are.")
 
-    # Snapshots hold copies of the saves, so they go only when asked; the
-    # integrity baseline is only checksums and would be wrong for a reinstall.
-    snaps = snapshot_dirs(entry, slug) if entry else []
-    baseline = integrity_manifest_path(slug)
-
-    print(f"About to remove '{slug}':")
-    unins = Path(entry['uninstaller']) if windows and entry.get('uninstaller') else None
-    if unins and unins.is_file():
-        print(f"  - run its uninstaller: {unins} (asks for admin)")
-    elif windows and owned_dir:
+def _print_plan(g: _Game) -> None:
+    print(f"About to remove '{g.slug}':")
+    if g.unins:
+        print(f"  - run its uninstaller: {g.unins} (asks for admin)")
+    elif g.windows and g.dir:
         print("  - no uninstaller found: the folder is removed instead")
-    if owned_dir:
-        print(f"  - install: {owned_dir}")
-    if launcher and launcher.exists() and launcher.parent == LAUNCHERS_DIR:
-        print(f"  - launcher: {launcher}")
-    if desktop.exists():
-        print(f"  - desktop: {desktop}")
-    if artwork_dir and artwork_dir.exists():
-        print(f"  - artwork: {artwork_dir}")
-    if baseline.exists():
-        print(f"  - integrity baseline: {baseline}")
+    if g.dir:
+        print(f"  - install: {g.dir}")
+    if g.launcher:
+        print(f"  - launcher: {g.launcher}")
+    if g.desktop.exists():
+        print(f"  - desktop: {g.desktop}")
+    if g.artwork:
+        print(f"  - artwork: {g.artwork}")
+    if g.baseline.exists():
+        print(f"  - integrity baseline: {g.baseline}")
     print("  - matching Steam shortcut + Heroic entry (if any)")
     print("  (install logs are kept)")
 
-    do_backup = save_backup
+
+def _back_up_saves(g: _Game, yes: bool, save_backup: bool) -> bool:
+    """Say what saves were found; whether to back them up (asked, unless a
+    flag already answers)."""
+    if not g.save_hits:
+        return save_backup
     # Where the index says (Windows, native Linux): said so. A Wine prefix keeps its old wording.
-    if save_hits and (windows or (save_src is not None and save_src.kind == 'manifest'
-                                  and save_src.prefix is None)):
-        print(f"  Found {len(save_hits)} save file(s) where this game keeps them.")
+    if g.windows or (g.save_src is not None and g.save_src.kind == 'manifest'
+                     and g.save_src.prefix is None):
+        print(f"  Found {len(g.save_hits)} save file(s) where this game keeps them.")
         if save_backup:
             print("  They will be backed up and offered back if you reinstall this game.")
         elif yes:
             print("  NOT backing them up (pass --save-backup to keep a copy).")
         else:
-            try:
-                ans = input("  Back them up before removing? [y/N] ").strip().lower()
-            except (EOFError, KeyboardInterrupt):
-                ans = 'n'
-            do_backup = ans in ('y', 'yes')
-    elif save_hits:
+            return said_yes("  Back them up before removing? [y/N] ")
+    else:
         if save_backup:
-            print(f"  Found what looks like save data ({len(save_hits)}+ file(s)) — "
-                  f"it will be backed up to ~/.local/share/nexus/saves/{slug}/ "
+            print(f"  Found what looks like save data ({len(g.save_hits)}+ file(s)) — "
+                  f"it will be backed up to ~/.local/share/nexus/saves/{g.slug}/ "
                   f"and offered back if you reinstall this game.")
-        elif yes and entry.get('adopted') and _linked_prefix(entry):
-            print(f"  Found what looks like save data ({len(save_hits)}+ file(s)) — "
+        elif yes and g.entry.get('adopted') and _linked_prefix(g.entry):
+            print(f"  Found what looks like save data ({len(g.save_hits)}+ file(s)) — "
                   f"NOT backing it up (pass --save-backup to copy it). The prefix is "
-                  f"{launcher_name(entry['adopted'])}'s and stays as it is.")
+                  f"{launcher_name(g.entry['adopted'])}'s and stays as it is.")
         elif yes:
-            print(f"  Found what looks like save data ({len(save_hits)}+ file(s)) — "
+            print(f"  Found what looks like save data ({len(g.save_hits)}+ file(s)) — "
                   f"NOT backing it up (pass --save-backup to keep it). It will be deleted "
                   f"with the rest of the prefix.")
         else:
-            print(f"  Found what looks like save data ({len(save_hits)}+ file(s)).")
-            try:
-                ans = input("  Back it up before removing? [y/N] ").strip().lower()
-            except (EOFError, KeyboardInterrupt):
-                ans = 'n'
-            do_backup = ans in ('y', 'yes')
+            print(f"  Found what looks like save data ({len(g.save_hits)}+ file(s)).")
+            return said_yes("  Back it up before removing? [y/N] ")
+    return save_backup
 
-    drop_snaps = remove_snapshots
-    if snaps:
-        where = snaps[0].parent
-        if remove_snapshots:
-            print(f"  Its {len(snaps)} snapshot(s) in {where} will be deleted too, and the "
-                  f"save copies in them with them.")
-        elif yes:
-            print(f"  Its {len(snaps)} snapshot(s) in {where} are kept (they hold copies of "
-                  f"its saves); pass --remove-snapshots to delete them, or use Storage > "
-                  f"Clean up later.")
-        else:
-            print(f"  It has {len(snaps)} snapshot(s) in {where}; they hold copies of its "
-                  f"saves.")
-            try:
-                ans = input("  Delete them too? [y/N] ").strip().lower()
-            except (EOFError, KeyboardInterrupt):
-                ans = 'n'
-            drop_snaps = ans in ('y', 'yes')
 
-    if not yes:
-        try:
-            ans = input("Proceed? [y/N] ").strip().lower()
-        except (EOFError, KeyboardInterrupt):
-            ans = 'n'
-        if ans not in ('y', 'yes'):
-            print("Aborted.")
-            return
-
-    if save_hits and do_backup:
-        result = (backup_source(slug, save_src) if save_src is not None
-                  else backup_prefix_saves(slug, owned_dir))
-        if result and result[2]:
-            _report_failed_copies(result[2], "save file(s)")
-            print(f"  Aborting before deleting anything; the partial backup is in "
-                  f"{result[0]}.", file=sys.stderr)
-            sys.exit(1)
-        if result:
-            backup_dir, count, _ = result
-            print(f"  Backed up {count} save file(s) to {backup_dir}")
-        elif save_backup:
-            print("  [!] Save backup found nothing to copy — aborting before deleting "
-                  "anything.", file=sys.stderr)
-            sys.exit(1)
-
-    if unins and unins.is_file() and not _run_uninstaller(unins):
-        sys.exit(1)
-
-    if has_shortcut and not remove_steam_shortcut(slug, require_steam_closed=False):
-        print("  [!] Could not remove the Steam shortcut — aborting before deleting "
-              "anything else.", file=sys.stderr)
-        sys.exit(1)
-    if not entry.get('adopted'):         # an adopted copy isn't in Heroic's library by us
-        remove_heroic_entry(slug, exe=entry.get('exe'))
-
-    if desktop.exists():
-        try:
-            desktop.unlink()
-        except OSError:
-            pass
-    # Only delete an external launcher (in LAUNCHERS_DIR); a game_dir/launch.sh
-    # is removed with the prefix below.
-    if launcher and launcher.exists() and launcher.parent == LAUNCHERS_DIR:
-        try:
-            launcher.unlink()
-        except OSError:
-            pass
-    if artwork_dir and artwork_dir.exists():
-        shutil.rmtree(artwork_dir, ignore_errors=True)
-    if windows:                 # what the uninstaller left: to the Recycle Bin
-        failed = []
-        if owned_dir and owned_dir.exists():
-            try:
-                platform.trash(owned_dir)
-            except OSError as e:
-                failed = [f"{owned_dir} ({e})"]
+def _drop_snapshots(g: _Game, yes: bool, remove_snapshots: bool) -> bool:
+    """Say what snapshots there are; whether to delete them too."""
+    if not g.snaps:
+        return remove_snapshots
+    where = g.snaps[0].parent
+    if remove_snapshots:
+        print(f"  Its {len(g.snaps)} snapshot(s) in {where} will be deleted too, and the "
+              f"save copies in them with them.")
+    elif yes:
+        print(f"  Its {len(g.snaps)} snapshot(s) in {where} are kept (they hold copies of "
+              f"its saves); pass --remove-snapshots to delete them, or use Storage > "
+              f"Clean up later.")
     else:
-        failed = _rmtree_collect(owned_dir) if owned_dir else []
+        print(f"  It has {len(g.snaps)} snapshot(s) in {where}; they hold copies of its "
+              f"saves.")
+        return said_yes("  Delete them too? [y/N] ")
+    return remove_snapshots
+
+
+def _save_copy(g: _Game, asked: bool) -> None:
+    """Back the saves up, or exit before anything is deleted."""
+    result = (backup_source(g.slug, g.save_src) if g.save_src is not None
+              else backup_prefix_saves(g.slug, g.dir))
+    if result and result[2]:
+        _report_failed_copies(result[2], "save file(s)")
+        print(f"  Aborting before deleting anything; the partial backup is in "
+              f"{result[0]}.", file=sys.stderr)
+        sys.exit(1)
+    if result:
+        backup_dir, count, _ = result
+        print(f"  Backed up {count} save file(s) to {backup_dir}")
+    elif asked:
+        print("  [!] Save backup found nothing to copy — aborting before deleting "
+              "anything.", file=sys.stderr)
+        sys.exit(1)
+
+
+def _delete_files(g: _Game) -> list[str]:
+    """The menu entry, launcher, artwork and the folder; the paths that
+    wouldn't go."""
+    if g.desktop.exists():
+        try:
+            g.desktop.unlink()
+        except OSError:
+            pass
+    if g.launcher:
+        try:
+            g.launcher.unlink()
+        except OSError:
+            pass
+    if g.artwork:
+        shutil.rmtree(g.artwork, ignore_errors=True)
+    if g.windows:                 # what the uninstaller left: to the Recycle Bin
+        failed = []
+        if g.dir and g.dir.exists():
+            try:
+                platform.trash(g.dir)
+            except OSError as e:
+                failed = [f"{g.dir} ({e})"]
+    else:
+        failed = _rmtree_collect(g.dir) if g.dir else []
     if shutil.which('update-desktop-database'):
         try:
             subprocess.run(['update-desktop-database', str(APPLICATIONS_DIR)],
                            capture_output=True, timeout=15)
         except (OSError, subprocess.TimeoutExpired):
             pass
+    return failed
+
+
+def _delete_snapshots(g: _Game) -> None:
+    left = [p for s in g.snaps for p in remove_game_dir(s)]
+    if left:
+        print(f"  [!] Could not delete {len(left)} path(s) of its snapshots, e.g. "
+              f"{left[0]}; Storage > Clean up lists them.", file=sys.stderr)
+    else:
+        try:
+            g.snaps[0].parent.rmdir()
+        except OSError:
+            pass
+        print(f"  Deleted {len(g.snaps)} snapshot(s).")
+
+
+def cmd_uninstall(install_base: Path, slug: str, yes: bool = False,
+                  save_backup: bool = False, remove_snapshots: bool = False,
+                  adopted_skip: bool = True) -> None:
+    g = _find_game(install_base, slug)
+    if not g.entry and not g.dir and not g.desktop.exists():
+        print(f"Nothing found for slug '{slug}'")
+        sys.exit(1)
+    has_shortcut = _refuse_if_in_use(g, yes)
+
+    # Windows looks only when it may back up (the manifest can be a download).
+    if g.dir and (not g.windows or save_backup or not yes):
+        g.save_hits, g.save_src, why = _save_lookup(g.entry, g.dir)[1:]
+        if why:
+            print(f"  {why}: nothing is backed up, and any saves in your user folder "
+                  f"are left where they are.")
+
+    _print_plan(g)
+    do_backup = _back_up_saves(g, yes, save_backup)
+    drop_snaps = _drop_snapshots(g, yes, remove_snapshots)
+    if not yes and not said_yes("Proceed? [y/N] "):
+        print("Aborted.")
+        return
+
+    if g.save_hits and do_backup:
+        _save_copy(g, asked=save_backup)
+    if g.unins and not _run_uninstaller(g.unins):
+        sys.exit(1)
+    if has_shortcut and not remove_steam_shortcut(slug, require_steam_closed=False):
+        print("  [!] Could not remove the Steam shortcut — aborting before deleting "
+              "anything else.", file=sys.stderr)
+        sys.exit(1)
+    if not g.entry.get('adopted'):       # an adopted copy isn't in Heroic's library by us
+        remove_heroic_entry(slug, exe=g.entry.get('exe'))
+
+    failed = _delete_files(g)
     if failed:
         # Keep the registry entry so the game stays visible and can be retried.
-        print(f"  [!] Could not delete {len(failed)} path(s) under {owned_dir}, e.g. "
+        print(f"  [!] Could not delete {len(failed)} path(s) under {g.dir}, e.g. "
               f"{failed[0]}", file=sys.stderr)
         print(f"Partially removed '{slug}' — fix the permissions and run --uninstall "
               f"again.", file=sys.stderr)
         sys.exit(1)
-    if windows and entry.get('store') == 'gog':
-        _remove_gog_keys(entry)
+    if g.windows and g.entry.get('store') == 'gog':
+        _remove_gog_keys(g.entry)
     try:
-        baseline.unlink(missing_ok=True)
+        g.baseline.unlink(missing_ok=True)
     except OSError as e:
-        print(f"  [!] Could not delete the integrity baseline {baseline} ({e})",
+        print(f"  [!] Could not delete the integrity baseline {g.baseline} ({e})",
               file=sys.stderr)
-    if snaps and drop_snaps:
-        left = [p for s in snaps for p in remove_game_dir(s)]
-        if left:
-            print(f"  [!] Could not delete {len(left)} path(s) of its snapshots, e.g. "
-                  f"{left[0]}; Storage > Clean up lists them.", file=sys.stderr)
-        else:
-            try:
-                snaps[0].parent.rmdir()
-            except OSError:
-                pass
-            print(f"  Deleted {len(snaps)} snapshot(s).")
+    if g.snaps and drop_snaps:
+        _delete_snapshots(g)
     unregister_game(slug)
-    if adopted_skip and entry.get('adopted') and entry.get('store') and entry.get('store_id'):
+    if adopted_skip and g.entry.get('adopted') and g.entry.get('store') and g.entry.get('store_id'):
         from .adopt import skip     # removed on purpose: the next sync doesn't bring it back
-        skip(entry['store'], entry['store_id'])
+        skip(g.entry['store'], g.entry['store_id'])
     print(f"Removed '{slug}'.")
 
 
@@ -538,6 +576,7 @@ def cmd_make_room(install_base: Path, pairs: list, keep: str | None = None,
 # below is inside a function, so the cycle resolves at call time.
 from .desktop import _desktop_path  # noqa: E402
 from .heroic import remove_heroic_entry  # noqa: E402
+from .installsteps import said_yes  # noqa: E402
 from .integrity import integrity_manifest_path  # noqa: E402
 from .manage import managed_entries  # noqa: E402
 from .registry import registry_get, unregister_game  # noqa: E402

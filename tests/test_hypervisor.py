@@ -17,7 +17,7 @@ import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus i
 from tests.test_repack_extras import make_repack  # noqa: E402
 from tests.test_repackindex import post, SITE  # noqa: E402
 from nexus import features, hypervisor, net, repackfeed, repackindex, safety  # noqa: E402
-from nexus.cli import install  # noqa: E402
+from nexus.cli import installsteps  # noqa: E402
 
 LINUX = mock.patch.object(features, 'FEATURES', features.ALL)
 WINDOWS = mock.patch.object(features, 'FEATURES', features.WINDOWS)
@@ -149,7 +149,7 @@ class Install(unittest.TestCase):
     def gate(self, **kw):
         args = SimpleNamespace(**{'ignore_safety': False, 'yes': True, **kw})
         with mock.patch.object(safety, 'check', return_value={'verdict': 'ok', 'findings': []}):
-            install.safety_gate(args, self.repack)
+            installsteps.safety_gate(args, self.repack)
 
     def test_safety_finding_per_edition(self):
         with LINUX:

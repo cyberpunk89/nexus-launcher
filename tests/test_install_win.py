@@ -18,6 +18,7 @@ sys.path.insert(0, str(REPO))
 import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
 from tests.oskind import linux_only, windows_only  # noqa: E402
 from tests.installer_bytes import inno_exe, msi_file, nsis_exe  # noqa: E402
+from tests.patching import patch_cli  # noqa: E402
 from nexus import features, platform, saves  # noqa: E402
 from nexus import cli as fi  # noqa: E402
 from nexus.cli import entry  # noqa: E402
@@ -89,7 +90,7 @@ class Harness(unittest.TestCase):
                   mock.patch.object(platform, 'create_shortcut', self.fake_lnk),
                   mock.patch.object(platform, 'defender_detections', return_value=[]),
                   mock.patch.object(platform, 'install_base_warnings', return_value=[]),
-                  mock.patch.object(IW, '_install_session')):        # keep-awake helper
+                  patch_cli('_install_session', home='repack')):        # keep-awake helper
             p.start()
             self.addCleanup(p.stop)
         self.addCleanup(self.forget, 'test-game')
@@ -229,7 +230,7 @@ class WindowsInstall(Harness):
         self.assertEqual(left, [])
 
     def test_refused_disk_marks_reason_disk(self):
-        with mock.patch.object(IW, 'preflight_hard_disk_check', return_value=False):
+        with patch_cli('preflight_hard_disk_check', return_value=False):
             code, out, written, meta, left = self.tracked_install()
         self.assertEqual(code, 1, out)
         self.assertIn("insufficient disk space", out)

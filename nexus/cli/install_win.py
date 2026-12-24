@@ -12,8 +12,7 @@ from pathlib import Path
 
 from nexus import appx, platform
 
-from .common import (ARTWORK_DIR, dir_size_bytes, emit_event, log, LOG_DIR, Logger, make_slug,
-    use_logger)
+from .common import ARTWORK_DIR, emit_event, log, LOG_DIR, Logger, make_slug, use_logger
 
 FITGIRL_FAQ = 'https://fitgirl-repacks.site/faq/'
 
@@ -35,171 +34,62 @@ def cmd_install_win(args, install_base: Path) -> None:
 
 
 def _install_win(args, install_base: Path, report: 'InstallReport') -> None:
-    repack_dir = Path(args.repack_dir).resolve()
-    if not repack_dir.is_dir():
-        print(f"Error: '{repack_dir}' is not a directory", file=sys.stderr)
-        sys.exit(1)
-    safety_gate(args, repack_dir)
-    report.begin()
+    repack_dir = S.open_repack(args, report)
+    job = S.make_job(args, install_base, report, repack_dir,
+                     slug_for=lambda slug: _case_free_slug(slug, install_base))
+    game_dir = job.game_dir
+    setup_log = LOG_DIR / f"{job.slug}-setup.log"
 
-    info = repack_info(repack_dir)
-    display_name, slug = ((args.name, make_slug(args.name)) if args.name
-                          else (info['name'], info['slug']))
-    slug = _case_free_slug(slug, install_base)
-    report.slug = slug
-    game_dir = install_base / slug
-    unattended = args.unattended or (not args.interactive and
-                                     load_config().get('unattended', True))
-    repack_size = dir_size_bytes(repack_dir)
-    setup_log = LOG_DIR / f"{slug}-setup.log"
+    S.start_log(job)
+    _say_plan(job)
+    if not args.yes and S.ask("Proceed? [Y/n] ") in (None, 'n', 'no'):
+        log.print("Aborted.")
+        sys.exit(0)
 
-    log_path = None
-    if args.log or args.debug:
-        log_path = LOG_DIR / f"{slug}-{datetime.now():%Y%m%d-%H%M%S}.log"
-    use_logger(Logger(log_path))
+    S.verify(job, '1/3')
+    setup_exe = S.the_setup(job)
+    S.check_room(job)
 
-    log.section("FitGirl Installer")
-    log.print(f"  Game:        {display_name}")
-    log.print(f"  Slug:        {slug}")
-    log.print(f"  Source:      {repack_dir}")
-    log.print(f"  Install to:  {game_dir}")
-    log.print(f"  Installer:   {'silent (no setup window)' if unattended else 'setup window'}, "
-              f"as administrator")
-    for why in platform.install_base_warnings(install_base):
-        log.print(f"  [!] {install_base}: {why}.")
-    if not platform.long_paths_enabled() and len(str(game_dir)) > LONG_PATH_ROOM:
-        log.print(f"  [!] {game_dir} is {len(str(game_dir))} characters long and Windows' long "
-                  f"paths are off: a deep game folder may pass 260 and fail to install.")
-    if args.force and game_dir.exists():
-        log.print("  --force:     the existing install will be moved aside, not deleted")
-    if log.log_path:
-        log.print(f"  Log file:    {log.log_path}")
-    log.print()
-
-    if not args.yes:
-        try:
-            ans = input("Proceed? [Y/n] ").strip().lower()
-        except (EOFError, KeyboardInterrupt):
-            ans = 'n'
-        if ans in ('n', 'no'):
-            log.print("Aborted.")
-            sys.exit(0)
-
-    log.print("\n[1/3] Verifying files..." if args.verify
-              else "\n[1/3] Skipping file verification (use --verify to enable).")
-    if args.verify:
-        if not verify_bins(repack_dir, on_bytes=report.verify):
-            log.print("\nVerification FAILED. Re-download the corrupted files.")
-            sys.exit(1)
-        log.print("  All checked files OK.")
-
-    setup_exe = find_setup_exe(repack_dir)
-    if not setup_exe:
-        log.print("Error: No setup.exe found in the repack directory.", flush=True)
-        sys.exit(1)
-    if not preflight_hard_memory_check(skip=args.skip_mem_check):
-        log.print("\nAborted due to low memory.")
-        sys.exit(1)
-    if not preflight_hard_disk_check(install_base, repack_size, skip=args.skip_disk_check):
-        refuse_low_disk(report)
-
-    if args.force and game_dir.exists():
-        aside = game_dir.with_name(f"{game_dir.name}.old-{datetime.now():%Y%m%d-%H%M%S}")
-        try:
-            game_dir.rename(aside)
-        except OSError as e:
-            log.print(f"  [!] --force: could not move {game_dir} aside ({e}).")
-            sys.exit(1)
-        log.print(f"  --force: moved the old install to {aside}")
+    S.move_old_aside(job)
     created = not game_dir.exists()
     had_game = not created and bool(exe_candidates(game_dir))
     game_dir.mkdir(parents=True, exist_ok=True)
-    resume = [str(repack_dir) if a == args.repack_dir else a
-              for a in sys.argv[1:] if a != '--force']
-    if args.repack_dir not in sys.argv[1:]:
-        resume.insert(0, str(repack_dir))
-    write_incomplete_marker(game_dir, {
-        'name': display_name, 'source': str(repack_dir), 'argv': resume,
-        'started': datetime.now().isoformat(timespec='seconds')})
-    _install_session(slug, display_name, game_dir)
+    S.mark_unfinished(job)
 
     log.print(f"\n[2/3] Running {setup_exe.name} as administrator...")
-    report.stage('install', "Installing" if unattended else "Installing in the setup window")
+    report.stage('install',
+                 "Installing" if job.unattended else "Installing in the setup window")
     setup_started = datetime.now().isoformat(timespec='seconds')
     # An update goes on top of the installed game: no size to expect.
     with report.measure(game_dir, report.expected, update=not created):
-        rc = _run_setup(setup_exe, game_dir, setup_log, unattended)
-    if rc is None:                          # declined at the UAC prompt
-        log.print("\n  Install cancelled at the admin prompt. Nothing was installed.")
-        clear_incomplete_marker(game_dir)
-        if created:
-            _remove_if_empty(game_dir)
-        emit_event('install-cancelled', {'slug': slug, 'why': 'uac'})
-        report.failed('uac')
-        log.close()
-        sys.exit(1)
-    if rc == 0:
-        log.print("\n  Installer closed.")
-    else:
-        log.print(f"\n  [!] Installer exited with code {rc} — it may not have finished. "
-                  f"Checking for the game anyway...")
+        rc = _run_setup(setup_exe, game_dir, setup_log, job.unattended)
+    if rc is None:
+        _declined(job, created)
+    S.say_setup_ended(rc)
 
     log.print("\n[3/3] Searching for the game executable...")
     report.stage('finish', "Looking for the game")
     cands = exe_candidates(game_dir)
-    game_exe = cands[0][1] if cands else None
     # Defender may take a game file mid-install (FF XV Pocket Edition's
     # vcruntime140_1_app.dll, in the VM) and the game then can't start, even
     # with its exe in place: not an install to register.
-    quarantined = explain_failed_install(setup_log, [repack_dir, game_dir], slug,
+    quarantined = explain_failed_install(setup_log, [repack_dir, game_dir], job.slug,
                                          since=setup_started,
-                                         read_log=not game_exe or rc != 0)
-    if not game_exe or quarantined:
-        log.print("\n  [!] " + ("NO GAME EXECUTABLE FOUND — the install did not complete."
-                               if not game_exe else
-                               "Windows Defender removed game files, so it won't run: "
-                               "not adding it to the library."))
-        log.print(f"      Setup log: {setup_log}")
-        log.print(f"      Folder kept for a retry: {game_dir}")
-        if unattended and not quarantined:
-            log.print("      The silent installer may not suit this repack: try again with "
-                      "the setup window (--interactive).")
-            emit_event('retry-interactive', {'slug': slug})
-        log.close()
-        sys.exit(1)
+                                         read_log=not cands or rc != 0)
+    if not cands or quarantined:
+        _not_installed(job, setup_log, bool(cands), quarantined)
     if had_game and rc != 0:
         log.print(f"\n      Setup log: {setup_log}")
-        refuse_failed_setup(slug, display_name, unattended)
-    log.print(f"  Found: {game_exe.relative_to(game_dir)}")
-    emit_event('exe-candidates', {'slug': slug, 'chosen': str(game_exe), 'candidates': [
-        {'path': str(p), 'size': n} for n, p in cands[:3]]})
+        refuse_failed_setup(job.slug, job.name, job.unattended)
+    game_exe = S.say_found(job, cands, game_dir)
 
     report.stage('finish', "Adding it to your library")
-    done = _finish_install_win(args, slug=slug, display_name=display_name, game_dir=game_dir,
-                               game_exe=game_exe, install_base=install_base, repack={
-                                   'repack_fingerprint': repack_fingerprint(repack_dir),
-                                   'repack_version': info['version'],
-                                   'repack_source': str(repack_dir),
-                                   'repack_installed_at':
-                                       datetime.now().isoformat(timespec='seconds')})
-
+    done = _finish_install_win(args, slug=job.slug, display_name=job.name, game_dir=game_dir,
+                               game_exe=game_exe, install_base=install_base,
+                               repack=S.repack_facts(job))
     if created:                 # a fresh install may stand in for an uninstalled one
-        _offer_save_backup(args, slug, game_dir)
-
-    trashed = False
-    if rc != 0:
-        log.print("\n  [!] Setup ended with an error: keeping the repack in case the game "
-                  "needs it again.")
-    elif args.trash_repack or done['config'].get('trash_repack'):
-        try:
-            platform.trash(repack_dir)
-            trashed = True
-            log.print(f"\nMoved the repack folder to the Recycle Bin: {repack_dir}")
-        except OSError as e:
-            log.print(f"\n  [!] Could not move the repack to the Recycle Bin ({e}).")
-    report.installed(slug)
-    emit_event('installed', {'slug': slug, 'name': display_name, 'source': str(repack_dir),
-                             'repack_trashed': trashed, 'steam_pending': done['steam_pending']})
+        _offer_save_backup(args, job.slug, game_dir)
+    S.finish_repack(job, rc, done['config'], done['steam_pending'], "Recycle Bin")
 
     log.section("Done!")
     log.print(f"  Installed to:  {game_dir}")
@@ -209,11 +99,58 @@ def _install_win(args, install_base: Path, report: 'InstallReport') -> None:
     if done['steam_appid']:
         log.print("  Steam:         added to library (restart Steam to see it)")
     elif done['steam_pending']:
-        log.print(f"  Steam:         waiting for Steam to close (nexus-cli --steam {slug})")
+        log.print(f"  Steam:         waiting for Steam to close (nexus-cli --steam {job.slug})")
     if log.log_path:
         log.print(f"  Log file:      {log.log_path}")
-    log.print(f"\n  To play:  nexus-cli --launch {slug}\n")
+    log.print(f"\n  To play:  nexus-cli --launch {job.slug}\n")
     log.close()
+
+
+def _say_plan(job: 'S.Job') -> None:
+    """Where it goes, how setup runs, and what about the folder may not work."""
+    d = job.game_dir
+    log.print(f"  Install to:  {d}")
+    log.print(f"  Installer:   {'silent (no setup window)' if job.unattended else 'setup window'}, "
+              f"as administrator")
+    for why in platform.install_base_warnings(job.base):
+        log.print(f"  [!] {job.base}: {why}.")
+    if not platform.long_paths_enabled() and len(str(d)) > LONG_PATH_ROOM:
+        log.print(f"  [!] {d} is {len(str(d))} characters long and Windows' long "
+                  f"paths are off: a deep game folder may pass 260 and fail to install.")
+    if job.args.force and d.exists():
+        log.print("  --force:     the existing install will be moved aside, not deleted")
+    if log.log_path:
+        log.print(f"  Log file:    {log.log_path}")
+    log.print()
+
+
+def _declined(job: 'S.Job', created: bool) -> None:
+    """The admin prompt was declined: put things back and exit."""
+    log.print("\n  Install cancelled at the admin prompt. Nothing was installed.")
+    clear_incomplete_marker(job.game_dir)
+    if created:
+        _remove_if_empty(job.game_dir)
+    emit_event('install-cancelled', {'slug': job.slug, 'why': 'uac'})
+    job.report.failed('uac')
+    log.close()
+    sys.exit(1)
+
+
+def _not_installed(job: 'S.Job', setup_log: Path, has_exe: bool, quarantined) -> None:
+    """No game, or one Defender took files from: say so and exit, with the
+    folder kept for a retry and nothing registered."""
+    log.print("\n  [!] " + ("NO GAME EXECUTABLE FOUND — the install did not complete."
+                           if not has_exe else
+                           "Windows Defender removed game files, so it won't run: "
+                           "not adding it to the library."))
+    log.print(f"      Setup log: {setup_log}")
+    log.print(f"      Folder kept for a retry: {job.game_dir}")
+    if job.unattended and not quarantined:
+        log.print("      The silent installer may not suit this repack: try again with "
+                  "the setup window (--interactive).")
+        emit_event('retry-interactive', {'slug': job.slug})
+    log.close()
+    sys.exit(1)
 
 
 def _finish_install_win(args, *, slug: str, display_name: str, game_dir: Path, game_exe: Path,
@@ -632,15 +569,14 @@ def explain_failed_install(setup_log: Path, folders: list[Path], slug: str,
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
+from . import installsteps as S  # noqa: E402
 from .config import load_config  # noqa: E402
 from .desktop import write_start_menu_entry  # noqa: E402
 from .importgame import guess_name, import_source  # noqa: E402
-from .install import _best_effort, safety_gate  # noqa: E402
+from .install import _best_effort  # noqa: E402
 from .registry import load_registry, register_game, registry_get  # noqa: E402
-from .repack import (_install_session, clear_incomplete_marker, exe_candidates, find_setup_exe,
-    INNO_SILENT, InstallReport, preflight_hard_disk_check, preflight_hard_memory_check,
-    refuse_failed_setup, refuse_low_disk,
-    repack_fingerprint, repack_info, verify_bins, write_incomplete_marker)  # noqa: E402
+from .repack import (clear_incomplete_marker, exe_candidates, INNO_SILENT, InstallReport,
+    refuse_failed_setup)  # noqa: E402
 from .sgdb import fetch_artwork  # noqa: E402
 from nexus.installers import identify, silent_args, UNVERIFIED_SILENT  # noqa: E402
 from .steam import add_steam_shortcut_native, steam_is_running  # noqa: E402
