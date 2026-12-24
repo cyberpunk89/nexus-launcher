@@ -1001,7 +1001,7 @@ class GogSettings(unittest.TestCase):
         self.assertTrue(page.epic_code_row.available)
         # Open sign-in asks the CLI for the address (it knows the [epic] override)
         opened = []
-        with mock.patch('nexus.gui.settings.QDesktopServices') as qds:
+        with mock.patch('nexus.gui.settings_accounts.QDesktopServices') as qds:
             page.stores['epic'].open_sign_in()
             args, ucb, kw = self.calls[-1]
             self.assertEqual(args, ['--store-sign-in-url', 'epic', '--json'])

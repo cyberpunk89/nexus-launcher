@@ -1581,4 +1581,4 @@ from .widgets import (scroll_page, clear_layout, FlowLayout, glyph_pixmap, label
     icon_label)  # noqa: E402
 from .details import Disclosure  # noqa: E402
 from .baseprofile import base_chips, chip_label  # noqa: E402
-from .settings import SettingRow, Switch  # noqa: E402
+from .settings_controls import SettingRow, Switch  # noqa: E402

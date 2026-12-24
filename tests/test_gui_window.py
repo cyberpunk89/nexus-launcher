@@ -4756,7 +4756,7 @@ class Window(unittest.TestCase):
             self.assertFalse(any(x.isChecked() for x in sws))       # off each open
             for i in pick:
                 sws[i].click()
-            with mock.patch('nexus.gui.settings.QFileDialog.getSaveFileName',
+            with mock.patch('nexus.gui.settings_system.QFileDialog.getSaveFileName',
                             return_value=('/tmp/x.tar.gz', '')) as dlg:
                 m.primary.click()
             self.assertEqual(dlg.call_count, 1)
@@ -4764,7 +4764,7 @@ class Window(unittest.TestCase):
             self.assertEqual(sent[-1], ['--export-settings', '/tmp/x.tar.gz', *want])
         # Cancel: no save dialog, nothing sent; the dialog's Cancel: nothing sent.
         page._export()
-        with mock.patch('nexus.gui.settings.QFileDialog.getSaveFileName') as dlg:
+        with mock.patch('nexus.gui.settings_system.QFileDialog.getSaveFileName') as dlg:
             w._escape()
             self.assertEqual(dlg.call_count, 0)
             page._export()

@@ -1285,7 +1285,7 @@ class Settings(unittest.TestCase):
         page, saved, _ = self.page({'import_steam_log': True})
         self.assertTrue(page.steam_log.isChecked())
         forgot = []
-        with mock.patch('nexus.gui.settings.cli_cache_forget', lambda args: forgot.append(list(args))):
+        with mock.patch('nexus.gui.settings_system.cli_cache_forget', lambda args: forgot.append(list(args))):
             page.steam_log.toggle()                       # nothing else wired it: must save by itself
         self.assertEqual(saved[-1], {('history', 'import_steam_log'): False})
         self.assertIn(['--history', '--json'], forgot)
@@ -1329,7 +1329,7 @@ class Settings(unittest.TestCase):
                 page, saved, _ = self.page({'ledger': True})
                 self.assertTrue(page.ledger.isChecked())
                 forgot = []
-                with mock.patch('nexus.gui.settings.cli_cache_forget',
+                with mock.patch('nexus.gui.settings_system.cli_cache_forget',
                                 lambda args: forgot.append(list(args))):
                     page.ledger.toggle()
                 self.assertEqual(saved[-1], {('history', 'ledger'): False})

@@ -1816,7 +1816,9 @@ from .newspage import NewsPage  # noqa: E402
 from .prefs import LibraryPrefs  # noqa: E402
 from .protonpage import ProtonPage  # noqa: E402
 from .quickmenu import QuickMenu  # noqa: E402
-from .settings import SettingsPage, STEAM_KEY_ENV, STORE_ACCOUNTS, torrent_problem  # noqa: E402
+from .settings import SettingsPage  # noqa: E402
+from .settings_accounts import STEAM_KEY_ENV, STORE_ACCOUNTS  # noqa: E402
+from .settings_play import torrent_problem  # noqa: E402
 from . import accounts  # noqa: E402
 from .storage import StoragePage  # noqa: E402
 from .report_page import ReportPage  # noqa: E402

@@ -1377,8 +1377,10 @@ class SetupPage(QWidget):
 from .dash_base import GlyphBadge  # noqa: E402
 from .details import Disclosure  # noqa: E402
 from .jobs import cli_json  # noqa: E402
-from .settings import (FRIENDS_DESC, SGDB_KEY_URL, STEAM_KEY_RE, STEAM_KEY_URL,  # noqa: E402
-    Swatch, Switch)
+from .settings_accounts import (FRIENDS_DESC, SGDB_KEY_URL, STEAM_KEY_RE,  # noqa: E402
+    STEAM_KEY_URL)  # noqa: E402
+from .settings_look import Swatch  # noqa: E402
+from .settings_controls import Switch  # noqa: E402
 from .topbar import Wordmark  # noqa: E402
 from .widgets import (scroll_page, amp, clear_layout, FlowLayout, icon_label, label,  # noqa: E402
     plain_label, secret_field, set_glyph_icon)

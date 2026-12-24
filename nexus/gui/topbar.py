@@ -746,5 +746,5 @@ class CollectionLookPicker(QWidget):
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a method, so the cycle resolves at call time.
-from .settings import Swatch  # noqa: E402
+from .settings_look import Swatch  # noqa: E402
 from .widgets import amp, icon_label, label, set_glyph_icon  # noqa: E402

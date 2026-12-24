@@ -1438,5 +1438,6 @@ from .config import ConfigError, load_config, save_config  # noqa: E402
 from .gameinfo import is_installed  # noqa: E402
 from .install import base_new_games  # noqa: E402
 from .jobs import cli_json, in_thread, Job  # noqa: E402
-from .settings import SettingsPage, torrent_problem  # noqa: E402
+from .settings import SettingsPage  # noqa: E402
+from .settings_play import torrent_problem  # noqa: E402
 from .widgets import notify_desktop, start_steam  # noqa: E402

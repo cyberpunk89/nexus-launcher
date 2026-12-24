@@ -20,9 +20,9 @@ from nexus import events
 from nexus.platform import profile
 
 from . import intro
-from .settings import SegmentedControl, SettingRow, SettingsSection, Switch
+from .settings_controls import SettingRow, SettingsSection, Switch
 from .theme import G, P, scaled, SP, THEMES
-from .widgets import crumb_row, label
+from .widgets import crumb_row, label, SegmentedControl
 
 SWITCH = ((False, "Off"), (True, "On"))
 

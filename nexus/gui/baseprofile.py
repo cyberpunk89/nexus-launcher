@@ -967,6 +967,6 @@ from .jobs import cli_json  # noqa: E402
 from .launchpages import screen_mode  # noqa: E402
 from .launchpanel import (_kicker, _UPSCALER_TEXT, gpu_text, LaunchPanel,  # noqa: E402
     pc_line, perf_of)  # noqa: F401  (pc_line: the strip's words, tested from here)
-from .settings import Switch  # noqa: E402
+from .settings_controls import Switch  # noqa: E402
 from .config import steam_running  # noqa: E402
 from .widgets import ask, clear_layout, NoWheelCombo, TickList  # noqa: E402

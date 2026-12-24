@@ -1471,6 +1471,6 @@ class LaunchPanel(QWidget):
 # below is inside a function, so the cycle resolves at call time.
 from .dash_base import ClickRow  # noqa: E402
 from .details import ElideLabel  # noqa: E402
-from .settings import Switch  # noqa: E402
+from .settings_controls import Switch  # noqa: E402
 from .launchpages import AddPage, format_line, PAGES, screen_mode  # noqa: E402
 from .widgets import clear_layout, icon_button, NoWheelCombo, SegmentedControl  # noqa: E402

@@ -131,7 +131,7 @@ class CouchRow(CouchRowBase):
         h = self.box
         self.switch = self.meter = self.lt = self.gt = None
         if choices is SWITCH:
-            from .settings import Switch
+            from .settings_controls import Switch
             self.switch = Switch(title)
             self.switch.setFixedSize(int(Switch.W * scale), int(Switch.H * scale))
             self.switch.setFocusPolicy(Qt.FocusPolicy.NoFocus)

@@ -303,7 +303,7 @@ class Window(unittest.TestCase):
         self.assertEqual(page.upd_result.text(), "Checking…")
         self.assertFalse(page.upd_result.isHidden())
         self.assertFalse(page.upd_btn.isEnabled())
-        with mock.patch.object(settings.updates, 'check', return_value={'state': 'off'}) as check:
+        with mock.patch.object(updates, 'check', return_value={'state': 'off'}) as check:
             calls[0][0]()
         check.assert_called_once_with(force=True)
 
@@ -749,7 +749,7 @@ class UpdaterGui(unittest.TestCase):
             page = settings.SettingsPage()
             self.addCleanup(page.deleteLater)
             page.update_found.connect(found.append)
-            with mock.patch.object(settings.updates, 'in_app', return_value=True):
+            with mock.patch.object(updates, 'in_app', return_value=True):
                 page.upd_btn.click()
         self.assertEqual(found, [self.REL])
         self.assertIn("Update is just above", page.upd_result.text())

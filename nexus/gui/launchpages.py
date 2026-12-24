@@ -1267,7 +1267,7 @@ PAGES = {'gamescope': GamescopePage, 'framecap': FramecapPage, 'framegen': Frame
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
 from .launchpanel import _kicker, framegen_spec, gs_spec, perf_of  # noqa: E402
-from .settings import Switch  # noqa: E402
+from .settings_controls import Switch  # noqa: E402
 from .details import ElideLabel  # noqa: E402
 from .widgets import (amp, ask, clear_layout, FlowLayout, NoWheelCombo,  # noqa: E402
     protongen_code_preview, SegmentedControl, soft_wrap)

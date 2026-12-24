@@ -31,7 +31,7 @@ from . import effects, snow
 from .art import ART
 from .deals import steam_hero_url
 from .event_panel import Chip, game_line, dates_line
-from .settings import SettingRow
+from .settings_controls import SettingRow
 from .theme import CORNERS, event_face, FONTS, FS, LOOK, P, R, scaled, SP, THEMES
 from .widgets import label
 
