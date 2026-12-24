@@ -1656,6 +1656,26 @@ class GamePanel(unittest.TestCase):
         return [k for k in self.p.tabs.keys() if not self.p.tabs.item(k).isHidden()]
 
     @linux_features
+    def test_roll_back_is_offered_only_when_it_can_be_undone(self):
+        # Old snapshots of a game that is a plain folder now: the CLI refuses
+        # to roll back, so the page offers Enable snapshots instead.
+        snap = {'name': '20261020-120000-update', 'label': "Before an update",
+                'created': '2026-10-20T12:00:00'}
+
+        def buttons():
+            return [b.text() for i in range(self.p.snap_rows.count())
+                    for b in self.p.snap_rows.itemAt(i).widget().findChildren(QPushButton)
+                    if b.text() == "Roll back"]
+        self.repack()
+        self.p._fill_snapshots({'available': True, 'convertible': False, 'snapshots': [snap]})
+        self.assertEqual(buttons(), ["Roll back"])
+        self.p._fill_snapshots({'available': False, 'convertible': True, 'why': "x",
+                                'snapshots': [snap]})
+        self.assertEqual(buttons(), [])
+        self.assertFalse(self.p.snap_enable.isHidden())
+        self.assertIn("Enable snapshots to roll back", self.p.snap_note.text())
+
+    @linux_features
     def test_a_repack_has_four_tabs_and_old_keys_still_open_them(self):
         self.repack(achievements=[1, 4])
         p = self.p

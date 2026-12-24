@@ -1697,7 +1697,10 @@ class DetailsPanel(QFrame):
         self.snap_take.setVisible(bool(s.get('available')))
         self.snap_enable.setVisible(bool(s.get('convertible')))
         if not s.get('available'):
-            self.snap_note.setText(f"Not available: {s.get('why')}." if s.get('why') else "")
+            self.snap_note.setText(
+                "Enable snapshots to roll back to one of these: what's there now is then kept "
+                "as a snapshot too." if snaps and s.get('convertible') else
+                f"Not available: {s.get('why')}." if s.get('why') else "")
         elif not snaps:
             self.snap_note.setText("None yet. One is taken before every update, Proton change "
                                    "and winetricks run.")
@@ -1713,9 +1716,10 @@ class DetailsPanel(QFrame):
             text = label(f"{x['label']}\n{when}", None, wrap=True)
             text.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             row.addWidget(text, 1)
-            back = QPushButton("Roll back")
-            back.clicked.connect(lambda _=False, n=x['name']: self._act(f"rollback:{n}"))
-            row.addWidget(back)
+            if s.get('available'):          # else the CLI refuses: nothing could undo it
+                back = QPushButton("Roll back")
+                back.clicked.connect(lambda _=False, n=x['name']: self._act(f"rollback:{n}"))
+                row.addWidget(back)
             rm = icon_button(G['trash'], "Delete this snapshot", 28, "Ghost")
             rm.clicked.connect(lambda _=False, n=x['name']: self._act(f"snapshot-delete:{n}"))
             row.addWidget(rm)

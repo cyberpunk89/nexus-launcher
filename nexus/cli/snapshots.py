@@ -217,7 +217,11 @@ def rollback(slug: str, name: str, install_base: Path) -> None:
         raise SnapshotError(f"no snapshot called {name!r}")
     if prefix_processes(_prefix_markers(entry)):
         raise SnapshotError(f"'{entry['display_name']}' is running — quit it first")
-    take(slug, 'before-rollback', install_base, keep=99)    # this, too, can be undone
+    # This, too, can be undone. None means nothing was kept (a game reinstalled
+    # as a plain folder still has its old snapshots): then don't touch it.
+    if take(slug, 'before-rollback', install_base, keep=99) is None:
+        why = status(slug, install_base).get('why') or "this game can't have snapshots"
+        raise SnapshotError(f"what's there now can't be kept, so nothing was rolled back: {why}")
     aside = d.with_name(f"{d.name}.rollback-{datetime.now():%Y%m%d-%H%M%S}")
     os.rename(d, aside)
     try:

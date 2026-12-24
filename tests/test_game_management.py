@@ -324,6 +324,21 @@ class Snapshots(unittest.TestCase):
         self.assertEqual((Path(before[0]['path']) / 'save.dat').read_text(), 'v2')
         self.assertEqual([p.name for p in self.base.iterdir() if 'rollback-' in p.name], [])
 
+    def test_rollback_is_refused_when_the_current_state_cant_be_kept(self):
+        # A game reinstalled as a plain folder still has the snapshots of the
+        # old one: rolling back would delete its saves with no way back.
+        snap = SN.take('g', 'update', self.base)
+        (self.game / 'save.dat').write_text('v2')
+        with mock.patch.object(SN, 'is_subvolume', lambda p: False), \
+                mock.patch.object(SN, 'fs_type', lambda p: 'btrfs'):
+            with self.assertRaisesRegex(SN.SnapshotError, "enable them first"):
+                SN.rollback('g', snap.name, self.base)
+        self.assertEqual((self.game / 'save.dat').read_text(), 'v2')
+        self.assertEqual([p.name for p in self.base.iterdir() if 'rollback-' in p.name], [])
+        self.assertTrue(snap.is_dir())
+        SN.rollback('g', snap.name, self.base)          # snapshots on again: it works
+        self.assertEqual((self.game / 'save.dat').read_text(), 'v1')
+
     def test_bad_names_and_a_running_game_are_refused(self):
         with self.assertRaises(SN.SnapshotError):
             SN.rollback('g', '../../etc', self.base)
@@ -375,6 +390,34 @@ class RealBtrfs(unittest.TestCase):
             SN.rollback('g', snap.name, base)
             self.assertEqual((game / 'f').read_text(), 'one')
             self.assertTrue(SN.is_subvolume(game))
+            for s in SN.list_snapshots(entry, 'g'):
+                SN.delete('g', s['name'], base)
+        self.assertEqual(SN.remove_game_dir(game), [])
+
+    def test_a_plain_folder_rolls_back_only_once_snapshots_are_on(self):
+        base = Path(os.environ['NEXUS_TEST_BTRFS']) / f'nexus-test-{os.getpid()}'
+        base.mkdir()
+        self.addCleanup(lambda: SN.remove_game_dir(base))
+        game = base / 'g'
+        entry = {'slug': 'g', 'display_name': 'G', 'compatdata': str(game),
+                 'source': 'install', 'install_base': str(base)}
+        with patch_cli('registry_get', return_value=entry), \
+                patch_cli('prefix_processes', return_value=[]):
+            SN.make_game_dir(game, {'subvolumes': True})
+            (game / 'f').write_text('one')
+            snap = SN.take('g', 'manual', base, keep=3)
+            SN.remove_game_dir(game)                        # uninstalled: the snapshot stays
+            SN.make_game_dir(game, {'subvolumes': False})
+            (game / 'f').write_text('two')
+            with self.assertRaises(SN.SnapshotError):
+                SN.rollback('g', snap.name, base)
+            self.assertEqual((game / 'f').read_text(), 'two')
+            SN.convert('g', base)
+            SN.rollback('g', snap.name, base)
+            self.assertEqual((game / 'f').read_text(), 'one')
+            kept = [s['path'] for s in SN.list_snapshots(entry, 'g')
+                    if s['reason'] == 'before-rollback']
+            self.assertEqual([(Path(k) / 'f').read_text() for k in kept], ['two'])
             for s in SN.list_snapshots(entry, 'g'):
                 SN.delete('g', s['name'], base)
         self.assertEqual(SN.remove_game_dir(game), [])
