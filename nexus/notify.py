@@ -13,18 +13,15 @@ KDE Connect counts on Windows only when kdeconnect-cli is installed there."""
 
 import shutil
 import subprocess
-import tomllib
 
-from . import net
+from . import configfile, net
+from .configfile import as_bool
 from .features import has
 from .paths import CONFIG_PATH
 
 
 def settings() -> dict:
-    try:
-        data = tomllib.loads(CONFIG_PATH.read_text(encoding='utf-8-sig')).get('notify') or {}
-    except (OSError, ValueError):
-        data = {}
+    data = configfile.table('notify', CONFIG_PATH)
     url = str(data.get('ntfy') or '').strip()
     try:
         minutes = float(data.get('min_minutes', 3))
@@ -32,7 +29,7 @@ def settings() -> dict:
         minutes = 3.0
     return {'ntfy': url if url.startswith('https://') else None,
             'ntfy_token': str(data.get('ntfy_token') or '') or None,
-            'kdeconnect': data.get('kdeconnect') is True
+            'kdeconnect': as_bool(data.get('kdeconnect'), default=False)
             and (has('kdeconnect') or shutil.which('kdeconnect-cli') is not None),
             'min_minutes': minutes}
 

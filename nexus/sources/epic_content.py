@@ -19,12 +19,11 @@ import re
 import struct
 import threading
 import time
-import tomllib
 import zlib
 from dataclasses import dataclass, field
 from urllib.parse import urlencode, urlsplit
 
-from .. import crypto, depot, net, paths
+from .. import configfile, crypto, depot, net, paths
 
 log = logging.getLogger(__name__)
 
@@ -537,11 +536,7 @@ def manifest_info(namespace, item, app, token, *, label: str = 'Live',
 
 def _prefer() -> str:
     """The `[epic] cdn` host from config.toml ('' without one)."""
-    try:
-        data = tomllib.loads(paths.CONFIG_PATH.read_text(encoding='utf-8-sig'))
-        return str((data.get('epic') or {}).get('cdn') or '').strip().lower()
-    except (OSError, ValueError, AttributeError):
-        return ''
+    return str(configfile.table('epic', paths.CONFIG_PATH).get('cdn') or '').strip().lower()
 
 
 def cdn_order(urls, prefer: 'str | None' = None) -> list:

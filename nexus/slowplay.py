@@ -22,9 +22,8 @@ here."""
 
 import json
 import time
-import tomllib
 
-from . import net, platform, torrent
+from . import configfile, net, platform, torrent
 from .paths import CONFIG_PATH, DATA_DIR
 
 STATE = DATA_DIR / 'slow-while-playing.json'
@@ -32,11 +31,7 @@ STATE = DATA_DIR / 'slow-while-playing.json'
 
 def option() -> bool:
     """[downloads] slow_while_playing: off unless a real TOML boolean true."""
-    try:
-        data = tomllib.loads(CONFIG_PATH.read_text(encoding='utf-8-sig')).get('downloads')
-    except (OSError, ValueError):
-        return False
-    return isinstance(data, dict) and data.get('slow_while_playing') is True
+    return configfile.table('downloads', CONFIG_PATH).get('slow_while_playing') is True
 
 
 def _load() -> dict | None:

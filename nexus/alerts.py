@@ -21,9 +21,9 @@ along."""
 import contextlib
 import json
 import time
-import tomllib
 
-from . import net, platform
+from . import configfile, net, platform
+from .configfile import as_bool
 from .paths import CONFIG_PATH, DATA_DIR
 
 STATE = DATA_DIR / 'alerts.json'
@@ -37,21 +37,15 @@ GROUP = 3                           # more new alerts of a kind than this: one s
 
 def settings() -> dict:
     try:
-        whole = tomllib.loads(CONFIG_PATH.read_text(encoding='utf-8-sig'))
+        whole = configfile.read(CONFIG_PATH)
     except (OSError, ValueError):
         whole = {}
-    data = whole.get('alerts') or {}
-    rp = whole.get('repacks')
-    repacks = not isinstance(rp, dict) or rp.get('enabled', True) is not False
-    try:
-        cut = max(0, min(100, int(data.get('sale_min_cut', 0))))
-    except (TypeError, ValueError):
-        cut = 0
-    out = {k: data.get(k, True) is not False for k in ('atl', 'fitgirl', 'repack_updates',
-                                                        'proton')}
-    if not repacks:                       # Settings > Repack features off
+    data = configfile.section(whole, 'alerts')
+    cut = configfile.sale_min_cut(whole)
+    out = {k: as_bool(data.get(k)) for k in ('atl', 'fitgirl', 'repack_updates', 'proton')}
+    if not configfile.repacks_on(whole):            # Settings > Repack features off
         out['fitgirl'] = out['repack_updates'] = False
-    out['free'] = data.get('free') is True          # opt-in: a new kind, off until switched on
+    out['free'] = data.get('free') is True      # opt-in: a new kind, off until switched on
     out['sale'] = cut > 0
     out['sale_min_cut'] = cut
     return out

@@ -27,11 +27,10 @@ import json
 import os
 import re
 import time
-import tomllib
 import urllib.parse
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
-from . import net, platform
+from . import configfile, net, platform
 from .paths import CONFIG_PATH, DATA_DIR
 
 TRACKED = DATA_DIR / 'torrents.json'
@@ -50,13 +49,13 @@ class TorrentError(Exception):
 
 def settings() -> dict:
     try:
-        data = tomllib.loads(CONFIG_PATH.read_text(encoding='utf-8-sig'))
+        data = configfile.read(CONFIG_PATH)
     except (OSError, ValueError):
         data = {}
-    t = data.get('torrent') or {}
+    t = configfile.section(data, 'torrent')
     client = str(t.get('client') or '').lower()
-    dirs = (data.get('install') or {}).get('scan_dirs') or []
-    if isinstance(dirs, str):
+    dirs = configfile.section(data, 'install').get('scan_dirs') or []
+    if not isinstance(dirs, list):
         dirs = [dirs]
     default_url = {'transmission': 'http://127.0.0.1:9091',
                    'qbittorrent': 'http://127.0.0.1:8080'}.get(client, '')

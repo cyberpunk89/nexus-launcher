@@ -19,18 +19,15 @@ best-effort; a failure is reported in the launch log, never fatal."""
 import re
 import shutil
 import subprocess
-import tomllib
 
+from . import configfile
 from .paths import CONFIG_PATH
 
 _SCX_RUNNING = re.compile(r'running\s+(?:scx_)?(\w+)\s+in\s+(\w+)\s+mode', re.I)
 
 
 def settings() -> dict:
-    try:
-        data = tomllib.loads(CONFIG_PATH.read_text(encoding='utf-8-sig')).get('session') or {}
-    except (OSError, ValueError):
-        data = {}
+    data = configfile.table('session', CONFIG_PATH)
     scx = str(data.get('scx') or '').strip().lower().removeprefix('scx_')
     lact = str(data.get('lact_profile') or '').strip()
     return {'scx': scx if re.fullmatch(r'\w+', scx) and scx != 'off' else None,

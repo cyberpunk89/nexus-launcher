@@ -5,7 +5,7 @@ import re
 import sys
 from datetime import datetime
 
-from nexus import features, platform
+from nexus import configfile, features, platform
 
 from .common import _cached_read, _load_toml, CONFIG_PATH, STEAM_ROOT
 
@@ -590,10 +590,9 @@ def config_secrets_doctor(add, group: str) -> None:
     if platform.OS_NAME == 'windows':
         return
     try:
-        import tomllib
-        data = tomllib.loads(CONFIG_PATH.read_text(encoding='utf-8-sig'))
+        data = configfile.read(CONFIG_PATH)
         mode = CONFIG_PATH.stat().st_mode & 0o777
-    except (OSError, ValueError, ImportError):
+    except (OSError, ValueError):
         return
     held = [what for sec, key, what in CONFIG_SECRETS
             if isinstance(data.get(sec), dict) and data[sec].get(key)]

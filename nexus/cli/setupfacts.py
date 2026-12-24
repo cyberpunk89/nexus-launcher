@@ -13,10 +13,9 @@ import shutil
 import sys
 import threading
 import time
-import tomllib
 from pathlib import Path
 
-from nexus import features, platform, steamlib, torrent
+from nexus import configfile, features, platform, steamlib, torrent
 from nexus.steamlib import find_heroic_config
 
 from .common import (CONFIG_PATH, STEAM_ROOT, drive_of, call_timeout, existing_ancestor)
@@ -188,11 +187,10 @@ def _needs(drives: list[dict]) -> list[dict]:
 
 def _repacks_was() -> bool | None:
     try:
-        data = tomllib.loads(CONFIG_PATH.read_text(encoding='utf-8-sig'))
+        data = configfile.read(CONFIG_PATH)
     except (OSError, ValueError):
         return None
-    rp = data.get('repacks')
-    return None if not isinstance(rp, dict) else rp.get('enabled', True) is not False
+    return configfile.repacks_on(data) if isinstance(data.get('repacks'), dict) else None
 
 
 def setup_facts(install_base: Path) -> dict:

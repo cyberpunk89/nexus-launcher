@@ -34,7 +34,8 @@ import tomllib
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import __version__, net, platform
+from . import __version__, configfile, net, platform
+from .configfile import as_bool
 from .features import has
 from .icons import ICONS
 from .paths import CACHE_DIR, CONFIG_PATH, DATA_DIR
@@ -58,16 +59,12 @@ KINDS = ('new', 'improved', 'fixed')            # the What's new groups, in orde
 
 def _settings() -> dict:
     """The [updates] table of config.toml ({} when missing or unreadable)."""
-    try:
-        data = tomllib.loads(CONFIG_PATH.read_text(encoding='utf-8-sig')).get('updates') or {}
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    return configfile.table('updates', CONFIG_PATH)
 
 
 def enabled() -> bool:
     """[updates] check: on unless set to false."""
-    return _settings().get('check', True) is not False
+    return as_bool(_settings().get('check'))
 
 
 def token() -> str:

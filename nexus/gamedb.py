@@ -34,12 +34,12 @@ import os
 import re
 import socket
 import time
-import tomllib
 import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, net, paths, platform
+from . import __version__, configfile, net, paths, platform
+from .configfile import as_bool
 
 # No built-in server: Game-db is self-hosted, so the address comes from [gamedb] url
 # (or NEXUS_GAMEDB_URL). Shown in empty fields only.
@@ -113,12 +113,7 @@ def account_url(url: str) -> str:
 def settings() -> dict:
     """{enabled, url, token, token_source ('env'|'config'|None), url_error}.
     Missing/unparseable config → disabled defaults; never raises."""
-    try:
-        data = tomllib.loads(paths.CONFIG_PATH.read_text(encoding='utf-8-sig')).get('gamedb', {})
-    except (OSError, ValueError):
-        data = {}
-    if not isinstance(data, dict):
-        data = {}
+    data = configfile.table('gamedb', paths.CONFIG_PATH)
     env_token = os.environ.get('NEXUS_GAMEDB_TOKEN', '').strip()
     cfg_token = str(data.get('token') or '').strip()
     token = env_token or cfg_token
@@ -130,18 +125,18 @@ def settings() -> dict:
         except GameDbError as e:
             url_error = str(e)
     return {
-        'enabled': bool(data.get('enabled', False)) or bool(env_token),
+        'enabled': as_bool(data.get('enabled'), default=False) or bool(env_token),
         'url': url,
         'token': token or None,
         'token_source': 'env' if env_token else ('config' if cfg_token else None),
         'url_error': url_error,
-        'games': data.get('games', True) is not False,
+        'games': as_bool(data.get('games')),
         'device': device_label(data.get('device')),
         # What goes up (nexus/gamedb_upload.py): sessions are opt-in; the
         # library also needs a token minted with write:library.
-        'upload_sessions': data.get('upload_sessions', False) is True,
-        'upload_other': data.get('upload_other', False) is True,
-        'upload_library': data.get('upload_library', True) is not False,
+        'upload_sessions': data.get('upload_sessions') is True,
+        'upload_other': data.get('upload_other') is True,
+        'upload_library': as_bool(data.get('upload_library')),
     }
 
 
