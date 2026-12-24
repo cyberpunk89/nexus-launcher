@@ -25,7 +25,7 @@ from nexus import smart
 from nexus.features import has
 
 from . import home_feed
-from .dashboard import _visible_games
+from .dash_base import _visible_games
 from .event_widget import EventWidget, Layout, layout
 from .insight_widgets import _day
 from nexus.picks import _pickable

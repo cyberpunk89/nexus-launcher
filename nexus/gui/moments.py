@@ -475,7 +475,8 @@ def moments_inputs(hub) -> dict:
     """home_moments' inputs from what the window holds now: no refresh, no
     CLI call, no widget touched. Job.ended is time.monotonic(): turned into
     epoch seconds here."""
-    from .dashboard import _game_store_id, job_facts
+    from .dash_base import _game_store_id
+    from .home_facts import job_facts
     games = list(getattr(hub, '_games', None) or [])
     wall, mono = time.time(), time.monotonic()
     jobs = []

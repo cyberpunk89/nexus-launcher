@@ -969,7 +969,8 @@ from ..features import has  # noqa: E402
 from .actions import build_game_menu, game_actions  # noqa: E402
 from .art import anim_ms, ART  # noqa: E402
 from .category import CategoryPage, CategoryTabs  # noqa: E402
-from .dashboard import _visible_games, mark_duplicates  # noqa: E402
+from .dash_base import _visible_games  # noqa: E402
+from .dashboard import mark_duplicates  # noqa: E402
 from .facetpanel import FacetPanel  # noqa: E402
 from .friends import FRIENDS  # noqa: E402
 from .gameinfo import can_quick_play, is_installed  # noqa: E402

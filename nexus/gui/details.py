@@ -18,7 +18,7 @@ from nexus.sources import launcher_name
 from nexus.features import has
 
 from .common import alive, HOME, MAX_NOTE
-from .fmt import fmt_ago, fmt_hours, fmt_relative, fmt_size
+from .fmt import fmt_ago, fmt_hours, fmt_relative, fmt_size, names_text
 from .motion import pulse
 from .theme import G, LOOK, P, pill, PILL_H, pill_qss, R, SP
 from .ticket import TicketButton
@@ -2516,10 +2516,10 @@ def _hide_row(row):
 from .app import main  # noqa: E402
 from .art import (ART, art_source, fit_image, HERO_KINDS, LOGO_KINDS, placeholder_pixmap,
     rounded_pixmap)  # noqa: E402
-from .dashboard import _game_store_id, ClickRow  # noqa: E402
+from .dash_base import _game_store_id, ClickRow  # noqa: E402
 from .dlc import (change as dlc_change, change_args as dlc_change_args,  # noqa: E402
                   change_footer as dlc_change_footer, manage_rows as dlc_manage_rows)
-from .friends import FRIENDS, FriendsBlock, names_text  # noqa: E402
+from .friends import FRIENDS, FriendsBlock  # noqa: E402
 from .gameinfo import (anticheat_warning, dlc_left_out_line, dlc_summary, dlc_wanted,  # noqa: E402
     is_installed, play_enabled, play_label, SOURCE_LABEL)  # noqa: E402
 from .input import focus_and_reveal  # noqa: E402

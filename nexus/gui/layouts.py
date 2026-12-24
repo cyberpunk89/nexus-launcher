@@ -63,7 +63,7 @@ PRESET_DENSITY = {'cinematic': 'comfortable', 'dashboard': 'compact',
 def dash_preset(name: str) -> list[dict]:
     """A preset's full widget list: the ones it shows in order, then every
     other widget hidden (DASH_KINDS order), normalised."""
-    from .dashboard import DASH_DEFAULT_SIZE, DASH_KINDS, dash_normalize
+    from .home_layout import DASH_DEFAULT_SIZE, DASH_KINDS, dash_normalize
     spec = _PRESET_ITEMS.get(name, _PRESET_ITEMS['cinematic'])
     first = _PRESET_HIDDEN_FIRST.get(name, [])
     out = [{'id': k, 'size': s, 'hidden': True, **extra} for k, s, extra in first]
@@ -84,7 +84,7 @@ def preset_thumb(items, cols: int = 3) -> list:
     """Where a preset's shown widgets sit in its thumbnail: grid_flow.flow
     with fixed heights by size, the Stage as anchor, so it is the Packed
     grid in miniature (grid_flow.Placed, units are the thumbnail's own)."""
-    from .dashboard import DASH_SPAN
+    from .home_layout import DASH_SPAN
     from .grid_flow import Card, flow
     cards = []
     for it in items:
@@ -198,7 +198,8 @@ def clean_layouts(raw) -> list[dict]:
     dropped) with a non-empty `items` list (normalised); `density` kept
     when valid; `rule` when valid (else dropped, the layout kept); `auto`
     when True. Keys a newer Nexus added are kept."""
-    from .dashboard import DASH_DENSITY, dash_normalize
+    from .dash_base import DASH_DENSITY
+    from .home_layout import dash_normalize
     out, seen = [], set()
     for lt in raw if isinstance(raw, list) else ():
         if len(out) >= MAX_LAYOUTS:

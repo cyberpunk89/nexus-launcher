@@ -1469,7 +1469,7 @@ class LaunchPanel(QWidget):
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
-from .dashboard import ClickRow  # noqa: E402
+from .dash_base import ClickRow  # noqa: E402
 from .details import ElideLabel  # noqa: E402
 from .settings import Switch  # noqa: E402
 from .launchpages import AddPage, format_line, PAGES, screen_mode  # noqa: E402

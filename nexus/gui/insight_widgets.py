@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (QApplication, QHBoxLayout, QProgressBar, QPushButto
 
 from .art import anim_ms
 from .common import alive
-from .dashboard import ClickRow, DashWidget
+from .dash_base import ClickRow, DashWidget
 from .daycard import card_text, CardHost
 from .fmt import fmt_bytes, fmt_duration, fmt_hours
 from .gameinfo import can_quick_play, is_installed

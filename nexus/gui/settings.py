@@ -3339,7 +3339,7 @@ class SettingsPage(QWidget):
 # below is inside a function, so the cycle resolves at call time.
 from .accounts_view import AccountHeader, AccountsHub  # noqa: E402
 from .config import ConfigError, load_config, save_config  # noqa: E402
-from .dashboard import ClickRow, GlyphBadge  # noqa: E402
+from .dash_base import ClickRow, GlyphBadge  # noqa: E402
 from .details import Disclosure, ElideLabel  # noqa: E402
 from .friends import FRIENDS  # noqa: E402
 from .jobs import cli_cache_clear, cli_cache_forget, cli_json, in_thread  # noqa: E402

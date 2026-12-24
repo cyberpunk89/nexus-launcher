@@ -132,3 +132,11 @@ def fmt_relative(iso_ts: str | None) -> str | None:
     if days < 365:
         return f"{days // 30}mo ago"
     return f"{days // 365}y ago"
+
+
+def names_text(names: list[str], most: int = 2) -> str:
+    """'Ana', 'Ana and Ben', 'Ana, Ben +2'."""
+    names = [n for n in names if n]
+    if len(names) <= most:
+        return names[0] if len(names) == 1 else " and ".join(names) if names else ''
+    return f"{', '.join(names[:most])} +{len(names) - most}"

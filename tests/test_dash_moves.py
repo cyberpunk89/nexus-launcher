@@ -5,7 +5,7 @@ dash_move puts the moved card before or after it in the list. Pure Python."""
 import unittest
 
 import tests.sandbox  # noqa: F401  (before anything from nexus)
-from nexus.gui import dashboard as D
+from nexus.gui import home_layout as D
 from nexus.gui.grid_flow import Card, drop_before, flow, move_target, Placed
 
 GAP, TOL = 12, 32

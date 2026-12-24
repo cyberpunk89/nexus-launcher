@@ -12,7 +12,7 @@ try:
     from test_gui_layout import nx
 except ImportError:             # run as tests.<module>
     from tests.test_gui_layout import nx
-from tests.patching import set_gui  # noqa: F401  (imported for the sandbox's order)
+from tests.patching import patch_gui, set_gui  # noqa: F401  (imported for the sandbox's order)
 from nexus import gamedb
 
 if nx is not None:
@@ -295,13 +295,13 @@ class Card(unittest.TestCase):
         fr = SimpleNamespace(usable=lambda: True,
                              owners=lambda a: [{'name': "Cara"}] if a == 11 else
                              [{'name': "Ana"}, {'name': "Ben"}] if a == 12 else [])
-        with mock.patch.object(D, 'FRIENDS', fr):
+        with patch_gui('FRIENDS', fr):
             on = texts(self.card(hub_for(s, friends=True)))
             off = texts(self.card(hub_for(s, friends=False)))
         self.assertIn("-30% today · Cara owns it", on)
         self.assertIn("Out in 12 days · Ana and Ben own it", on)
         self.assertFalse([x for x in off if 'own' in x])
-        with mock.patch.object(D, 'FRIENDS', fr):
+        with patch_gui('FRIENDS', fr):
             wide = self.card(hub_for(s, friends=True), 'wide')
             tile = next(t for t in wide.findChildren(D.WishTile)
                         if t.row['g']['title'] == "Hades II")

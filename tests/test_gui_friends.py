@@ -31,7 +31,7 @@ except ImportError:             # run as tests.<module>
 from tests.patching import patch_gui, set_gui  # noqa: E402
 
 if nx is not None:
-    from nexus.gui import accounts as gaccounts, dashboard as gdash, settings as gsettings
+    from nexus.gui import accounts as gaccounts, settings as gsettings
     from nexus.gui.friends import FRIENDS
     from PyQt6.QtCore import QEvent, Qt
     from PyQt6.QtWidgets import (QApplication, QFrame, QLabel, QLineEdit, QPushButton,
@@ -766,7 +766,7 @@ class _FriendsWindow(unittest.TestCase):
                   mock.patch.object(nx.LibraryPrefs, 'save', lambda self: None),
                   mock.patch.object(nx.LibraryPrefs, 'PATH', tmp / 'library.json'),
                   mock.patch.object(nx.MainWindow, '_poll_running', lambda self: None),
-                  mock.patch.object(gdash, 'open_url', self.opened.append)):
+                  patch_gui('open_url', self.opened.append, home='dash_base')):
             p.start()
             self.addCleanup(p.stop)
         for name, ret in (('power_caps', set()), ('power', True), ('bluetooth_pads', []),

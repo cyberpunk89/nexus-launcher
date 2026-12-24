@@ -54,7 +54,7 @@ class Ladder(unittest.TestCase):
         FRIENDS.reset()
         self.addCleanup(FRIENDS.reset)
         self.opened = []
-        p = mock.patch.object(D, 'open_url', self.opened.append)
+        p = patch_gui('open_url', self.opened.append, home='dash_base')
         p.start()
         self.addCleanup(p.stop)
         self.hub = SimpleNamespace(

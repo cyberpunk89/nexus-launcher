@@ -541,7 +541,7 @@ class WidgetGallery(QWidget):
         """Home's items now: ticks, sizes, counts, what the filter shows."""
         self._items = [dict(i) for i in items]
         by = {i['id']: i for i in self._items}
-        from .dashboard import _dash_options
+        from .home_layout import _dash_options
         for k, t in self.tiles.items():
             it = by.get(k)
             on = it is not None and not it.get('hidden')

@@ -12,7 +12,7 @@ this module."""
 
 from typing import NamedTuple
 
-from .fmt import fmt_hours, fmt_relative, fmt_size
+from .fmt import fmt_hours, fmt_relative, fmt_size, names_text
 from .ribbon_model import progress, SEP
 
 # The drawer's sections as rail cards: (title, glyph).
@@ -149,7 +149,6 @@ def preview(key: str, g: dict, info: GameInfo) -> PreviewText:
         names = SEP.join(t.get('name') for t in ts[:3] if t.get('name'))
         return PreviewText(kicker, _plural(len(ts), "trailer", "trailers"), line=names, hint=hint)
     if key == 'friends':
-        from .friends import names_text                  # (Qt widgets: at call time)
         names = [r.get('name') or '' for r in info.owners if r.get('name')]
         n = len(info.owners)
         line = names_text(names)                         # "Ana and Ben", "Ana, Ben +2"

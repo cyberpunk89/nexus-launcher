@@ -18,7 +18,7 @@ from nexus import smart, social, storeinfo
 
 from .common import alive, has_wishlist
 from .fmt import fmt_duration
-from .friends import _and, _ts, FRIENDS
+from .friends import _and, _ts, Avatar, AvatarStack, FRIENDS
 from .theme import SP
 from .widgets import label
 
@@ -217,8 +217,7 @@ def _add(w, row):
 
 def _row(w, key, title, sub, right, text, act, on_click, header=None):
     """A game row (art, title, a muted line) with its one button."""
-    from . import dashboard as D
-    row = D.game_row({'title': title, 'headerImage': header}, right, on_click, sub=sub)
+    row = game_row({'title': title, 'headerImage': header}, right, on_click, sub=sub)
     row.key, row.appid = key, key[1]
     btn = row.button = QPushButton(text)
     btn.clicked.connect(act)
@@ -229,8 +228,7 @@ def _row(w, key, title, sub, right, text, act, on_click, header=None):
 
 
 def _store(appid):
-    from . import dashboard as D
-    D.open_url(storeinfo.STORE_PAGE.format(appid=appid))
+    open_url(storeinfo.STORE_PAGE.format(appid=appid))
 
 
 def _open(hub, slug, appid):
@@ -246,7 +244,6 @@ def _now_sub(e) -> str:
 
 
 def _now_row(w, hub, e):
-    from . import dashboard as D
     recs = [r for r in map(FRIENDS.record, e['people']) if r]
     who = _names(e['people'])
     verb = "is" if len(e['people']) == 1 else "are"
@@ -259,7 +256,7 @@ def _now_row(w, hub, e):
         else:
             _open(hub, slug, appid)
     row = _row(w, ('now', appid), f"{who} {verb} in {e['title']}", _now_sub(e),
-               [D.AvatarStack(recs, 22, 3, ring='surface')],
+               [AvatarStack(recs, 22, 3, ring='surface')],
                "Play" if slug else "Steam page", play, lambda: _open(hub, slug, appid),
                storeinfo.HEADER.format(appid=appid))
     row.setToolTip("Open its page" if slug else "Not in your library · opens its Steam page ↗")
@@ -276,7 +273,6 @@ def _together_head(w, t, lead):
 
 
 def _together_row(w, hub, g, t, first):
-    from . import dashboard as D
     recs = [r for r in map(FRIENDS.record, g['with']) if r]
     owners = _names(g['with'])
     sub = f"{owners} {'owns' if len(g['with']) == 1 else 'own'} it"
@@ -287,7 +283,7 @@ def _together_row(w, hub, g, t, first):
     else:
         text, act = "Play", lambda: hub._play_lead(hub.game(slug))
     row = _row(w, ('together', appid), g['title'], sub,
-               [D.AvatarStack(recs, 22, 3, ring='surface')], text, act,
+               [AvatarStack(recs, 22, 3, ring='surface')], text, act,
                lambda: _open(hub, slug, appid), storeinfo.HEADER.format(appid=appid))
     row.setToolTip("Open its page")
     return row
@@ -305,21 +301,20 @@ def _pick_row(w, hub, p):
 def _who_is_on(w, hub, online):
     """Full: each friend online, with Message (Steam's own chat; Nexus
     sends nothing)."""
-    from . import dashboard as D
     if not online:
         return
     w.body.addWidget(label("On now", "Muted"))
     for r in online:
         line = QHBoxLayout()
         line.setSpacing(SP['2'])
-        line.addWidget(D.Avatar(r, 22, live=True))
+        line.addWidget(Avatar(r, 22, live=True))
         playing = r.get('playing') or {}
         what = f"In {playing.get('name') or 'a game'}" if playing else "Online"
         line.addWidget(label(f"{r.get('name') or ''} · {what}", "DashSub"), 1)
         b = QPushButton("Message")
         b.setToolTip(f"Message {r.get('name') or 'them'} in the Steam client")
         b.clicked.connect(lambda _=False, i=r.get('steamid'):
-                          D.open_url(f"steam://friends/message/{i}"))
+                          open_url(f"steam://friends/message/{i}"))
         line.addWidget(b)
         w.body.addLayout(line)
 
@@ -363,3 +358,7 @@ def _refocus(w, focus):
     from .input import focus_and_reveal
     target = row.button if on_button else row
     QTimer.singleShot(0, lambda t=target: alive(t) and focus_and_reveal(t))
+
+
+# Imported last: dash_base's own siblings lead back here.
+from .dash_base import game_row, open_url  # noqa: E402

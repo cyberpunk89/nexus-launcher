@@ -1003,7 +1003,7 @@ class MainWindow(LibraryMixin, CategoriesMixin, CollectionsMixin, FriendsMixin, 
         placed = list(block.get('placed', ()))
         if ev.key in placed:
             return
-        from .dashboard import dash_place_first
+        from .home_layout import dash_place_first
         self.prefs.dashboard = dash_place_first(self.prefs.dashboard, 'event', 'wide')
         self.prefs.events = {**block, 'placed': sorted(placed + [ev.key])}
         self.prefs.save()
@@ -1793,7 +1793,8 @@ from .activity import ActivityPage, ActivityStrip  # noqa: E402
 from .artpicker import ArtPickerPage  # noqa: E402
 from .config import ConfigError, load_config, save_config, steam_running  # noqa: E402
 from .customise_panel import HomePage  # noqa: E402
-from .dashboard import Dashboard, system_badge  # noqa: E402
+from .dashboard import Dashboard  # noqa: E402
+from .home_facts import system_badge  # noqa: E402
 from .deals import action_items, DealsPage  # noqa: E402
 from .downloads import IN_LIBRARY  # noqa: E402
 from .details import DetailsPanel  # noqa: E402

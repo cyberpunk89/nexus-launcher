@@ -1374,7 +1374,7 @@ class SetupPage(QWidget):
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
-from .dashboard import GlyphBadge  # noqa: E402
+from .dash_base import GlyphBadge  # noqa: E402
 from .details import Disclosure  # noqa: E402
 from .jobs import cli_json  # noqa: E402
 from .settings import (FRIENDS_DESC, SGDB_KEY_URL, STEAM_KEY_RE, STEAM_KEY_URL,  # noqa: E402

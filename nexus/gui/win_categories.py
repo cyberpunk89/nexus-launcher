@@ -822,7 +822,7 @@ class CategoriesMixin:
 # below is inside a method, so the cycle resolves at call time.
 from ..features import has  # noqa: E402
 from .category import BROWSE_TAB, GAMES_TAB, NO_GAMES  # noqa: E402
-from .dashboard import _game_store_id  # noqa: E402
+from .dash_base import _game_store_id  # noqa: E402
 from .friends import FRIENDS, PlayTogetherForm, source_of  # noqa: E402
 from .gameinfo import can_quick_play, is_installed  # noqa: E402
 from .input import focus_and_reveal  # noqa: E402

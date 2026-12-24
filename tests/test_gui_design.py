@@ -1489,11 +1489,11 @@ class DashboardFill(unittest.TestCase):
                 cb(None, 'offline')
             else:
                 cb(self.ANSWERS[key], '')
-        p = mock.patch.object(D, 'cli_json', cli_json)
+        p = patch_gui('cli_json', cli_json)
         p.start()
         self.addCleanup(p.stop)
         from datetime import date
-        p = mock.patch.object(D, 'today', lambda: date(2026, 10, 28))   # HIST's day (w-138)
+        p = patch_gui('today', lambda: date(2026, 10, 28), home='home_feed')   # HIST's day (w-138)
         p.start()
         self.addCleanup(p.stop)
         self.hub = SimpleNamespace(_games=[dict(g) for g in self.GAMES])
@@ -1534,7 +1534,7 @@ class DashboardFill(unittest.TestCase):
         self.assertEqual(self.asked, ['--history'] * 3)              # one ask per widget
 
     def test_week_compare_text(self):
-        wc = self.D.week_compare
+        from nexus.gui.home_facts import week_compare as wc
         self.assertEqual(wc(0, 0), "")
         self.assertEqual(wc(100, 110), "About the same as last week")
         self.assertEqual(wc(100, 70), "+30 min on last week")

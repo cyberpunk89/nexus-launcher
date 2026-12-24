@@ -7560,7 +7560,6 @@ class Window(unittest.TestCase):
     def test_friends_arriving_after_game_db_refill_the_wishlist(self):
         """w-163: the friend line comes with a Friends refresh, not only the
         next Game-db one."""
-        from nexus.gui import dashboard as dashmod
         w = self.win
         w._dash_timer.stop()
         w.config.update(gamedb_enabled=True, friends_enabled=True)
@@ -7575,7 +7574,7 @@ class Window(unittest.TestCase):
         texts = lambda: [x.text() for x in card.findChildren(QLabel)]    # noqa: E731
         self.assertNotIn("-30% today · Cara owns it", texts())
         fr = mock.Mock(owners=lambda a: [{'name': 'Cara'}] if a == 11 else [])
-        with mock.patch.object(dashmod, 'FRIENDS', fr):
+        with patch_gui('FRIENDS', fr):
             w.dashboard.refresh(['friends'])
             self.assertIn("-30% today · Cara owns it", texts())
 
@@ -7995,7 +7994,7 @@ class SayItOnceHome(unittest.TestCase):
         from nexus.gui.dashboard import widgets_say
         items = nx.dash_kind_defaults()
         hub = SimpleNamespace(prefs=SimpleNamespace(dashboard=items))
-        with mock.patch('nexus.gui.dashboard.system_covers', lambda h: ('disk',)):
+        with mock.patch('nexus.gui.home_facts.system_covers', lambda h: ('disk',)):
             say = widgets_say(hub)
             self.assertEqual((say['skip'], say['skip_kinds'], say['default_off'], say['one']),
                              (('disk',), ('friends',), ('idle',), ('update',)))
@@ -9934,7 +9933,7 @@ class HomeFeedTests(unittest.TestCase):
         p = mock.patch.object(nx.MainWindow, '_poll_running', lambda self: None)
         p.start()
         self.addCleanup(p.stop)
-        p = mock.patch.object(home_feed, 'today', lambda: self.day)
+        p = patch_gui('today', lambda: self.day, home='home_feed')
         p.start()
         self.addCleanup(p.stop)
         self.win = nx.MainWindow()
@@ -10057,13 +10056,11 @@ class HomeFeedTests(unittest.TestCase):
         with patch_gui('cli_json', lambda args, cb, *a, **k: asked.append(args)):
             week._hist, week._asked = hist, time.monotonic()
             week.size_ = 'small'
-            with mock.patch.object(self.hf, 'today', lambda: self.D1), \
-                    mock.patch('nexus.gui.dashboard.today', lambda: self.D1, create=True):
-                week.fill(w)
-                self.assertNotIn(['--history', '--json'], asked)     # same day, asked lately
-            with mock.patch('nexus.gui.dashboard.today', lambda: self.D2, create=True):
-                week.fill(w)
-                self.assertIn(['--history', '--json'], asked)        # the week has moved on
+            week.fill(w)
+            self.assertNotIn(['--history', '--json'], asked)         # same day, asked lately
+            self.day = self.D2
+            week.fill(w)
+            self.assertIn(['--history', '--json'], asked)            # the week has moved on
 
 
 class HomeCustomise(unittest.TestCase):

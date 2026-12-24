@@ -218,7 +218,8 @@ def render(kind: str, size: str, box: QSize, bench: QWidget, hub: PreviewHub,
            options: dict | None = None) -> tuple[QPixmap, bool]:
     """The preview of `kind` at `size`, scaled to `box` (top of the card,
     cropped). Returns (pixmap, real): real is False for the plain fallback."""
-    from .dashboard import _dash_options, DASH_WIDGETS
+    from .home_layout import _dash_options
+    from .dashboard import DASH_WIDGETS
     cls = DASH_WIDGETS[kind]
     w = None
     try:

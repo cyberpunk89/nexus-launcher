@@ -127,10 +127,10 @@ class Previews(unittest.TestCase):
             pm, real = WP.render('week', 'small', BOX, hub.homeview.viewport(), hub)
             WP.render('week', 'small', BOX, hub.homeview.viewport(), hub)
         self.assertFalse(real)
-        from nexus.gui import common, dashboard, friends
+        from nexus.gui import common, dash_feeds, dash_shelves, friends
         from nexus.gui.art import ART
-        self.assertIs(dashboard.FRIENDS, friends.FRIENDS)              # the sample world is gone
-        self.assertIs(dashboard.COLLECTION_NAMES, common.COLLECTION_NAMES)
+        self.assertIs(dash_feeds.FRIENDS, friends.FRIENDS)              # the sample world is gone
+        self.assertIs(dash_shelves.COLLECTION_NAMES, common.COLLECTION_NAMES)
         self.assertNotIn('fetch', vars(ART))
         self.assertFalse(pm.isNull())
         self.assertFalse(_blank(pm))

@@ -22,7 +22,7 @@ from nexus import storeinfo
 from nexus.social import steam_appid
 
 from .accounts import UNSET_ERRORS
-from .fmt import fmt_duration, fmt_hours
+from .fmt import fmt_duration, fmt_hours, names_text
 from .theme import FONTS, FS, G, P, PERSON_H, PILL_H, R, scaled, SP
 
 FRIENDS_ARGS = ['--friends', '--json']
@@ -44,14 +44,6 @@ def _ts(value) -> float | None:
         return datetime.fromisoformat(str(value)).timestamp()
     except (TypeError, ValueError):
         return None
-
-
-def names_text(names: list[str], most: int = 2) -> str:
-    """'Ana', 'Ana and Ben', 'Ana, Ben +2'."""
-    names = [n for n in names if n]
-    if len(names) <= most:
-        return names[0] if len(names) == 1 else " and ".join(names) if names else ''
-    return f"{', '.join(names[:most])} +{len(names) - most}"
 
 
 def _game_store_id(g: dict | None) -> int | None:

@@ -12,7 +12,7 @@ try:
     from test_gui_layout import nx
 except ImportError:             # run as tests.<module>
     from tests.test_gui_layout import nx
-from tests.patching import set_gui  # noqa: F401  (imported for the sandbox's order)
+from tests.patching import patch_gui, set_gui  # noqa: F401  (imported for the sandbox's order)
 
 if nx is not None:
     from PyQt6.QtWidgets import QApplication, QLabel
@@ -187,7 +187,7 @@ class Grow(unittest.TestCase):
         w = D.NewsWidget()
         self.addCleanup(w.deleteLater)
         w.size_ = 'small'
-        with mock.patch.object(D, 'today', lambda: date(2026, 11, 19)):
+        with patch_gui('today', lambda: date(2026, 11, 19), home='home_feed'):
             w.fill(self.news_hub(items, games))
         titles = [lab.text() for lab in w.findChildren(QLabel)
                   if lab.text().startswith("Story")]

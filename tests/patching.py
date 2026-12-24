@@ -6,6 +6,7 @@ that holds the same object.
 
     with patch_cli('load_config', return_value={}): ...
     p = patch_gui('cli_json', fake); p.start(); self.addCleanup(p.stop)
+    patch_gui('today', fake, home='home_feed')      # not in the package's own names
     set_gui('cli_json', fake)        # a plain rebind, undone by another set_gui
 """
 
@@ -16,10 +17,10 @@ from unittest import mock
 _MISSING = object()
 
 
-def _holders(package: str, name: str, extra=()):
-    """(module, current value) for each module of `package` holding the
-    object `package.<name>` holds now."""
-    facade = importlib.import_module(package)
+def _holders(package: str, name: str, extra=(), home: str = ''):
+    """Each module of `package` holding the object `package.<name>` holds
+    now (`home`: the module that defines a name the package doesn't export)."""
+    facade = importlib.import_module(f'{package}.{home}' if home else package)
     orig = getattr(facade, name)                # AttributeError for a typo, like patch
     out = []
     for modname, mod in list(sys.modules.items()):
@@ -34,13 +35,14 @@ def _holders(package: str, name: str, extra=()):
 class _Patch:
     PACKAGE, EXTRA = '', ()
 
-    def __init__(self, name: str, new=_MISSING, **kwargs):
+    def __init__(self, name: str, new=_MISSING, home: str = '', **kwargs):
+        self.home = home
         self.name, self.new, self.kwargs = name, new, kwargs
         self._patches = []
 
     def start(self):
         new = mock.MagicMock(**self.kwargs) if self.new is _MISSING else self.new
-        for mod in _holders(self.PACKAGE, self.name, self.EXTRA):
+        for mod in _holders(self.PACKAGE, self.name, self.EXTRA, self.home):
             p = mock.patch.object(mod, self.name, new)
             p.start()
             self._patches.append(p)

@@ -27,7 +27,7 @@ from nexus import gamedb
 from nexus.features import has
 
 from .common import alive
-from .fmt import fmt_duration, fmt_hours, fmt_relative, fmt_size
+from .fmt import fmt_duration, fmt_hours, fmt_relative, fmt_size, names_text
 from .overview import credits_text, overview_facts, overview_model, OverviewTiles, Tile, TierBadge
 from .motion import pulse
 from .theme import G, LOOK, MS, P, pill, R, SP
@@ -1657,7 +1657,7 @@ from .ribbon import TagStrip  # noqa: E402
 from .ribbon_model import game_kicker  # noqa: E402
 from .gameinfo import (compat_facts, live_kicker, play_enabled, play_label,  # noqa: E402
     played_minutes, SOURCE_LABEL, TIER_COLORS)
-from .friends import _game_store_id, _store_key, _ts, Avatar, FRIENDS, names_text  # noqa: E402
+from .friends import _game_store_id, _store_key, _ts, Avatar, FRIENDS  # noqa: E402
 from .input import focus_and_reveal  # noqa: E402
 from .jobs import cli_json  # noqa: E402
 from .theatre import THEATRE_SCALE  # noqa: E402

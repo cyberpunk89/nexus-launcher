@@ -408,6 +408,6 @@ class Modal(Overlay):
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a method, so the cycle resolves at call time.
-from .dashboard import GlyphBadge  # noqa: E402
+from .dash_base import GlyphBadge  # noqa: E402
 from .input import focus_and_reveal  # noqa: E402
 from .widgets import scroll_page, amp, clear_layout, icon_button, plain_label, set_glyph_icon  # noqa: E402

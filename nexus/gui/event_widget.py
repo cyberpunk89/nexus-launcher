@@ -21,7 +21,7 @@ from nexus.platform import profile
 
 from . import effects, home_feed, motion
 from .common import has_wishlist
-from .dashboard import _visible_games
+from .dash_base import _visible_games
 from .gameinfo import is_installed
 from .insight_widgets import _day, InsightWidget
 from .theme import EVENT, event_piece, FONTS, FS, G, GRAD, jp_text, P, R, scaled, SP, tour_now

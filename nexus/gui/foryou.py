@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout, QPu
 from nexus.features import has
 
 from .common import alive
-from .dashboard import DashWidget, GlyphBadge
+from .dash_base import DashWidget, GlyphBadge
 from .moments import (home_moments, moments_inputs, quiet_moment, snoozed_count, stage_key,
     TOTAL_MAX)
 from .theme import G, P, pill, scaled, SP, STAGE_BTN_H
@@ -127,7 +127,7 @@ class ForYouModel(QObject):
         """The moments, then (while quiet) the notice with Show now (w-107)."""
         prefs = self.hub.prefs
         now = datetime.now()
-        from .dashboard import widgets_say
+        from .home_facts import widgets_say
         say = widgets_say(self.hub)
         ms = home_moments(moments_inputs(self.hub), now,
                           snoozes=prefs.snoozes, quiet_until=prefs.quiet_until,
@@ -1065,7 +1065,7 @@ class ForYouWidget(DashWidget):
     def _kinds_row(self) -> QWidget:
         host = QWidget()
         flow = FlowLayout(host, margin=0, spacing=SP['1_5'])
-        from .dashboard import widgets_say
+        from .home_facts import widgets_say
         off = set(self.hub.prefs.kinds_off) | (
             set(widgets_say(self.hub)['default_off']) - set(getattr(self.hub.prefs, 'kinds_on', ())))
         for key, text in KIND_CHIPS:

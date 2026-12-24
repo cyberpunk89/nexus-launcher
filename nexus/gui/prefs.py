@@ -701,6 +701,7 @@ class LibraryPrefs:
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
-from .dashboard import DASH_DENSITY, DASH_VERSION, dash_normalize  # noqa: E402
+from .dash_base import DASH_DENSITY  # noqa: E402
+from .home_layout import dash_normalize, DASH_VERSION  # noqa: E402
 from .layouts import (clean_layouts, clean_name, clean_rule, find_layout,  # noqa: E402
     MAX_LAYOUTS, OLD_HOME, PRESET_LABELS, same_layout, unique_name)
