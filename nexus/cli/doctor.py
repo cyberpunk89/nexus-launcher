@@ -290,7 +290,7 @@ def cleanup_candidates(install_base: Path, config: dict) -> list[dict]:
 
 def snapshot_candidates(bases, reg: dict) -> list[dict]:
     """Game snapshots worth offering: all but the newest per game, every one
-    of a game that's gone."""
+    of a game that's gone or lives in another folder now."""
     from nexus import cleanup as C
     out = []
     for b in sorted(bases):
@@ -300,11 +300,14 @@ def snapshot_candidates(bases, reg: dict) -> list[dict]:
         for game in sorted(d for d in root.iterdir() if d.is_dir()):
             snaps = [s for s in list_snapshots({'install_base': str(b)}, game.name)]
             gone = game.name not in reg
-            for s in (snaps if gone else snaps[1:]):
+            home = None if gone else snap_root(reg[game.name], game.name)
+            moved = home is not None and home.resolve() != game.resolve()
+            for s in (snaps if gone or moved else snaps[1:]):
                 out.append(C.candidate(
                     'game-snapshot', s['path'], title=f"{game.name} · {s['label']} "
                     f"({s['created'][:10]})", action='delete', preselect=gone, size=0,
-                    reason="the game was removed" if gone else "a newer snapshot exists"))
+                    reason="the game was removed" if gone else
+                    "the game moved to another drive" if moved else "a newer snapshot exists"))
     return out
 
 
@@ -847,5 +850,5 @@ from .steam import (_read_compat_mapping, _shortcut_uid, resolve_steam_account,
 from .integrity import INTEGRITY_DIR  # noqa: E402
 from .savedata import find_prefix_savedata, savedata_owners  # noqa: E402
 from .sunshine import game_has_steam_shortcut, remove_steam_shortcut  # noqa: E402
-from .snapshots import list_snapshots, SNAP_DIR, snapshot_doctor  # noqa: E402
+from .snapshots import list_snapshots, SNAP_DIR, snap_root, snapshot_doctor  # noqa: E402
 from .steambase import doctor_rows as steam_base_doctor  # noqa: E402

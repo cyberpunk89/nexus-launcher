@@ -179,6 +179,37 @@ class MoveCopy(unittest.TestCase):
         self.assertFalse(self.game.exists())
         self.assertEqual(len(list(self.base.glob('g.old-*'))), 1)
 
+    def snapshot(self):
+        s = self.base / '.nexus-snapshots' / 'g' / '20261020-120000-update'
+        s.mkdir(parents=True)
+        (s / 'save.dat').write_text('old')
+        return s
+
+    def test_snapshots_move_along(self):
+        s = self.snapshot()
+        self.assertEqual(self._move(), 0)
+        new = self.dest / '.nexus-snapshots' / 'g' / s.name / 'save.dat'
+        self.assertEqual(new.read_text(), 'old')
+        self.assertFalse(s.parent.exists())
+
+    def test_snapshots_that_cant_follow_stay_and_storage_offers_them(self):
+        from nexus.cli import doctor
+        s = self.snapshot()
+        real = os.rename
+
+        def rename(a, b):
+            if Path(a) == s:
+                raise OSError(errno.EXDEV, "cross-device")
+            return real(a, b)
+        with mock.patch.object(SN.os, 'rename', rename):
+            self.assertEqual(SN.move_snapshots([s], self.dest / '.nexus-snapshots' / 'g'), [s])
+        self.assertEqual((s / 'save.dat').read_text(), 'old')
+        self.assertFalse((self.dest / '.nexus-snapshots').exists())
+        found = doctor.snapshot_candidates({self.base}, {'g': {**self.entry,
+                                                              'install_base': str(self.dest)}})
+        self.assertEqual([(c['path'], c['reason'], c['preselect']) for c in found],
+                         [(str(s), "the game moved to another drive", False)])
+
     def test_a_bad_copy_changes_nothing(self):
         self.assertEqual(self._move(corrupt=True), 1)
         self.assertTrue(self.game.is_dir())
@@ -323,6 +354,18 @@ class Snapshots(unittest.TestCase):
         self.assertEqual(len(before), 1)
         self.assertEqual((Path(before[0]['path']) / 'save.dat').read_text(), 'v2')
         self.assertEqual([p.name for p in self.base.iterdir() if 'rollback-' in p.name], [])
+
+    def test_rollback_after_a_move_keeps_the_launcher_of_the_new_place(self):
+        sh = self.game / 'launch.sh'
+        sh.write_text('cd /old/place/g')
+        snap = SN.take('g', 'update', self.base)
+        sh.write_text(f'cd {self.game}  # now')
+        SN.rollback('g', snap.name, self.base)
+        self.assertEqual(sh.read_text(), f'cd {self.game}  # now')
+        snap = SN.take('g', 'update', self.base)            # same place: as it was then
+        sh.write_text(f'cd {self.game}  # later')
+        SN.rollback('g', snap.name, self.base)
+        self.assertEqual(sh.read_text(), f'cd {self.game}  # now')
 
     def test_rollback_is_refused_when_the_current_state_cant_be_kept(self):
         # A game reinstalled as a plain folder still has the snapshots of the

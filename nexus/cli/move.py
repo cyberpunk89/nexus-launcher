@@ -157,10 +157,13 @@ def cmd_move(install_base: Path, slug: str, dest_base: str, as_json: bool = Fals
         except OSError as e:
             log.print(f"  [!] Couldn't set the old copy aside ({e}); it's still at {src}.")
             old = src
-    for d in snaps:                             # snapshots of the old place: of no use now
-        remove_game_dir(d)
     if snaps:
-        log.print(f"  Removed {len(snaps)} snapshot(s) of the old location.")
+        left = move_snapshots(snaps, snap_root({'install_base': str(base)}, slug))
+        if len(left) < len(snaps):
+            log.print(f"  {len(snaps) - len(left)} snapshot(s) moved along.")
+        if left:
+            log.print(f"  {len(left)} snapshot(s) can't move to another drive and stay in "
+                      f"{left[0].parent} — remove them in Storage → Clean up.")
     update_registry_size(slug, dir_size_bytes(dest))
     log.print(f"Done: {entry['display_name']} is now in {dest}.")
     if as_json:
@@ -231,7 +234,8 @@ from .config import load_config  # noqa: E402
 from .heroic import find_heroic_config  # noqa: E402
 from .registry import (load_registry, registry_get, update_registry_entry,
     update_registry_size)  # noqa: E402
-from .snapshots import make_game_dir, remove_game_dir, snapshot_dirs, SnapshotError  # noqa: E402
+from .snapshots import (make_game_dir, move_snapshots, remove_game_dir, snap_root,  # noqa: E402
+    snapshot_dirs, SnapshotError)
 from .steam import steam_is_running  # noqa: E402
 from .sunshine import game_processes  # noqa: E402
 from .uninstall import _owned_game_dir  # noqa: E402

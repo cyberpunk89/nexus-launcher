@@ -1142,7 +1142,8 @@ the rare game that needs one. `--doctor` flags any prefix still carrying a winet
   volume) and checked file by file. Then everything that named the old place follows: the
   registry, `launch.sh`, the app-menu entry, the Steam shortcut and its `compatdata` link, Heroic's
   entry and prefix. The old copy stays as `<slug>.old-<time>` until you remove it in Storage →
-  Clean up. It refuses while the game runs (and while Steam runs, for a game in Steam).
+  Clean up. Snapshots move along on the same drive; on another drive they stay behind until you
+  remove them there too. It refuses while the game runs (and while Steam runs, for a game in Steam).
 - **Any Windows game** (Install page → *Not a repack?* → *From an installer* / *From a game folder*;
   `nexus-cli --import <path> [--name …]`). A GOG-style offline installer runs in the game's own
   prefix — silently when it's an Inno Setup, NSIS or MSI one — or a folder that already holds

@@ -647,7 +647,9 @@ class ActionsMixin:
             sheet.choose(f"Move {name}" + (f" ({fmt_bytes(size)})" if size else ""), items,
                          ("Each game goes into <folder>/<its name>." if also else
                           "The game goes into <folder>/" + slug + ".")
-                         + " The old copy is kept until you remove it in Storage.")
+                         + " The old copy is kept until you remove it in Storage"
+                         + (", and so are snapshots that can't move to another drive."
+                            if has('btrfs') else "."))
             self._update_hints()
         cli_json(['--move-targets', '--json'], got, 20000)
 

@@ -12,6 +12,7 @@ live next to the games, in `<install base>/.nexus-snapshots/<slug>/
 subvolumes yet (installed before this) are converted with --snapshots-enable:
 a reflink copy into a new subvolume, instant and without extra space."""
 
+import contextlib
 import json
 import os
 import re
@@ -148,6 +149,24 @@ def list_snapshots(entry: dict, slug: str) -> list[dict]:
     return out
 
 
+def move_snapshots(snaps: list[Path], root: Path) -> list[Path]:
+    """Take a moved game's snapshots along to `root` (its new snap_root). A
+    rename or nothing: those on another drive stay where they are and are
+    returned (Storage → Clean up offers them)."""
+    left = []
+    for d in snaps:
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+            os.rename(d, root / d.name)
+        except OSError:
+            left.append(d)
+    for r in {root, *(d.parent for d in snaps)}:
+        with contextlib.suppress(OSError):      # only the empty ones go, inner first
+            r.rmdir()
+            r.parent.rmdir()
+    return left
+
+
 def _game(slug: str, install_base: Path) -> tuple[dict, Path]:
     entry = registry_get(slug)
     if not entry:
@@ -236,6 +255,7 @@ def rollback(slug: str, name: str, install_base: Path) -> None:
     except SnapshotError:
         os.rename(aside, d)
         raise
+    _keep_launcher(aside, d)
     # The state we replaced is the before-rollback snapshot now: the aside
     # copy holds nothing more (and moving a subvolume to the Trash would copy it).
     failed = remove_game_dir(aside)
@@ -244,6 +264,17 @@ def rollback(slug: str, name: str, install_base: Path) -> None:
     keep = load_config().get('snapshots_keep', 1)
     for old in snapshot_dirs(entry, slug)[:-(keep + 1)]:
         remove_game_dir(old)
+
+
+def _keep_launcher(before: Path, d: Path) -> None:
+    """A snapshot from before the game moved has a launch.sh that starts the
+    old folder: put back the one that was in use."""
+    try:
+        if str(d) in (d / 'launch.sh').read_text(encoding='utf-8'):
+            return
+        shutil.copy2(before / 'launch.sh', d / 'launch.sh')
+    except (OSError, ValueError):
+        pass
 
 
 def delete(slug: str, name: str, install_base: Path) -> None:
