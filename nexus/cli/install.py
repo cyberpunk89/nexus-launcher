@@ -317,6 +317,11 @@ def _install(args, install_base: Path, report: 'InstallReport') -> None:
     skipped = setup_redists(setup_exe) if target else set()
     overrides = silent_setup_overrides(setup_exe, skipped) if target else None
 
+    def find_game() -> list[tuple[int, Path]]:
+        return (exe_candidates(target) if target else []) or \
+            exe_candidates(wine_prefix / 'drive_c')
+    had_game = already_installed and bool(find_game())
+
     # 4. Installer (bounded retry: a signal-killed attempt can retry in-place;
     #    a normal exit — success or the installer's own nonzero code — does not)
     with browser_muted(wine_prefix, base_env, runner, proton):
@@ -389,10 +394,10 @@ def _install(args, install_base: Path, report: 'InstallReport') -> None:
     # 6. Launch script
     log.print("\nSearching for game executable...")
     report.stage('finish', "Looking for the game")
-    cands = exe_candidates(target) if target else []
-    if not cands:
-        cands = exe_candidates(wine_prefix / 'drive_c')
+    cands = find_game()
     game_exe = cands[0][1] if cands else None
+    if game_exe and had_game and rc != 0:
+        refuse_failed_setup(slug, display_name, bool(target))
     if game_exe:
         log.print(f"  Found: {game_exe.relative_to(wine_prefix)}")
         # The pick is the largest exe; the GUI shows the runners-up so a
@@ -452,7 +457,10 @@ def _install(args, install_base: Path, report: 'InstallReport') -> None:
     desktop_path, steam_appid_val = done['desktop_path'], done['steam_appid']
     steam_pending, heroic_app_name = done['steam_pending'], done['heroic_app_name']
     trashed = False
-    if args.trash_repack or config.get('trash_repack'):
+    if rc != 0:
+        log.print("\n  [!] Setup ended with an error: keeping the repack in case the game "
+                  "needs it again.")
+    elif args.trash_repack or config.get('trash_repack'):
         from nexus import cleanup as C
         try:
             C.trash(repack_dir)
@@ -598,7 +606,7 @@ from .registry import register_game, registry_get, update_registry_entry  # noqa
 from .repack import (_install_session, clear_incomplete_marker, DISK_SPACE_WARN_MULTIPLIER,
     exe_candidates, existing_install_root, find_setup_exe, inno_args, InstallReport,
     MAX_SETUP_RETRIES, preflight_hard_disk_check, preflight_hard_memory_check,
-    refuse_low_disk,
+    refuse_failed_setup, refuse_low_disk,
     read_meminfo, repack_fingerprint, repack_info, setup_redists, silent_setup_overrides,
     silent_target, verify_bins, write_incomplete_marker)  # noqa: E402
 from .runner import (browser_muted, damaged_protons, find_proton, init_prefix,

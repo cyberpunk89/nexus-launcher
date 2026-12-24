@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .common import (atomic_write, CANCEL_HOOKS, drive_of, emit_event, existing_ancestor,
     log, make_slug)
-from nexus import platform
+from nexus import features, platform
 from nexus import installers
 from nexus.inno import inno_header
 
@@ -972,6 +972,31 @@ def refuse_low_disk(report: 'InstallReport') -> None:
     is what the app's Make room… re-runs after freeing space (w-192)."""
     log.print("\nAborted due to insufficient disk space.")
     report.failed('disk')
+    sys.exit(1)
+
+
+def refuse_failed_setup(slug: str, name: str, unattended: bool) -> None:
+    """End an install whose setup.exe ended with an error in a folder that
+    already held a game (an update, a resumed install): the exe found there
+    proves nothing. The registry keeps the release it had, and the repack and
+    the unfinished marker stay for a retry. An update doesn't offer the setup
+    window, which would ask for a folder and could install a second copy."""
+    if registry_get(slug):
+        log.print("\n  [!] The update did not finish: setup ended with an error.")
+        log.print(f"      {name} stays in your library with the release it had. Try the update "
+                  "again, with")
+        log.print("      --verify to check the repack's files first.")
+        if features.has('btrfs'):
+            log.print("      If the game no longer starts, roll it back (its page > Snapshots, "
+                      "where it has them).")
+    else:
+        log.print("\n  [!] The install did not finish: setup ended with an error over what an "
+                  "earlier try left behind.")
+        log.print("      Resume it to try again, or discard it and start over.")
+        if unattended:
+            log.print("      Or try again with the setup window (--interactive).")
+            emit_event('retry-interactive', {'slug': slug})
+    log.close()
     sys.exit(1)
 
 

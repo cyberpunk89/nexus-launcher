@@ -43,6 +43,7 @@ fi
 mkdir -p "$WINEPREFIX/drive_c/$rel/bin"
 head -c 900000 /dev/zero > "$WINEPREFIX/drive_c/$rel/bin/TestGame.exe"
 head -c 600000 /dev/zero > "$WINEPREFIX/drive_c/$rel/Launcher.exe"
+[ "$FAKE_MODE" = late ] && exit 5
 exit 0
 '''
 
@@ -968,6 +969,51 @@ class InstallFlow(unittest.TestCase):
     # The Wine/Proton installer's reports; the Windows one: test_install_win.
     linux_installer = unittest.skipUnless(features.has('proton'),
                                           "the Windows feature set installs with setup.exe")
+
+    @linux_installer
+    def test_a_failed_update_is_not_recorded_as_done(self):
+        # The exe that was there before says nothing about a setup.exe that
+        # ended with an error.
+        self.install()
+        before = self.registry()['test-game']
+        (self.repack / 'MD5' / 'fitgirl-bins.md5').write_text(
+            'ffffffffffffffffffffffffffffffff *..\\fg-01.bin\n')
+        r = self.install('--trash-repack', mode='fail', check=False)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("The update did not finish", r.stdout)
+        self.assertEqual(self.events(r.stdout, 'installed'), [])
+        self.assertEqual(self.events(r.stdout, 'retry-interactive'), [])    # Retry, Verify & retry
+        self.assertEqual(self.registry()['test-game'], before)
+        self.assertTrue(self.repack.exists())
+        lib = json.loads(self.cli('--library', '--json').stdout)['games']
+        self.assertEqual([bool(g.get('incomplete')) for g in lib if g['slug'] == 'test-game'],
+                         [False])                      # still a game you can play
+        scan = json.loads(self.cli('--scan', '--json').stdout)['candidates'][0]
+        self.assertEqual(scan['update_for'], 'test-game')
+        self.install()                                 # and a retry finishes it
+        self.assertEqual(self.registry()['test-game']['repack_fingerprint'],
+                         fi.repack_fingerprint(self.repack))
+
+    @linux_installer
+    def test_a_resumed_install_that_fails_again_is_still_unfinished(self):
+        self.install(mode='fail', check=False)
+        exe = self.home / 'Games/FitGirl/test-game/pfx/drive_c/Games/test-game/bin/TestGame.exe'
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(bytes(900_000))                # what the first try left behind
+        r = self.install(mode='fail', check=False)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("The install did not finish", r.stdout)
+        self.assertTrue(self.events(r.stdout, 'retry-interactive'))
+        lib = json.loads(self.cli('--library', '--json').stdout)['games']
+        self.assertEqual([g['slug'] for g in lib if g.get('incomplete')], ['test-game'])
+
+    @linux_installer
+    def test_an_error_exit_never_trashes_the_repack(self):
+        # A fresh install that left a game is taken, but may need its repack again.
+        r = self.install('--trash-repack', mode='late')
+        self.assertIn('test-game', self.registry())
+        self.assertTrue(self.repack.exists())
+        self.assertFalse(self.events(r.stdout, 'installed')[0]['repack_trashed'])
 
     def track(self, **meta):
         f = tests.sandbox.data_dir(self.home) / 'torrents.json'

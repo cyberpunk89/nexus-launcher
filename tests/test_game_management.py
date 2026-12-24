@@ -353,6 +353,20 @@ class Snapshots(unittest.TestCase):
         with mock.patch.object(SN, 'is_subvolume', lambda p: False):
             self.assertIsNone(SN.take('g', 'update', self.base))
 
+    def test_retrying_an_unfinished_update_keeps_the_good_snapshot(self):
+        with patch_cli('load_config', return_value={'snapshots_keep': 1}):
+            SN.auto_snapshot('g', 'update', self.base)
+            (self.game / 'save.dat').write_text('half updated')
+            (self.game / '.nexus-incomplete').write_text('{}')   # the update failed
+            SN.auto_snapshot('g', 'update', self.base)
+            SN.auto_snapshot('g', 'update', self.base)
+            kept = [(Path(s['path']) / 'save.dat').read_text()
+                    for s in SN.list_snapshots(self.entry, 'g')]
+            self.assertEqual(kept, ['half updated', 'half updated', 'v1'])
+            (self.game / '.nexus-incomplete').unlink()           # finished: back to `keep`
+            SN.auto_snapshot('g', 'update', self.base)
+            self.assertEqual(len(SN.list_snapshots(self.entry, 'g')), 1)
+
     def test_delete_removes_one(self):
         snap = SN.take('g', 'manual', self.base)
         SN.delete('g', snap.name, self.base)

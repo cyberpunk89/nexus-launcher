@@ -198,9 +198,16 @@ def take(slug: str, reason: str, install_base: Path, keep: int | None = None) ->
 
 
 def auto_snapshot(slug: str, reason: str, install_base: Path) -> None:
-    """take() before a risky step, never stopping it: says what happened."""
+    """take() before a risky step, never stopping it: says what happened.
+    After an update that didn't finish (its marker is still there), what's
+    there now may be half updated: the older snapshots stay too."""
     try:
-        snap = take(slug, reason, install_base)
+        d = _game(slug, install_base)[1]
+        unfinished = read_incomplete_marker(d) is not None
+    except SnapshotError:
+        return
+    try:
+        snap = take(slug, reason, install_base, keep=99 if unfinished else None)
     except SnapshotError as e:
         log.print(f"  [!] Couldn't take a snapshot first ({e}) — going ahead anyway.")
         return
@@ -356,5 +363,6 @@ from .common import disable_cow, existing_ancestor  # noqa: E402
 from .config import load_config  # noqa: E402
 from .move import file_map  # noqa: E402
 from .registry import load_registry, registry_get  # noqa: E402
+from .repack import read_incomplete_marker  # noqa: E402
 from .sunshine import _prefix_markers, prefix_processes  # noqa: E402
 from .uninstall import _owned_game_dir, _rmtree_collect  # noqa: E402

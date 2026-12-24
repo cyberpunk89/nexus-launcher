@@ -244,6 +244,29 @@ class WindowsInstall(Harness):
         self.assertEqual((installing[-1]['expected'], installing[-1]['update']), (None, True))
         self.assertEqual(left, [])
 
+    def test_a_failed_update_is_not_recorded_as_done(self):
+        self.assertEqual(self.install()[0], 0)
+        before = fi.registry_get('test-game')
+        (self.repack / 'MD5' / 'fitgirl-bins.md5').write_text('f' * 32 + ' *..\\fg-01.bin\n')
+        self.setup_kw = {'make_game': False, 'rc': 5}
+        with mock.patch.object(platform, 'trash') as trash:
+            code, out = self.install('--trash-repack')
+        self.assertEqual(code, 1, out)
+        self.assertIn("The update did not finish", out)
+        self.assertEqual(self.events(out, 'installed'), [])
+        self.assertNotIn("Snapshots", out)
+        self.assertEqual(fi.registry_get('test-game'), before)
+        trash.assert_not_called()
+
+    def test_an_error_exit_never_trashes_the_repack(self):
+        self.setup_kw = {'rc': 1}                  # a game is there, but setup complained
+        with mock.patch.object(platform, 'trash') as trash:
+            code, out = self.install('--trash-repack')
+        self.assertEqual(code, 0, out)
+        self.assertIsNotNone(fi.registry_get('test-game'))
+        self.assertFalse(self.events(out, 'installed')[0]['repack_trashed'])
+        trash.assert_not_called()
+
     def test_uac_declined_removes_progress_file(self):
         def declined(*a, **kw):
             raise platform.ElevationCancelled(1223, 'cancelled')

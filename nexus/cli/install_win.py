@@ -112,6 +112,7 @@ def _install_win(args, install_base: Path, report: 'InstallReport') -> None:
             sys.exit(1)
         log.print(f"  --force: moved the old install to {aside}")
     created = not game_dir.exists()
+    had_game = not created and bool(exe_candidates(game_dir))
     game_dir.mkdir(parents=True, exist_ok=True)
     resume = [str(repack_dir) if a == args.repack_dir else a
               for a in sys.argv[1:] if a != '--force']
@@ -166,6 +167,9 @@ def _install_win(args, install_base: Path, report: 'InstallReport') -> None:
             emit_event('retry-interactive', {'slug': slug})
         log.close()
         sys.exit(1)
+    if had_game and rc != 0:
+        log.print(f"\n      Setup log: {setup_log}")
+        refuse_failed_setup(slug, display_name, unattended)
     log.print(f"  Found: {game_exe.relative_to(game_dir)}")
     emit_event('exe-candidates', {'slug': slug, 'chosen': str(game_exe), 'candidates': [
         {'path': str(p), 'size': n} for n, p in cands[:3]]})
@@ -183,7 +187,10 @@ def _install_win(args, install_base: Path, report: 'InstallReport') -> None:
         _offer_save_backup(args, slug, game_dir)
 
     trashed = False
-    if args.trash_repack or done['config'].get('trash_repack'):
+    if rc != 0:
+        log.print("\n  [!] Setup ended with an error: keeping the repack in case the game "
+                  "needs it again.")
+    elif args.trash_repack or done['config'].get('trash_repack'):
         try:
             platform.trash(repack_dir)
             trashed = True
@@ -632,7 +639,7 @@ from .install import _best_effort, safety_gate  # noqa: E402
 from .registry import load_registry, register_game, registry_get  # noqa: E402
 from .repack import (_install_session, clear_incomplete_marker, exe_candidates, find_setup_exe,
     INNO_SILENT, InstallReport, preflight_hard_disk_check, preflight_hard_memory_check,
-    refuse_low_disk,
+    refuse_failed_setup, refuse_low_disk,
     repack_fingerprint, repack_info, verify_bins, write_incomplete_marker)  # noqa: E402
 from .sgdb import fetch_artwork  # noqa: E402
 from nexus.installers import identify, silent_args, UNVERIFIED_SILENT  # noqa: E402
