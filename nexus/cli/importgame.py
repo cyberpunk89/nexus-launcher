@@ -312,7 +312,7 @@ from .config import load_config  # noqa: E402
 from .install import _finish_install  # noqa: E402
 from .install_win import cmd_add_exe_win, cmd_import_win  # noqa: E402
 from .registry import registry_get  # noqa: E402
-from .repack import (clean_repack_name, CONSOLE_HOST, exe_candidates, inno_args, setup_product_name,
+from .repack import (clean_repack_name, CONSOLE_HOST, exe_candidates, setup_product_name,
     silent_target, write_incomplete_marker)  # noqa: E402
 from .runner import browser_muted, prepare_prefix, run_installer  # noqa: E402
 from .snapshots import make_game_dir  # noqa: E402

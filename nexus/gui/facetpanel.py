@@ -9,11 +9,10 @@ its counts move after that: a row that reshuffles under the pointer is no
 shortcut."""
 
 from PyQt6.QtCore import pyqtSignal, Qt
-from PyQt6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QPushButton, QScrollArea,
-    QSizePolicy, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import QGridLayout, QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from .theme import G, scaled, SP
-from .widgets import amp, FlowLayout, icon_button, label
+from .widgets import scroll_page, amp, FlowLayout, icon_button, label
 
 QUICK = 'quick'
 TWO_COLUMNS = 460            # px of content from which the groups sit two abreast
@@ -98,10 +97,7 @@ class FacetPanel(QWidget):
         hl.addWidget(close)
         lay.addWidget(self.head)
 
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll = scroll_page()
         self.scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.body = QWidget()
         self.body.setObjectName("FacetBody")

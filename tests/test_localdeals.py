@@ -10,7 +10,6 @@ import os
 import sys
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
@@ -18,7 +17,6 @@ sys.path.insert(0, str(REPO))
 import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
 from nexus import gamedb, net  # noqa: E402
 from nexus import localdeals as LD  # noqa: E402
-from nexus.cli import friends as F  # noqa: E402
 from nexus.cli import info  # noqa: E402
 from nexus.gui import deals as gui_deals  # noqa: E402,F401
 
@@ -306,7 +304,7 @@ class Formatting(unittest.TestCase):
         self.assertEqual(LD.release_fields(None), {'releaseDate': None, 'releaseDateText': None})
 
     def test_mask_hides_keys(self):
-        self.assertNotIn(ITAD_KEY, LD.mask(f"x {ITAD_KEY} key={ITAD_KEY}", ITAD_KEY))
+        self.assertNotIn(ITAD_KEY, LD.net.mask_key(f"x {ITAD_KEY} key={ITAD_KEY}", ITAD_KEY))
 
 
 class Cli(_Case):

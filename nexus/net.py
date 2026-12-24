@@ -3,9 +3,11 @@ timeouts, a small JSON/text disk cache, and streamed downloads."""
 
 import json
 import os
+import re
 import shutil
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import __version__, platform
@@ -88,6 +90,35 @@ def write_atomic(path: Path, data: str | bytes, *, fsync: bool = False,
         platform.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def read_versioned(path: Path, version) -> dict:
+    """A cache file written with its format version as `v`; {} when it is
+    missing, unreadable or from another version."""
+    try:
+        data = json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) and data.get('v') == version else {}
+
+
+def mask_key(text, key: str | None) -> str:
+    """`text` with the key (and any key= query value) blanked."""
+    text = str(text)
+    if key and len(key) >= 6:
+        text = text.replace(key, '***')
+    return re.sub(r'(?i)(key=)[^&\s"\']+', r'\1***', text)
+
+
+def iso_utc(ts) -> str | None:
+    """Unix seconds as '2026-12-24T10:00:00Z'; None for none or a bad value."""
+    try:
+        ts = int(ts)
+    except (TypeError, ValueError):
+        return None
+    if ts <= 0:
+        return None
+    return datetime.fromtimestamp(ts, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
 def write_private(path: Path, obj) -> None:

@@ -9,10 +9,10 @@ import hashlib
 import json
 import unittest
 
-from nexus import depot, net
+from nexus import net
 from nexus.sources import account, epic_content as ec, gog_content as gc
 from tests import epic_bytes as eb, test_epic_content as tec, test_gog_content as tgc
-from tests.test_store_install import EpicWorld, INFO
+from tests.test_store_install import EpicWorld
 
 BASE = {'name': 'Sample Bento', 'productId': '1000002', 'temp_executable': '', 'temp_arguments': ''}
 HATS = {'name': 'Bento Hats', 'productId': '1000003'}

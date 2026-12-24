@@ -4,7 +4,7 @@ import re
 
 from PyQt6.QtCore import pyqtSignal, Qt
 from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QMenu, QPlainTextEdit,
-    QPushButton, QScrollArea, QVBoxLayout, QWidget)
+    QPushButton, QVBoxLayout, QWidget)
 
 from nexus.features import has
 
@@ -26,9 +26,7 @@ class ProtonPage(QWidget):
         self.releases: list[dict] = []
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll = scroll_page()
         outer.addWidget(scroll)
         host = QWidget()
         scroll.setWidget(host)
@@ -270,4 +268,4 @@ class ProtonPage(QWidget):
 # below is inside a function, so the cycle resolves at call time.
 from .deals import _pill  # noqa: E402
 from .jobs import cli_json  # noqa: E402
-from .widgets import ask, clear_layout, icon_label, label, plain_label  # noqa: E402
+from .widgets import scroll_page, ask, clear_layout, icon_label, label, plain_label  # noqa: E402

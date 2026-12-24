@@ -5,8 +5,8 @@ from typing import NamedTuple
 
 from PyQt6.QtCore import pyqtSignal, QEvent, QSize, Qt, QUrl
 from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter
-from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QMenu, QPushButton, QScrollArea, QSizePolicy,
-    QStyle, QStyleOptionButton, QStylePainter, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QMenu, QPushButton, QSizePolicy, QStyle,
+    QStyleOptionButton, QStylePainter, QVBoxLayout, QWidget)
 
 from ..features import has
 from .common import COLLECTION_NAMES
@@ -343,10 +343,7 @@ class ActionSheet(Overlay):
         self.sub = label("", "Muted", wrap=True)
         lay.addWidget(self.sub)
         lay.addSpacing(int(SP['3'] * scale))
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll = scroll_page()
         host = QWidget()
         self.rows = QVBoxLayout(host)
         self.rows.setContentsMargins(0, 0, 0, 0)
@@ -712,5 +709,5 @@ def about_html(store: dict | None, reviews: dict | None, hltb: dict | None,
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
 from .gameinfo import is_installed, play_enabled, play_label, SOURCE_LABEL  # noqa: E402
-from .widgets import (amp, clear_layout, glyph_pixmap, icon_button, icon_label,  # noqa: E402
+from .widgets import (scroll_page, amp, clear_layout, glyph_pixmap, icon_button, icon_label,  # noqa: E402
     label, plain_label, set_glyph_icon)

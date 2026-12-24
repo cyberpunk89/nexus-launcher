@@ -29,7 +29,7 @@ from pathlib import Path
 from PyQt6.QtCore import pyqtSignal, QRectF, QSize, Qt, QTimer, QUrl
 from PyQt6.QtGui import QColor, QDesktopServices, QFont, QLinearGradient, QPainter, QPen
 from PyQt6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
-    QLineEdit, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
+    QLineEdit, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from nexus import gamedb, platform, stats
 from nexus.features import has
@@ -723,10 +723,7 @@ class SetupPage(QWidget):
         # No card around the step: its sections size to their content. It
         # scrolls when it doesn't fit (150 % on a small screen), so the
         # buttons stay in view.
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll = scroll_page()
         self.stack = StepStack()
         self.scroll.setWidget(self.stack)
         outer.addWidget(self.scroll, 1)
@@ -1383,7 +1380,7 @@ from .jobs import cli_json  # noqa: E402
 from .settings import (FRIENDS_DESC, SGDB_KEY_URL, STEAM_KEY_RE, STEAM_KEY_URL,  # noqa: E402
     Swatch, Switch)
 from .topbar import Wordmark  # noqa: E402
-from .widgets import (amp, clear_layout, FlowLayout, icon_label, label,  # noqa: E402
+from .widgets import (scroll_page, amp, clear_layout, FlowLayout, icon_label, label,  # noqa: E402
     plain_label, secret_field, set_glyph_icon)
 
 # Connect services (w-105): why Nexus asks, how to get each key, the field(s)

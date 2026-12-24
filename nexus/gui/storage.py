@@ -8,7 +8,7 @@ from pathlib import Path
 from PyQt6.QtCore import pyqtSignal, QItemSelectionModel, QPointF, QRectF, Qt, QUrl
 from PyQt6.QtGui import QColor, QDesktopServices, QPainter, QPainterPath
 from PyQt6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QMenu,
-    QPushButton, QScrollArea, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+    QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ..features import has
 from .common import alive
@@ -92,9 +92,7 @@ class StoragePage(QWidget):
         self.checks: dict[str, QCheckBox] = {}
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll = scroll_page()
         outer.addWidget(scroll)
         host = QWidget()
         scroll.setWidget(host)
@@ -748,4 +746,4 @@ from .actions import _supported  # noqa: E402
 from .deals import _pill  # noqa: E402
 from .gameinfo import SOURCE_LABEL  # noqa: E402
 from .jobs import _CLI_MEMO, cli_json  # noqa: E402
-from .widgets import clear_layout, FlowLayout, label  # noqa: E402
+from .widgets import scroll_page, clear_layout, FlowLayout, label  # noqa: E402

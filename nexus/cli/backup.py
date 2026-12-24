@@ -22,7 +22,7 @@ import tarfile
 import time
 from pathlib import Path
 
-from nexus import paths as NX, platform
+from nexus import net, paths as NX, platform
 
 from .common import atomic_write, backup_file
 
@@ -295,7 +295,7 @@ def import_settings(src: Path, dry_run: bool = False) -> dict:
                 backup_file(dest)
             atomic_write(dest, files[name].decode('utf-8', 'replace'))
         elif not dest.exists():
-            dest.write_bytes(files[name])
+            net.write_atomic(dest, files[name])
     return plan
 
 

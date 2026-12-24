@@ -13,9 +13,9 @@ from pathlib import Path
 
 from PyQt6.QtCore import pyqtSignal, QEvent, QFileSystemWatcher, QObject, QSize, Qt, QTimer
 from PyQt6.QtGui import QFont, QIcon, QKeySequence, QShortcut
-from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup,
-    QCheckBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
-    QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStyle, QTextEdit, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QAbstractSpinBox, QApplication, QBoxLayout, QButtonGroup, QCheckBox,
+    QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
+    QProgressBar, QPushButton, QSizePolicy, QStyle, QTextEdit, QVBoxLayout, QWidget)
 
 from nexus import paths as NX, platform, watch
 from nexus.features import has
@@ -459,10 +459,7 @@ class InstallPage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll = scroll_page()
         outer.addWidget(self.scroll)
         body = QWidget()
         bl = QVBoxLayout(body)
@@ -1580,7 +1577,7 @@ from .art import ART, placeholder_pixmap  # noqa: E402
 from .covers import CoverSource  # noqa: E402
 from .details import ElideLabel  # noqa: E402
 from .setup import ChoiceCard  # noqa: E402
-from .widgets import (clear_layout, FlowLayout, glyph_pixmap, label, plain_label,
+from .widgets import (scroll_page, clear_layout, FlowLayout, glyph_pixmap, label, plain_label,
     icon_label)  # noqa: E402
 from .details import Disclosure  # noqa: E402
 from .baseprofile import base_chips, chip_label  # noqa: E402

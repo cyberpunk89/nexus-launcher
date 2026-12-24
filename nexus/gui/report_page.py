@@ -21,8 +21,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from PyQt6.QtCore import pyqtSignal, Qt, QTimer
-from PyQt6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QFrame, QHBoxLayout,
-    QLineEdit, QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
+    QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
 from .. import platform
 from .theme import FS, G, P, SP
@@ -253,9 +253,7 @@ class ReportPage(QWidget):
         self._sent: list[dict] = []
         ll.addWidget(self.sent)
         ll.addStretch()
-        side = QScrollArea()                  # a short window scrolls the choices
-        side.setWidgetResizable(True)
-        side.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        side = scroll_page()                  # a short window scrolls the choices
         side.setFixedWidth(300)
         side.setWidget(left)
         body.addWidget(side)
@@ -268,10 +266,8 @@ class ReportPage(QWidget):
         self.length = label("", "Muted")
         phead.addWidget(self.length)
         right.addLayout(phead)
-        self.scroll = QScrollArea()
+        self.scroll = scroll_page()
         self.scroll.setObjectName("ReportPreview")
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         host = QFrame()
         host.setObjectName("Card")
         self.lines_lay = QVBoxLayout(host)
@@ -771,5 +767,5 @@ class ReportPage(QWidget):
 # below is inside a function, so the cycle resolves at call time.
 from .details import Disclosure  # noqa: E402
 from .jobs import cli_json  # noqa: E402
-from .widgets import (clear_layout, icon_label, label, NoWheelCombo, plain_label,  # noqa: E402
+from .widgets import (scroll_page, clear_layout, icon_label, label, NoWheelCombo, plain_label,  # noqa: E402
     short_path, soft_wrap)

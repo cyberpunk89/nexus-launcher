@@ -11,12 +11,12 @@ layout is sizing.
 side by side. The panel is a sibling of the scroll area, never a window."""
 
 from PyQt6.QtCore import pyqtSignal, QEvent, Qt
-from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QPushButton, QScrollArea,
-    QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QPushButton, QSizePolicy,
+    QStackedWidget, QVBoxLayout, QWidget)
 
 from .layouts_bar import LayoutsBar
 from .theme import G, scaled, SP
-from .widgets import icon_button, label, plain_label, SegmentedControl
+from .widgets import scroll_page, icon_button, label, plain_label, SegmentedControl
 
 DOCK_W = 328                     # the panel, scaled
 RAIL_W = 56                      # folded, scaled
@@ -131,11 +131,8 @@ class CustomisePanel(QFrame):
     def _body(self, label_text: str = '') -> QVBoxLayout:
         """A tab's scroll area (added to the stack); returns the layout its
         contents go in."""
-        scroll = QScrollArea(self.stack)
+        scroll = scroll_page(self.stack)
         scroll.setObjectName("CustomiseScroll")
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         host = QWidget()
         host.setObjectName("CustomiseBody")
         lay = QVBoxLayout(host)

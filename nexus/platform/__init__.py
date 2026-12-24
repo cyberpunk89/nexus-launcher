@@ -244,7 +244,7 @@ if sys.platform == 'win32':
 else:
     from . import linux as _impl
 
-from .profile import PROFILE, SUFFIX  # noqa: E402  side-by-side copies, see profile.py
+from .profile import PROFILE, SUFFIX  # noqa: E402,F401  side-by-side copies, see profile.py
 
 APP_NAME = _impl.APP_NAME
 OS_NAME = _impl.OS_NAME

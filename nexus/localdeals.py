@@ -23,10 +23,8 @@ stdlib only, and the same on Windows."""
 
 import json
 import locale
-import os
 import re
 import time
-from datetime import datetime, timezone
 
 from nexus import configfile, facts, net, storeinfo
 from nexus import paths as NX
@@ -92,13 +90,6 @@ def itad_key() -> 'str | None':
     return configfile.load()['itad_key']
 
 
-def mask(text, key: 'str | None') -> str:
-    text = str(text)
-    if key and len(key) >= 6:
-        text = text.replace(key, '***')
-    return re.sub(r'(?i)(key=)[^&\s"\']+', r'\1***', text)
-
-
 # ---- the network (the one seam tests replace) -------------------------------
 
 def _json(url: str, body: 'list | None' = None, key: 'str | None' = None):
@@ -113,21 +104,11 @@ def _json(url: str, body: 'list | None' = None, key: 'str | None' = None):
                             **({'ITAD-API-Key': key} if key else {})},
                            timeout=20, secret=True, limit=LIMIT)
     except net.NetError as e:
-        raise net.NetError(mask(e, key), getattr(e, 'status', None)) from None
+        raise net.NetError(net.mask_key(e, key), getattr(e, 'status', None)) from None
     return json.loads(raw.decode('utf-8', 'replace'))
 
 
 # ---- parsing Steam ------------------------------------------------------------
-
-def _iso(ts) -> 'str | None':
-    try:
-        ts = int(ts)
-    except (TypeError, ValueError):
-        return None
-    if ts <= 0:
-        return None
-    return datetime.fromtimestamp(ts, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-
 
 def wishlist_rows(resp) -> 'list[dict] | None':
     """[{appid, added}] from the GetWishlist answer, in Steam's priority
@@ -144,7 +125,7 @@ def wishlist_rows(resp) -> 'list[dict] | None':
     rows = []
     for it in items:
         try:
-            rows.append({'appid': int(it['appid']), 'added': _iso(it.get('date_added'))})
+            rows.append({'appid': int(it['appid']), 'added': net.iso_utc(it.get('date_added'))})
         except (KeyError, TypeError, ValueError):
             continue
     return rows or None
@@ -297,11 +278,7 @@ def build(rows: list, cache: dict, prices: dict, cc: str) -> dict:
 # ---- the cache -------------------------------------------------------------------
 
 def _read() -> dict:
-    try:
-        data = json.loads(path().read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) and data.get('v') == V else {}
+    return net.read_versioned(path(), V)
 
 
 def _answer(c: dict, stale: bool) -> dict:
@@ -376,14 +353,14 @@ def refresh(now: 'float | None' = None) -> dict:
                 try:
                     _itad_lows(ids, cc, out, key, now)
                 except (net.NetError, ValueError, AttributeError, TypeError) as e:  # lows are a bonus: keep the prices
-                    out['itad_error'] = mask(e, key)
+                    out['itad_error'] = net.mask_key(e, key)
             out['apps'] = apps
             left = len(todo) - done
             have = sum(1 for r in rows if (apps.get(str(r['appid'])) or {}).get('title'))
             out.update(data=build(rows, out, prices, cc), fetched_at=now,
                        partial={'loaded': have, 'total': len(rows)} if left > 0 else None)
     except (net.NetError, ValueError, AttributeError, KeyError) as e:
-        err = {'kind': 'net', 'message': "Couldn't ask Steam: " + mask(e, key)}
+        err = {'kind': 'net', 'message': "Couldn't ask Steam: " + net.mask_key(e, key)}
         out['error'] = err
     _save(out)
     return _answer(out, bool(out['error']))

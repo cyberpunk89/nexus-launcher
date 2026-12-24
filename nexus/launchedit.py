@@ -124,8 +124,6 @@ def field_diff(old: str | None, new: str | None, sep: str = ',') -> dict:
 MANGO_PRESETS = (('fps_only', "FPS only", '1'), ('compact', "One line", '2'),
                  ('detailed', "Extended", '3'), ('full', "Detailed", '4'),
                  ('custom', "Custom", None))
-MANGO_POSITIONS = ('top-left', 'top-center', 'top-right', 'middle-left', 'middle-right',
-                   'bottom-left', 'bottom-center', 'bottom-right')
 MANGO_STATS = (('fps', "FPS"), ('frame_timing', "Frame time graph"), ('cpu_stats', "CPU load"),
                ('gpu_stats', "GPU load"), ('cpu_temp', "Temperatures"), ('vram', "VRAM"),
                ('ram', "RAM"), ('gpu_power', "Power draw"), ('wine', "Proton version"),

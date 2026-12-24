@@ -14,7 +14,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 import tests.sandbox  # noqa: E402,F401  (HOME -> a temp dir; before any nexus import)
 from unittest import mock  # noqa: E402
-from nexus import features, steamlib, torrent  # noqa: E402
+from nexus import features, torrent  # noqa: E402
 from nexus.cli import common, setupfacts  # noqa: E402
 import tests.sandbox  # noqa: E402
 from tests.oskind import linux_only  # noqa: E402

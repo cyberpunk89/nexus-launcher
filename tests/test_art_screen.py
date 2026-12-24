@@ -1,7 +1,6 @@
 """w-223 art passes: the subtle cover screen (a 45° dot tile, multiplied) on
 covers decoded through ArtCache and on the details hero. Offscreen."""
 
-import os
 import tempfile
 import unittest
 from pathlib import Path

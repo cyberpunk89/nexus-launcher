@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QFileDial
     QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QProgressBar, QPushButton,
     QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
-from nexus import categories, facts, gamedb
+from nexus import categories, gamedb
 from nexus.sources import launcher_name
 from nexus.features import has
 
@@ -949,10 +949,8 @@ class DetailsPanel(QFrame):
         # ---- single game ----
         page = TintedPage()
         self.page = page
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
+        scroll = scroll_page()
         scroll.setWidget(page)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.scroll = scroll
         self.stack.addWidget(scroll)
         # The hero runs edge to edge; everything under it keeps the margins.
@@ -2531,6 +2529,6 @@ from .launchpanel import LaunchPanel  # noqa: E402
 from .overview import (_FACTS, credits_text, game_facts, overview_facts, overview_model,
     studio_credits,
     OverviewTiles)  # noqa: E402,F401  (_FACTS, game_facts: tests patch them here)
-from .widgets import (amp, ask, clear_layout, FlowLayout, icon_button, icon_label, label, TickList,
+from .widgets import (scroll_page, amp, ask, clear_layout, FlowLayout, icon_button, icon_label, label, TickList,
     NoWheelCombo, plain_label, SegmentedControl, set_glyph_icon,
     soft_wrap)  # noqa: E402

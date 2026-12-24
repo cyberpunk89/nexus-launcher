@@ -2,7 +2,6 @@
 settings and quitting. Everything else it does lives in its mixins
 (win_library, win_nav, win_controller, win_play, win_downloads, win_actions)."""
 
-import json
 import os
 import time
 from datetime import date, datetime

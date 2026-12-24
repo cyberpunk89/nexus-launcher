@@ -2912,7 +2912,7 @@ class Window(unittest.TestCase):
     def test_stage_hover_dwell(self):
         from PyQt6.QtCore import QEvent, QPointF
         from PyQt6.QtGui import QEnterEvent
-        from nexus.gui import art as art_mod, motion as motion_mod
+        from nexus.gui import motion as motion_mod
         w, stage = self._stage()
         art, row = stage.art, stage.row
         tile = row.tiles[1]

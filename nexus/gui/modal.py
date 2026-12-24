@@ -13,7 +13,7 @@ question starts on Cancel, so a habitual A or Enter never confirms it."""
 from PyQt6.QtCore import pyqtSignal, Qt
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import (QAbstractButton, QApplication, QFrame, QHBoxLayout, QLineEdit,
-    QPushButton, QScrollArea, QVBoxLayout, QWidget)
+    QPushButton, QVBoxLayout, QWidget)
 
 from .common import alive, MAX_COLLECTION_NAME
 from .overlay import Overlay
@@ -60,10 +60,7 @@ class Modal(Overlay):
         self.btn_close.clicked.connect(self._close_clicked)
         head.addWidget(self.btn_close, 0, Qt.AlignmentFlag.AlignTop)
         lay.addLayout(head)
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll = scroll_page()
         host = QWidget()
         self.body = QVBoxLayout(host)
         self.body.setContentsMargins(0, 0, 0, 0)
@@ -413,4 +410,4 @@ class Modal(Overlay):
 # below is inside a method, so the cycle resolves at call time.
 from .dashboard import GlyphBadge  # noqa: E402
 from .input import focus_and_reveal  # noqa: E402
-from .widgets import amp, clear_layout, icon_button, plain_label, set_glyph_icon  # noqa: E402
+from .widgets import scroll_page, amp, clear_layout, icon_button, plain_label, set_glyph_icon  # noqa: E402

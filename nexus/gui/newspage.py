@@ -6,7 +6,7 @@ from PyQt6.QtCore import pyqtSignal, QPoint, QRectF, Qt, QTimer, QUrl
 from PyQt6.QtGui import (QBrush, QColor, QDesktopServices, QFont, QFontMetrics,
     QLinearGradient, QPainter, QPainterPath, QPixmap)
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel,
-    QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
+    QLineEdit, QPushButton, QVBoxLayout, QWidget)
 
 from nexus.features import has
 
@@ -97,7 +97,7 @@ class Monogram(QWidget):
         f = QFont(FONTS.ui, -1, QFont.Weight.Bold)
         f.setPixelSize(int(self.D * 0.58))
         pt.setFont(f)
-        pt.setPen(QColor('#ffffff'))
+        pt.setPen(QColor(P['on_art']))
         pt.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, self.name)
         pt.end()
 
@@ -147,13 +147,7 @@ class NewsArt(QWidget):
         if path:
             self._decode(path)
         elif url:
-            ART.fetch(url, self._arrived)
-
-    def _arrived(self, path):
-        try:
-            self._decode(path)
-        except RuntimeError:                  # the card is gone
-            pass
+            ART.fetch(url, self._decode)
 
     def _decode(self, path=None):
         path = self._path = path or self._path
@@ -337,11 +331,8 @@ class NewsFeature(QFrame):
         self.update()
 
     def _arrived(self, path):
-        try:
-            self._path = path
-            self._decode()
-        except RuntimeError:
-            pass
+        self._path = path
+        self._decode()
 
     def _size(self):
         # Decoded in 64 px steps, so a window resize doesn't decode every frame.
@@ -570,9 +561,7 @@ class NewsPage(QWidget):
         self.chips.setContentsMargins(0, 0, 0, 0)
         self.chips.setSpacing(SP['1_5'])
         outer.addWidget(self.chips_host)
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll = scroll_page()
         host = QWidget()
         self.host = host
         col = QVBoxLayout(host)
@@ -967,5 +956,5 @@ from .art import ART, art_lookup, ArtCache, follow_screen  # noqa: E402
 from .deals import _pill  # noqa: E402
 from .details import Disclosure, ElideLabel  # noqa: E402
 from .jobs import cli_json, CliQuery  # noqa: E402
-from .widgets import (clear_layout, EmptyState, FlowLayout, icon_button, label, NoWheelCombo,
+from .widgets import (scroll_page, clear_layout, EmptyState, FlowLayout, icon_button, label, NoWheelCombo,
     set_glyph_icon, soft_wrap)  # noqa: E402

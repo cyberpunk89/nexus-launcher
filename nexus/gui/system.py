@@ -6,7 +6,7 @@ from datetime import datetime
 from PyQt6.QtCore import pyqtSignal, QRectF, Qt
 from PyQt6.QtGui import QColor, QFont, QPainter
 from PyQt6.QtWidgets import (QApplication, QCheckBox, QFrame, QGridLayout, QHBoxLayout,
-    QProgressBar, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
+    QProgressBar, QPushButton, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import achievements as A, platform
 from ..features import has
@@ -62,9 +62,7 @@ class HealthPage(QWidget):
         lay.addWidget(self.update_card)
         self.update_card.hide()
         self._update = None                # the Updater's view while a newer Nexus is out
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll = scroll_page()
         host = QWidget()
         self.body = QVBoxLayout(host)
         self.body.setContentsMargins(0, 0, 0, 0)
@@ -468,9 +466,7 @@ class PlayHistoryPage(QWidget):
         self.content_lay = lay
         self.page_title = label("Play history", "PageTitle")
         lay.addWidget(self.page_title)
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll = scroll_page()
         host = QWidget()
         inner = QVBoxLayout(host)
         inner.setContentsMargins(0, 0, SP['2'], 0)
@@ -798,5 +794,5 @@ class SystemPage(QWidget):
 # below is inside a function, so the cycle resolves at call time.
 from .details import StatTile  # noqa: E402
 from .jobs import cli_json, CliQuery  # noqa: E402
-from .widgets import (amp, clear_layout, EmptyState, icon_label, label, plain_label,
+from .widgets import (scroll_page, amp, clear_layout, EmptyState, icon_label, label, plain_label,
     SegmentedControl, soft_wrap)  # noqa: E402

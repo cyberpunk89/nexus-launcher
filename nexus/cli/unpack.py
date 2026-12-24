@@ -15,7 +15,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
-from nexus import platform, tools
+from nexus import tools
 
 from .common import log, run, win_path
 from .repack import exe_candidates, InstallProgress, proton_ships

@@ -12,7 +12,7 @@ from PyQt6.QtGui import QFont, QIcon, QPainter, QPixmap
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import QApplication
 
-from nexus import instance as instance_mod, paths as NX, platform
+from nexus import instance as instance_mod, net, paths as NX, platform
 from nexus.features import has
 from nexus.instance import INSTANCE, INSTANCE_MAX
 from nexus.platform import profile
@@ -169,8 +169,8 @@ class InstanceServer(QObject):
 
 
 def install_desktop_entry(icon: str):
-    APPLICATIONS_DIR.mkdir(parents=True, exist_ok=True)
-    DESKTOP_PATH.write_text(
+    net.write_atomic(
+        DESKTOP_PATH,
         "[Desktop Entry]\n"
         "Type=Application\n"
         f"Name={display_name()}\n"
@@ -187,7 +187,7 @@ def install_desktop_entry(icon: str):
         "\n"
         "[Desktop Action Theatre]\n"
         "Name=Theatre mode (TV)\n"
-        f"Exec={manager_exec()} --theatre\n", encoding='utf-8'
+        f"Exec={manager_exec()} --theatre\n"
     )
     DESKTOP_PATH.chmod(0o644)
     try:

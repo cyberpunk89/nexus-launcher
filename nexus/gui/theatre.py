@@ -88,10 +88,7 @@ class TheatreSearch(QWidget):
         kb.setLayout(keys)
         kb.setMaximumWidth(10 * 78 + 9 * SP['2'])
         lay.addWidget(kb, 0, Qt.AlignmentFlag.AlignHCenter)
-        self.results = QScrollArea()
-        self.results.setWidgetResizable(True)
-        self.results.setFrameShape(QFrame.Shape.NoFrame)
-        self.results.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.results = scroll_page()
         host = QWidget()
         self.flow = FlowLayout(host, margin=SP['2'], spacing=SP['4'])
         self.results.setWidget(host)
@@ -771,9 +768,7 @@ class TheatreView(QWidget):
         self.pages = QStackedWidget()
         lay.addWidget(self.pages, 1)
         # Home: hero + rows
-        self.home = QScrollArea()
-        self.home.setWidgetResizable(True)
-        self.home.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.home = scroll_page()
         self.home.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         host = QWidget()
         self.home_lay = QVBoxLayout(host)
@@ -838,10 +833,7 @@ class TheatreView(QWidget):
         chip_row.addWidget(self.lib_chip, 0, Qt.AlignmentFlag.AlignVCenter)
         lp.addLayout(chip_row)
         self.lib_stack = QStackedWidget()
-        self.lib_rows = QScrollArea()
-        self.lib_rows.setWidgetResizable(True)
-        self.lib_rows.setFrameShape(QFrame.Shape.NoFrame)
-        self.lib_rows.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.lib_rows = scroll_page()
         self.lib_rows.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         rhost = QWidget()
         self.lib_rows_lay = QVBoxLayout(rhost)
@@ -853,9 +845,7 @@ class TheatreView(QWidget):
         self._lib_order: list[ShelfRow] = []
         self._cat_groups: list = []                      # categories() of the Library's games
         self.lib_stack.addWidget(self.lib_rows)
-        self.lib = QScrollArea()
-        self.lib.setWidgetResizable(True)
-        self.lib.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.lib = scroll_page()
         lhost = QWidget()
         self.lib_col = QVBoxLayout(lhost)         # the plain grid, or one block per collection
         self.lib_col.setContentsMargins(0, 0, 0, 0)
@@ -1641,7 +1631,7 @@ class TheatreView(QWidget):
                 self.open_game(g)                      # Play is focused there
             elif key:
                 self.tabs.set_current('downloads', emit=True)
-                QTimer.singleShot(0, lambda: self._focus_download(key))
+                QTimer.singleShot(0, lambda: alive(self) and self._focus_download(key))
             return True
         on_library = self.category_open() or (
             self.ribbon.state.cat == 'library' and self.pages.currentWidget() is self.ribbon
@@ -2601,6 +2591,6 @@ from .category import (BROWSE_TAB, CategoryPage, CategoryTabs, GAMES_TAB,  # noq
     NO_GAMES as CAT_NO_GAMES, SORT_NAMES)
 from .home_view import HomeView  # noqa: E402
 from .library import KeepPlace  # noqa: E402
-from .widgets import (clear_layout, EmptyState, FlowLayout, glyph_pixmap, icon_button,  # noqa: E402
+from .widgets import (scroll_page, clear_layout, EmptyState, FlowLayout, glyph_pixmap, icon_button,  # noqa: E402
     icon_label, label, plain_label, SegmentedControl, set_glyph_icon)
 from .topbar import Wordmark  # noqa: E402

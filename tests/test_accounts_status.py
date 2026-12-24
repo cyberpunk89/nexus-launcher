@@ -5,7 +5,6 @@ accounts that need the user show up anywhere outside their card."""
 
 import tests.sandbox  # noqa: F401  (HOME -> a temp dir; before any nexus import)
 
-import time
 import unittest
 from datetime import datetime
 

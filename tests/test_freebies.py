@@ -6,7 +6,6 @@ patched: nothing here touches the network."""
 import io
 import json
 import sys
-import time
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path

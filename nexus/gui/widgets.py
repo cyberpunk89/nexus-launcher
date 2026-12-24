@@ -14,7 +14,7 @@ from PyQt6.QtGui import (QBrush, QColor, QFont, QIcon, QImage, QLinearGradient, 
     QPixmap, QRadialGradient)
 from PyQt6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QCheckBox, QComboBox, QFrame,
     QGraphicsOpacityEffect, QHBoxLayout, QLabel, QLayout, QLineEdit, QMenu, QPushButton,
-    QSizePolicy, QToolButton, QVBoxLayout, QWidget)
+    QScrollArea, QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
 from nexus import paths as NX, platform
 
@@ -1224,6 +1224,16 @@ def amp(text: str) -> str:
     return text.replace('&', '&&')
 
 
+def scroll_page(parent=None) -> QScrollArea:
+    """A page's scroll area: its widget fills the width, so it only ever
+    scrolls up and down, and it draws no frame of its own."""
+    s = QScrollArea(parent)
+    s.setWidgetResizable(True)
+    s.setFrameShape(QFrame.Shape.NoFrame)
+    s.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    return s
+
+
 def plain_label(text: str = '', name: str | None = None, wrap: bool = False) -> QLabel:
     """A label for text from outside (game, news, torrent and achievement
     names): never interpreted as rich text, whatever it starts with."""
@@ -1952,14 +1962,6 @@ class TickList(QWidget):
 
     def ticked(self) -> list[str]:
         return [k for k, b in self.boxes.items() if b.isChecked()]
-
-    def set_ticked(self, keys):
-        keys = set(keys)
-        for k, b in self.boxes.items():
-            b.blockSignals(True)
-            b.setChecked(k in keys)
-            b.blockSignals(False)
-        self._ticked()
 
 
 # Siblings, imported last: they import this module too, and every use

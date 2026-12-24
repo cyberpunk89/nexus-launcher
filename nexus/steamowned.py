@@ -16,7 +16,6 @@ stdlib only, and the same on Windows."""
 
 import json
 import time
-from datetime import datetime, timezone
 
 from nexus import net
 from nexus import paths as NX
@@ -30,11 +29,7 @@ def path():
 
 
 def _read() -> dict:
-    try:
-        data = json.loads(path().read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) and data.get('v') == V else {}
+    return net.read_versioned(path(), V)
 
 
 def _account() -> 'tuple[str | None, str | None]':
@@ -48,16 +43,6 @@ def _account() -> 'tuple[str | None, str | None]':
     return key or None, me or None
 
 
-def _iso(ts) -> 'str | None':
-    try:
-        ts = int(ts)
-    except (TypeError, ValueError):
-        return None
-    if ts <= 0:
-        return None
-    return datetime.fromtimestamp(ts, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-
-
 def _games(resp: dict) -> list[dict]:
     out = []
     for g in resp.get('games') or []:
@@ -67,7 +52,7 @@ def _games(resp: dict) -> list[dict]:
         except (KeyError, TypeError, ValueError):
             continue
         out.append({'appid': appid, 'title': str(g.get('name') or appid),
-                    'playtimeMinutes': minutes, 'lastPlayedAt': _iso(g.get('rtime_last_played'))})
+                    'playtimeMinutes': minutes, 'lastPlayedAt': net.iso_utc(g.get('rtime_last_played'))})
     return out
 
 

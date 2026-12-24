@@ -7,20 +7,19 @@ import unittest
 from unittest import mock
 
 try:
-    from test_gui_layout import nx, stop_leftovers
+    from test_gui_layout import nx
 except ImportError:             # run as tests.<module>
-    from tests.test_gui_layout import nx, stop_leftovers
-from tests.patching import set_gui  # noqa: E402
+    from tests.test_gui_layout import nx
 try:
     from test_gui_ribbon import _RibbonWindow
 except ImportError:
     from tests.test_gui_ribbon import _RibbonWindow
 
 if nx is not None:
-    from PyQt6.QtCore import QEvent, QPoint, QRect, Qt
+    from PyQt6.QtCore import QPoint, QRect, Qt
     from PyQt6.QtGui import QRegion
     from PyQt6.QtWidgets import QApplication, QWidget
-    from nexus.gui import art, motion as motion_mod, snow
+    from nexus.gui import motion as motion_mod, snow
     from nexus.gui.theme import LOOK, P
 
 

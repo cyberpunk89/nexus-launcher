@@ -9,7 +9,7 @@ import json
 import unittest
 from types import SimpleNamespace
 
-from nexus import net, paths
+from nexus import net
 from nexus.cli import storeinstall as si
 from nexus.sources import account, epic, epic_content as ec, gog, gog_content as gc
 from tests import test_epic as te, test_gog_content as tgc

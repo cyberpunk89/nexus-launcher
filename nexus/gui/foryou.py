@@ -19,7 +19,7 @@ from datetime import datetime
 
 from PyQt6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout, QPushButton,
-    QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+    QSizePolicy, QVBoxLayout, QWidget)
 
 from nexus.features import has
 
@@ -441,11 +441,8 @@ class ForYouList(QFrame):
         self.rows_lay = QVBoxLayout(self.rows_host)
         self.rows_lay.setContentsMargins(0, 0, 0, 0)
         self.rows_lay.setSpacing(0)
-        self.scroll = QScrollArea()
+        self.scroll = scroll_page()
         self.scroll.setWidget(self.rows_host)
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         v.addWidget(self.scroll)
         ft = QHBoxLayout()
@@ -1141,5 +1138,5 @@ class StripItem(QWidget):
 # below is inside a function, so the cycle resolves at call time.
 from .details import ElideLabel, kicker  # noqa: E402
 from .input import focus_and_reveal  # noqa: E402
-from .widgets import (amp, FlowLayout, icon_button, icon_label, label,  # noqa: E402
+from .widgets import (scroll_page, amp, FlowLayout, icon_button, icon_label, label,  # noqa: E402
     set_glyph_icon)

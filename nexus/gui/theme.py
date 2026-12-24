@@ -615,7 +615,6 @@ MS = {'fast': 120, 'base': 180, 'slow': 280, 'press': 90, 'exit': 120,
       'ticket': 220, 'record': 300,   # event kit: ticket stub reveal, record backdrop fade
       'crack': 150, 'heal': 1200,     # Vespers (w-238): Theatre's focus card cracks, then heals
       'drip': 900}                    # ... and the drip that gathers under Play
-EASE_IN = QEasingCurve.Type.InCubic
 EASE_OUT = QEasingCurve.Type.OutCubic
 
 SP = {'0_5': 2, '1': 4, '1_5': 6, '2': 8, '2_5': 10, '3': 12, '4': 16,

@@ -81,12 +81,7 @@ def settings() -> dict:
             'steamid': c.get('friends_steamid')}
 
 
-def mask(text: str, key: str | None) -> str:
-    """`text` with the key (and any key= query value) blanked."""
-    text = str(text)
-    if key and len(key) >= 6:
-        text = text.replace(key, '***')
-    return re.sub(r'(?i)(key=)[^&\s"\']+', r'\1***', text)
+mask = net.mask_key
 
 
 def api_base() -> str:

@@ -5,7 +5,7 @@ from PyQt6.QtCore import pyqtSignal, QPointF, QRectF, Qt, QUrl
 from PyQt6.QtGui import (QBrush, QColor, QDesktopServices, QFont, QLinearGradient, QPainter,
     QPainterPath, QPen, QPixmap)
 from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLineEdit, QPushButton,
-    QScrollArea, QVBoxLayout, QWidget)
+    QVBoxLayout, QWidget)
 
 from .theme import FONTS, G, GRAD, P, R, SP
 
@@ -39,13 +39,7 @@ class ArtThumb(QFrame):
         if cached:
             self._load(cached)
         else:
-            ART.fetch(item['thumb'], self._arrived)
-
-    def _arrived(self, path):
-        try:
-            self._load(path)
-        except RuntimeError:
-            pass
+            ART.fetch(item['thumb'], self._load)
 
     def _load(self, path):
         pm = QPixmap(path)
@@ -200,9 +194,7 @@ class ArtPickerPage(QWidget):
         row.addWidget(self.status)
         row.addStretch()
         outer.addLayout(row)
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll = scroll_page()
         host = QWidget()
         hl = QVBoxLayout(host)
         hl.setContentsMargins(0, SP['1'], 0, SP['4'])
@@ -388,5 +380,5 @@ class ArtPickerPage(QWidget):
 # below is inside a function, so the cycle resolves at call time.
 from .art import ART, cover_pixmap  # noqa: E402
 from .jobs import cli_json  # noqa: E402
-from .widgets import (amp, clear_layout, EmptyState, FlowLayout, label, SegmentedControl,
+from .widgets import (scroll_page, amp, clear_layout, EmptyState, FlowLayout, label, SegmentedControl,
     set_glyph_icon)  # noqa: E402

@@ -10,9 +10,9 @@ from datetime import date
 from unittest import mock
 
 try:
-    from test_gui_layout import nx, flush_deletes
+    from test_gui_layout import nx
 except ImportError:             # run as tests.<module>
-    from tests.test_gui_layout import nx, flush_deletes
+    from tests.test_gui_layout import nx
 
 from nexus import events  # noqa: E402
 

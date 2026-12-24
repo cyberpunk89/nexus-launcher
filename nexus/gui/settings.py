@@ -17,8 +17,7 @@ from PyQt6.QtCore import (pyqtProperty, pyqtSignal, QEasingCurve, QPointF, QProp
 from PyQt6.QtGui import (QBrush, QColor, QDesktopServices, QIcon, QKeySequence, QLinearGradient,
     QPainter, QPen, QRadialGradient, QShortcut)
 from PyQt6.QtWidgets import (QAbstractButton, QApplication, QCheckBox, QFileDialog, QFrame,
-    QGridLayout, QHBoxLayout, QLayout, QLineEdit, QPushButton, QScrollArea, QSizePolicy,
-    QVBoxLayout, QWidget)
+    QGridLayout, QHBoxLayout, QLayout, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from datetime import date
 
@@ -1239,9 +1238,7 @@ class SettingsPage(QWidget):
         page.setContentsMargins(0, 0, 0, 0)
         page.setSpacing(0)
         page.addWidget(self._build_nav())
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll = scroll_page()
         host = QWidget()
         self.scroll.setWidget(host)
         page.addWidget(self.scroll, 1)
@@ -3348,5 +3345,5 @@ from .friends import FRIENDS  # noqa: E402
 from .jobs import cli_cache_clear, cli_cache_forget, cli_json, in_thread  # noqa: E402
 from .ribbon import qcolor  # noqa: E402
 from .tray import tray_available  # noqa: E402
-from .widgets import (amp, clear_layout, FlowLayout, glyph_pixmap, icon_label,  # noqa: E402
+from .widgets import (scroll_page, amp, clear_layout, FlowLayout, glyph_pixmap, icon_label,  # noqa: E402
     label, NoWheelCombo, open_modal, plain_label, secret_field, SegmentedControl, set_glyph_icon)

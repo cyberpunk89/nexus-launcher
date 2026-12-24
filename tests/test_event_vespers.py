@@ -4,7 +4,6 @@ Play), and the pieces: the cracked glass on covers (hover only) and on
 Theatre's focus card (only while effects run), the drip under Play (Motion
 Full only) and the dripping wordmark. Every date is injected. Offscreen."""
 
-import dataclasses
 import unittest
 from datetime import date
 from unittest import mock
@@ -21,8 +20,8 @@ except ImportError:             # run as tests.<module>
 from nexus import events  # noqa: E402
 
 if nx is not None:
-    from PyQt6.QtCore import QEvent, QPointF, Qt
-    from PyQt6.QtGui import QEnterEvent, QFocusEvent
+    from PyQt6.QtCore import QPointF, Qt
+    from PyQt6.QtGui import QEnterEvent
     from PyQt6.QtWidgets import QApplication, QLabel, QWidget
     from nexus.gui import dashboard as D
     from nexus.gui import event_widget as EW

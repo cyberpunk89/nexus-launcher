@@ -12,14 +12,15 @@ set_head, so the grid stays virtual), the first item of the Rows scroll, or
 a strip over the List."""
 
 from PyQt6.QtCore import pyqtSignal, QPoint, Qt
-from PyQt6.QtWidgets import QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QLabel, QPushButton,
+    QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 from .. import categories, smart
 from .common import alive
 from .library import _TileSignals, LibraryView, ListView
 from .shelves import ShelfRow
 from .theme import G, scaled, SP
 from .tiles import GameTile
-from .widgets import clear_layout, FlowLayout, label, SegmentedControl, set_glyph_icon
+from .widgets import scroll_page, clear_layout, FlowLayout, label, SegmentedControl, set_glyph_icon
 from .mosaic import (KIND_WORDS, SORT_NAMES, COVER_MAX, WALL_COVERS, KIND_TINT, CONTINUE_CHARS, NO_GAMES, HOME_TILE, BROWSE_TAB, GAMES_TAB, _short, story, stat_items, _played, studio_items, merged_line, story_lines, two_lines, _Mosaic, _HeaderActions, MosaicHeader, StatBlock, _CachedLayer, CoverWallHeader, MosaicTile)  # noqa: F401  (moved; re-exported)
 from .studio import (StudioHeader, _StudioButton, StudioChip, StudioCard, _caption, timeline_layout, StudioTimeline, _Progress, game_meta, StudioGameCard)  # noqa: F401  (moved; re-exported)
 from .cathub import (CategoryTabs, CategoryTiles)  # noqa: F401  (moved; re-exported)
@@ -229,10 +230,7 @@ class CategoryPage(QWidget, _TileSignals):
         for v in (self.grid, self.listview):
             for name in ('clicked', 'play', 'menu', 'activated', 'double', 'pending_clicked'):
                 getattr(v, name).connect(getattr(self, name))
-        self.rows_view = QScrollArea()
-        self.rows_view.setWidgetResizable(True)
-        self.rows_view.setFrameShape(QFrame.Shape.NoFrame)
-        self.rows_view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.rows_view = scroll_page()
         self.rows_host = QWidget()
         self._rows_lay = QVBoxLayout(self.rows_host)
         self._rows_lay.setContentsMargins(0, 0, 0, 0)
@@ -805,11 +803,6 @@ class CategoryPage(QWidget, _TileSignals):
     def rows(self) -> list[ShelfRow]:
         return [self._row_list.itemAt(i).widget() for i in range(self._row_list.count())
                 if isinstance(self._row_list.itemAt(i).widget(), ShelfRow)]
-
-    def body_widget(self) -> QWidget:
-        """The scrolled content of the body on show (renders, tests)."""
-        return {'rows': self.rows_host, 'grid': self.grid.container,
-                'list': self.listview}[self.view]
 
     @property
     def tiles(self) -> dict:

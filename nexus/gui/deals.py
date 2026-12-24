@@ -8,9 +8,8 @@ from datetime import datetime
 from PyQt6.QtCore import pyqtSignal, QEvent, QPoint, QRectF, QSize, Qt, QTimer, QUrl
 from PyQt6.QtGui import (QColor, QDesktopServices, QFont, QFontMetrics, QPainter, QPainterPath,
     QPixmap)
-from PyQt6.QtWidgets import (QApplication, QComboBox, QFrame, QGraphicsOpacityEffect,
-    QGridLayout, QHBoxLayout,
-    QLabel, QLineEdit, QMenu, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout,
+from PyQt6.QtWidgets import (QApplication, QComboBox, QFrame, QGraphicsOpacityEffect, QGridLayout,
+    QHBoxLayout, QLabel, QLineEdit, QMenu, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout,
     QWidget)
 
 from nexus import freebies, gamedb, hypervisor, localdeals, pipeline
@@ -206,11 +205,8 @@ class DealArt(QWidget):
             ART.fetch(url, self._got)
 
     def _got(self, path):
-        try:
-            self._path = path
-            self._decode()
-        except RuntimeError:                     # the tile is gone
-            pass
+        self._path = path
+        self._decode()
 
     def _decode(self):
         if not self._path:
@@ -796,10 +792,7 @@ class DealsPage(DF.FreeMixin, DH.HomeMixin, DC.SearchMixin, QWidget):
         tl.addWidget(self.seg)
         tl.addStretch()
 
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll = scroll_page()
         host = QWidget()
         body = QVBoxLayout(host)
         body.setContentsMargins(0, 0, SP['2'], SP['4'])
@@ -851,13 +844,10 @@ class DealsPage(DF.FreeMixin, DH.HomeMixin, DC.SearchMixin, QWidget):
                         (self.rail.see_upcoming, self._see_upcoming)):
             sig.connect(fn)
         self.rail.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Maximum)
-        rail_scroll = QScrollArea()
+        rail_scroll = scroll_page()
         rail_scroll.setObjectName("RailScroll")
         rail_scroll.setWidget(self.rail)
-        rail_scroll.setWidgetResizable(True)
         rail_scroll.setAlignment(Qt.AlignmentFlag.AlignTop)
-        rail_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        rail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         rail_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         rail_scroll.setFixedWidth(DH.RAIL_W)
         self.rail_scroll = rail_scroll
@@ -1534,7 +1524,7 @@ from .gameinfo import TIER_COLORS  # noqa: E402
 from .input import focus_and_reveal, input_mode  # noqa: E402
 from .jobs import cli_json, CliQuery  # noqa: E402
 from .newspage import elide_lines  # noqa: E402
-from .widgets import (clear_layout, EmptyState, icon_button, label, SegmentedControl,
+from .widgets import (scroll_page, clear_layout, EmptyState, icon_button, label, SegmentedControl,
     set_glyph_icon)  # noqa: E402
 DH.late_imports()
 DC.late_imports()

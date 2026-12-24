@@ -4,8 +4,8 @@ import time
 from pathlib import Path
 
 from PyQt6.QtCore import pyqtSignal, QEvent, QPoint, Qt, QTimer
-from PyQt6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QFrame, QHBoxLayout,
-    QLineEdit, QMenu, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLineEdit,
+    QMenu, QProgressBar, QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
 from nexus import pipeline
 
@@ -502,9 +502,7 @@ class DownloadsPage(QWidget):
         self.empty2.setVisible(False)
         elay.addStretch()
         self.outer = outer
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll = scroll_page()
         host = QWidget()
         self.list = QVBoxLayout(host)
         self.list.setContentsMargins(0, 0, 0, SP['4'])
@@ -889,10 +887,9 @@ class DownloadsPage(QWidget):
 
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
-from . import art  # noqa: E402
 from .actions import ActionSheet  # noqa: E402
 from .deals import _pill  # noqa: E402
 from .details import Disclosure  # noqa: E402
 from .pipeline_view import DoneRow, kicker, NARROW, PipelineCard, ForecastStrip  # noqa: E402
 from .input import input_mode  # noqa: E402
-from .widgets import EmptyState, icon_button, label, set_glyph_icon  # noqa: E402
+from .widgets import scroll_page, EmptyState, icon_button, label, set_glyph_icon  # noqa: E402

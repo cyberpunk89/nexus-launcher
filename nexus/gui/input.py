@@ -624,8 +624,8 @@ class FocusRing(QWidget):
         if mode in ('keyboard', 'pad'):
             if not self.keyboard:
                 self.keyboard = True
-                QTimer.singleShot(0, lambda: self._focus_changed(None,
-                                                                 QApplication.focusWidget()))
+                QTimer.singleShot(0, lambda: alive(self) and self._focus_changed(
+                    None, QApplication.focusWidget()))
         elif self.keyboard:
             self.keyboard = False
             self._hide()

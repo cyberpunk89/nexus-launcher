@@ -3876,7 +3876,7 @@ class Dashboard(QWidget):
 # Siblings, imported last: they import this module too, and every use
 # below is inside a function, so the cycle resolves at call time.
 from .art import scaled_logo  # noqa: E402
-from .deals import _pill, DealArt, dim, FlexArt  # noqa: E402
+from .deals import _pill, DealArt, FlexArt  # noqa: E402
 from . import friends_ladder  # noqa: E402
 from .friends import (_and, _ts, Avatar, AvatarStack, FRIENDS, MAX_CARDS, names_text,  # noqa: E402
     playing_now, who_text)
@@ -3891,6 +3891,5 @@ from .shelves import ShelfRow  # noqa: E402
 from nexus.picks import featured_games  # noqa: E402
 from .newspage import news_style, NewsArt, your_games_first  # noqa: E402
 from .system import _add, _bar_rows, _columns, _day_bars, play_rows  # noqa: E402
-from .theatre import _search_norm  # noqa: E402
 from .widgets import (clear_layout, FlowLayout, GrowHost, icon_button, icon_label, label, MasonryLayout,
     plain_label, set_glyph_icon)  # noqa: E402

@@ -383,7 +383,8 @@ class ArtCache(QObject):
 
     def fetch(self, url: str, callback, on_fail=None):
         """Download `url` into the cache, then callback(path). `on_fail()`
-        (no arguments) when it can't be had now: it failed, or failed lately."""
+        (no arguments) when it can't be had now: it failed, or failed lately.
+        Neither is a problem when its widget is gone by then (_stored)."""
         if not url.startswith('https://'):
             return
         if time.monotonic() - self.failed.get(url, -1e9) < self.RETRY_AFTER:

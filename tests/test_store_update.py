@@ -12,7 +12,6 @@ from unittest import mock
 
 from nexus import features, net
 from nexus.sources import epic_content as ec
-from nexus.sources import gog_content as gc
 from tests import epic_bytes as eb
 from tests import test_epic_content as tec
 from tests import test_gog_content as tg

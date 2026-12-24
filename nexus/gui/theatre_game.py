@@ -20,8 +20,8 @@ from datetime import datetime
 
 from PyQt6.QtCore import pyqtSignal, QEvent, QRectF, Qt, QTimer, QVariantAnimation
 from PyQt6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPainterPath, QPixmap
-from PyQt6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel,
-    QProgressBar, QPushButton, QScrollArea, QStackedWidget, QTextBrowser, QVBoxLayout, QWidget)
+from PyQt6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QProgressBar,
+    QPushButton, QStackedWidget, QTextBrowser, QVBoxLayout, QWidget)
 
 from nexus import gamedb
 from nexus.features import has
@@ -306,20 +306,14 @@ class TheatreDrawer(QFrame):
         top.addLayout(right, 2)
         v.addLayout(top)
         self.tiles = OverviewTiles(theatre=True, scale=THEATRE_SCALE)
-        self.tiles_scroll = QScrollArea()
-        self.tiles_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.tiles_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.tiles_scroll = scroll_page()
         self.tiles_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.tiles_scroll.setWidgetResizable(True)
         self.tiles_scroll.setWidget(self.tiles)          # added before hidden: no stray window
         v.addWidget(self.tiles_scroll)
         self.tiles_scroll.hide()
         v.addStretch()
-        self.overview_scroll = QScrollArea()
-        self.overview_scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.overview_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.overview_scroll = scroll_page()
         self.overview_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.overview_scroll.setWidgetResizable(True)
         self.overview_scroll.setWidget(body)
         self._add('overview', self.overview_scroll)
 
@@ -328,11 +322,8 @@ class TheatreDrawer(QFrame):
         v = QVBoxLayout(w)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(SP['4'])
-        self.shots = QScrollArea()
-        self.shots.setFrameShape(QFrame.Shape.NoFrame)
-        self.shots.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.shots = scroll_page()
         self.shots.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.shots.setWidgetResizable(True)
         self.shots.setFixedHeight(self.SHOT_H + SP['2'] * 2)
         host = QWidget()
         self.shot_row = QHBoxLayout(host)
@@ -1670,5 +1661,5 @@ from .friends import _game_store_id, _store_key, _ts, Avatar, FRIENDS, names_tex
 from .input import focus_and_reveal  # noqa: E402
 from .jobs import cli_json  # noqa: E402
 from .theatre import THEATRE_SCALE  # noqa: E402
-from .widgets import (clear_layout, glyph_pixmap, icon_button, icon_label, label, plain_label,
+from .widgets import (scroll_page, clear_layout, glyph_pixmap, icon_button, icon_label, label, plain_label,
     SegmentedControl, set_glyph_icon)  # noqa: E402
