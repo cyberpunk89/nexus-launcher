@@ -61,7 +61,8 @@ jobs:
           if-no-files-found: error
           compression-level: 0        # compressed already
 
-  # Starts on other distros (Arch stands in for SteamOS).
+  # Starts on other distros (Arch stands in for SteamOS). The packages are what
+  # a desktop has and a bare container doesn't: name every one Qt links here.
   starts:
     name: starts on ${{ matrix.image }}
     needs: build
@@ -72,11 +73,11 @@ jobs:
       matrix:
         include:
           - image: ubuntu:24.04
-            setup: apt-get update -q && apt-get install -yq libegl1 libgl1 libfontconfig1 libdbus-1-3 libglib2.0-0 libxkbcommon0
+            setup: apt-get update -q && apt-get install -yq libegl1 libgl1 libfontconfig1 libdbus-1-3 libglib2.0-0 libxkbcommon0 libgssapi-krb5-2 libbrotli1 libpulse0 libx11-6
           - image: fedora:latest
-            setup: dnf install -yq mesa-libEGL mesa-libGL fontconfig dbus-libs glib2 libxkbcommon
+            setup: dnf install -yq mesa-libEGL mesa-libGL fontconfig dbus-libs glib2 libxkbcommon krb5-libs pulseaudio-libs libX11
           - image: archlinux:latest
-            setup: pacman -Syu --noconfirm libglvnd fontconfig dbus glib2 libxkbcommon
+            setup: pacman -Syu --noconfirm libglvnd fontconfig dbus glib2 libxkbcommon krb5 libpulse libx11
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -93,6 +94,7 @@ jobs:
           import sys
           sys.path.insert(0, \"/tmp/squashfs-root/usr/nexus\")
           import nexus.gui
+          from PyQt6 import QtMultimedia
           from PyQt6.QtWidgets import QApplication
           QApplication([])
           print(\"the window code loads\")"'

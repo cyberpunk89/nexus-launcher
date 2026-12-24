@@ -212,7 +212,7 @@ run natively on Windows and need a compatibility layer on Linux.
 | Settings → Accounts and keys, Motion, Special events | ✓ | ✓ |
 | Sunshine game streaming | ✓ | — (planned) |
 | Pause a running game, KDE Connect, system tuning tips | ✓ | — |
-| Installer | Git checkout and a few commands | Installer or portable zip, no admin prompt |
+| Installer | AppImage (one file), or a Git checkout and a few commands | Installer or portable zip, no admin prompt |
 
 A dash isn't a bug: those features only make sense on Linux, or aren't ported yet. The
 Windows details are in [docs/WINDOWS.md](docs/WINDOWS.md#not-available-on-windows).

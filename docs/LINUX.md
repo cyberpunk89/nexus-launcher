@@ -74,6 +74,9 @@ chmod +x nexus-launcher-*-x86_64.AppImage && ./nexus-launcher-*-x86_64.AppImage
 
 - It needs an x86-64 distro with glibc 2.34 or newer (Ubuntu 22.04, Fedora 35, SteamOS 3) and
   FUSE's `fusermount3`; without FUSE, start it with `--appimage-extract-and-run`.
+- It uses the system's own graphics, sound and Kerberos libraries, which a desktop install
+  has. If it stops with `libgssapi_krb5.so.2`, install `libgssapi-krb5-2` (Ubuntu, Debian) or
+  `krb5-libs` (Fedora).
 - `umu-launcher` isn't inside: install it from your distro, or let Nexus use a Proton directly.
 - `nexus-cli` is there too: `<file>.AppImage --nexus-cli --doctor`, or
   `~/.local/share/nexus/bin/nexus-cli`. Nexus writes that script (and `nexus` beside it) for
