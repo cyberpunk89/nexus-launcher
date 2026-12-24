@@ -1,12 +1,17 @@
 # Privacy
 
-Nexus sends nothing about you on its own. Two things can leave your computer, and only
+Nexus sends nothing about you on its own. These things can leave your computer, and only
 when you say so:
 
 - **The install count**, if you answer "Count me" (in Setup, step 3 "Make it yours", on Home or in
   Settings → System → Privacy). It is off until you answer.
 - **A bug report**, each time you press "Send anonymously" on Report a problem. You see
   the whole report before it goes.
+- **Play time for GOG and Epic Games**, if you turn on "Play time for the stores" (below). It
+  is off by default.
+- **What you share with Game-db**, if you connect it: play sessions (off by default) and the
+  list of games Heroic says you own. What goes and how to stop it is in
+  [docs/LINUX.md](docs/LINUX.md).
 
 To do its work Nexus also downloads things: update checks and Proton releases from GitHub,
 and artwork, game facts and news from the sites you set up or turn on in Settings. Those
@@ -50,7 +55,21 @@ After that Nexus talks to that store the way its own launcher does:
   its manifests name.
 
 Each request carries your account's sign-in token; that is how the store knows which games
-are yours. Nexus sends nothing else about you, your computer or your other games to them.
+are yours. Unless you turn on play time (next), Nexus sends nothing else about you, your
+computer or your other games to them.
+
+**Play time for the stores** (off by default; Settings → Accounts and keys → "Play time for the
+stores", one switch per store). When you close a game Nexus installed from that store, and it
+ran for a minute or more, the store is told how long you played, as part of your account:
+
+- **GOG** (`gameplay.gog.com`): the game, your GOG user id, the start time and the minutes.
+- **Epic Games** (`library-service.live.use1a.on.epicgames.com`): the game, your Epic account
+  id, the start and end time, and a machine id. That id is random, made by Nexus for this
+  purpose only, and says nothing about your hardware.
+
+Offline, a session waits on your computer for up to 30 days, in `store-playtime/queue.json` in
+Nexus's data folder, readable only by your user. Nothing goes to a store you switched off,
+and your other games are never sent.
 
 **What stays on your computer.** The sign-in token sits in `<store>/token.json` in Nexus's
 config folder (`~/.config/nexus` on Linux, `%APPDATA%\nexus-launcher` on Windows), readable
