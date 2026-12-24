@@ -232,6 +232,9 @@ the download, antivirus, torrent client setup and what isn't available on Window
 
 ### Linux
 
+Releases that carry an **AppImage** need no setup: download it, make it executable and start
+it ([docs/LINUX.md](docs/LINUX.md#the-appimage)). To run Nexus from its source instead:
+
 You need Python 3.11+ and PyQt6. `umu-launcher` is recommended for running Windows
 installers.
 

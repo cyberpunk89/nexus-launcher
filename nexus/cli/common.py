@@ -24,7 +24,7 @@ from nexus import platform as nxplatform
 
 # The executable stub (bin/nexus-cli runs this module); used to re-invoke the
 # CLI, e.g. for the detached --track-session play-time tracker.
-CLI_BIN = Path(__file__).resolve().parents[2] / 'bin' / 'nexus-cli'
+CLI_BIN = Path(NX.cli_command()[-1])        # for what is written down (systemd, Sunshine)
 
 
 def default_install_base() -> Path:

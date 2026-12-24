@@ -63,6 +63,26 @@ Optional: copy [`config.example.toml`](../config.example.toml) to `~/.config/nex
 for a SteamGridDB key (cover art), install folders, torrent client and so on — or set them
 in the app's Settings page.
 
+### The AppImage
+
+Releases that carry `nexus-launcher-<version>-x86_64.AppImage` need none of the steps above:
+Python, Qt and SDL are inside. Keep the file in a folder you can write to (updates replace it):
+
+```bash
+chmod +x nexus-launcher-*-x86_64.AppImage && ./nexus-launcher-*-x86_64.AppImage
+```
+
+- It needs an x86-64 distro with glibc 2.34 or newer (Ubuntu 22.04, Fedora 35, SteamOS 3) and
+  FUSE's `fusermount3`; without FUSE, start it with `--appimage-extract-and-run`.
+- `umu-launcher` isn't inside: install it from your distro, or let Nexus use a Proton directly.
+- `nexus-cli` is there too: `<file>.AppImage --nexus-cli --doctor`, or
+  `~/.local/share/nexus/bin/nexus-cli`. Nexus writes that script (and `nexus` beside it) for
+  menu entries, the background agent and Sunshine. If you move the file, start it once from
+  its new place and they follow.
+- **Update** downloads the new AppImage, checks it against the release's `SHA256SUMS`, and
+  once Nexus has closed makes sure it runs here before putting it in place. The previous one
+  stays beside it as `<file>.old`.
+
 ### Updating
 
 When a new release is out, the start-up toast, Health and Settings → About say **Update to
@@ -82,8 +102,8 @@ Settings → About has **Go back to <previous version>**, which runs the same sw
 reverse. The output goes to `~/.cache/nexus/update-git.log`.
 
 Some copies can't update in place, and they show the reason with a link to the release page:
-a copy with changes to tracked files, no `git`, a copy that isn't a git clone (a tarball), an
-origin other than this repo, another branch, a detached HEAD that isn't at a release tag,
+a copy with changes to tracked files, no `git`, a copy that isn't a git clone (a tarball), an AppImage in a
+folder Nexus can't write to, an origin other than this repo, another branch, a detached HEAD that isn't at a release tag,
 `main` with local commits or no `origin/main`, and the `nexus-dev` profile. Untracked files
 (a venv in the clone, say) don't block an update; if the new version would overwrite one, git
 refuses and nothing changes. To update one of these by hand:

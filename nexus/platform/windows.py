@@ -643,10 +643,11 @@ def open_url(url: str) -> bool:
     return True
 
 
-def cli_command(repo: Path, same_python: bool) -> list[str]:
+def cli_command(repo: Path, same_python: bool, attached: bool = False) -> list[str]:
     """The bundled console exe next to ours when frozen; from source, this
     Python on nexus/cli/__main__.py (bin/nexus-cli has no use without a
-    shebang). Always this interpreter, so same_python changes nothing."""
+    shebang). Always this interpreter, so same_python and attached change
+    nothing."""
     if getattr(sys, 'frozen', False):
         return [str(Path(sys.executable).with_name('nexus-cli.exe'))]
     return [sys.executable, str(repo / 'nexus' / 'cli' / '__main__.py')]

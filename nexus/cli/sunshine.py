@@ -14,7 +14,7 @@ import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from nexus import features, paths as NX, platform
+from nexus import appimage, features, paths as NX, platform
 
 from .common import atomic_write, backup_file, CLI_BIN, LOG_DIR, make_slug, STEAM_ROOT
 
@@ -26,7 +26,10 @@ SUNSHINE_URL_RE = re.compile(r'^(steam|heroic)://[\w/.?=&-]+$')
 
 
 def _cli_command() -> str:
-    """How Sunshine should call us: the nexus-cli on PATH, else this repo's."""
+    """How Sunshine should call us: the nexus-cli on PATH, else this repo's
+    (an AppImage: its own, whatever is on PATH)."""
+    if appimage.image():
+        return str(CLI_BIN)
     return shutil.which(f'nexus-cli{platform.SUFFIX}') or str(CLI_BIN)
 
 

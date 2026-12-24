@@ -8,7 +8,8 @@ for the public nexus-launcher repo's latest release:
 The answer is cached for a day (net.cached_json), so the window start-up
 check is one request a day at most; Settings' "Check for updates" skips the
 cache (force=True). The notice links to the release page (Windows: straight
-to the installer), except on the installed Windows edition (in_app()):
+to the installer), except on the installed Windows edition and in an
+AppImage (in_app(); nexus/appimage.py puts the new file in place):
 there Update downloads the release's Setup exe to the cache (fetch(),
 checked against the release's SHA256SUMS; `nexus-cli --update-fetch` does
 it as a job) and "Restart to update" runs it silently (install_argv()),
@@ -34,7 +35,7 @@ import tomllib
 from pathlib import Path
 from urllib.parse import unquote
 
-from . import __version__, configfile, net, platform
+from . import __version__, appimage, configfile, net, platform
 from .configfile import as_bool
 from .features import has
 from .icons import ICONS
@@ -45,6 +46,7 @@ API = f'https://api.github.com/repos/{REPO}/releases/latest'
 CACHE = CACHE_DIR / 'update-check.json'
 MAX_AGE = 24 * 3600
 INSTALLER = re.compile(r'-Setup-[0-9][^/]*\.exe$')    # what build-windows.yml uploads
+APPIMAGE = re.compile(r'-[0-9][^/]*-x86_64\.AppImage$')   # build-linux.yml's
 SUMS = 'SHA256SUMS'                             # what packaging/release.py attaches
 DOWNLOADS = CACHE_DIR / 'update'                # the downloaded Setup, until the next one
 INSTALL_LOG = CACHE_DIR / 'update-install.log'
@@ -88,24 +90,25 @@ def _https(url) -> bool:
 
 
 def _latest(tok: str) -> dict:
-    """The latest release as {'tag', 'url', 'installer', 'sums'} (the token
-    is never cached). 'installer' is the Windows setup asset's download link,
-    'sums' its SHA256SUMS ('' when the release has none)."""
+    """The latest release as {'tag', 'url', 'installer', 'appimage', 'sums'}
+    (the token is never cached): the download links of the Windows setup, the
+    Linux AppImage and their SHA256SUMS ('' when the release has none)."""
     headers = {'Authorization': f'Bearer {tok}'} if tok else {}
     data = json.loads(net.get(API, timeout=10, headers=headers))
     assets = [a for a in data.get('assets') or []
               if isinstance(a, dict) and _https(a.get('browser_download_url'))]
-    setup = next((str(a['browser_download_url']) for a in assets
-                  if INSTALLER.search(str(a.get('name')))), '')
+    setup, image = (next((str(a['browser_download_url']) for a in assets
+                          if kind.search(str(a.get('name')))), '')
+                    for kind in (INSTALLER, APPIMAGE))
     sums = next((str(a['browser_download_url']) for a in assets if a.get('name') == SUMS), '')
     return {'tag': str(data['tag_name']), 'url': str(data['html_url']), 'installer': setup,
-            'sums': sums}
+            'appimage': image, 'sums': sums}
 
 
 def _current_schema(rel) -> bool:
-    """A cached answer from before 'sums' was kept is refetched (and still
-    served when that fails)."""
-    return isinstance(rel, dict) and 'sums' in rel
+    """A cached answer from before 'appimage' was kept is refetched (and
+    still served when that fails)."""
+    return isinstance(rel, dict) and 'appimage' in rel
 
 
 def last_checked() -> float | None:
@@ -142,13 +145,14 @@ def check(current: str = __version__, force: bool = False) -> dict:
     if new <= cur:
         return {'state': 'current', 'version': '.'.join(map(str, cur))}
     page = url
-    setup = rel.get('installer') if _https(rel.get('installer')) else ''
+    setup = rel.get('appimage' if appimage.image() else 'installer')
+    setup = setup if _https(setup) else ''
     if not has('proton') and setup:                             # the Windows edition
         url = setup
     out = {'state': 'available', 'version': '.'.join(map(str, new)), 'url': url,
            'page': page, 'installer': setup,
            'sums': rel.get('sums') if _https(rel.get('sums')) else ''}
-    if has('git_update'):                       # Linux: can this clone update itself?
+    if has('git_update') and not in_app():      # Linux: can this clone update itself?
         out['git'] = git_copy()
     return out
 
@@ -162,16 +166,20 @@ def available(current: str = __version__, force: bool = False) -> dict | None:
         if r['state'] == 'available' else None
 
 
-# ---- updating in place (the installed Windows edition) ----
+# ---- updating in place (the installed Windows edition, an AppImage) ----
 
 class UpdateError(Exception):
     """Why the update couldn't be downloaded or checked, said for people."""
 
 
 def in_app(exe: str | None = None) -> bool:
-    """Whether this copy can update itself: the Windows edition as its Setup
-    installed it (Inno leaves unins000.exe beside the exe). A portable zip,
-    a source checkout and Linux keep the release link."""
+    """Whether this copy replaces itself with a download: the Windows edition
+    as its Setup installed it (Inno leaves unins000.exe beside the exe), or
+    an AppImage in a folder we can write to. A portable zip and a Windows
+    source checkout keep the release link; a git clone has git_copy()."""
+    app = appimage.image()
+    if app is not None:
+        return appimage.writable(app)
     if has('proton') or not (exe or getattr(sys, 'frozen', False)):
         return False
     try:
@@ -209,7 +217,7 @@ def _remove_downloads(keep: str = '') -> None:
 
 
 def fetch(rel: dict, progress=None) -> tuple[Path, str]:
-    """Download the release's Setup exe into DOWNLOADS and check it against
+    """Download the release's Setup exe (or AppImage) into DOWNLOADS and check it against
     the release's SHA256SUMS: (path, sha256). A copy already there with the
     right hash isn't downloaded again; a mismatch is deleted and refused.
     Older downloads go. Raises UpdateError."""
@@ -217,7 +225,7 @@ def fetch(rel: dict, progress=None) -> tuple[Path, str]:
     if not _https(url) or not _https(sums_url):
         raise UpdateError("This release has no installer with checksums to update from.")
     name = unquote(url.rsplit('/', 1)[-1])
-    if not INSTALLER.search(name) or '/' in name or '\\' in name:
+    if not (APPIMAGE if appimage.image() else INSTALLER).search(name) or '/' in name or '\\' in name:
         raise UpdateError(f"Unexpected installer name: {name}")
     try:
         want = expected_sum(net.get(sums_url, timeout=20, limit=SUMS_LIMIT)
@@ -251,7 +259,11 @@ def prune() -> None:
 
 def install_argv(path) -> list[str]:
     """The silent update: the Setup with no window or question, and its log
-    (INSTALL_LOG, kept when the download goes) to look at if it went wrong."""
+    (INSTALL_LOG, kept when the download goes) to look at if it went wrong.
+    An AppImage: put in the old one's place, once this process has gone."""
+    app = appimage.image()
+    if app is not None:
+        return appimage.replace_argv(path, app, f'nexus{platform.SUFFIX}-agent.service')
     return [str(path), *SILENT, f'/LOG={INSTALL_LOG}']
 
 
@@ -360,6 +372,8 @@ def git_copy(root=None) -> dict:
     sha, version}. mode 'tag' (a detached HEAD at a v* tag, the release
     copy) or 'main' (on main, nothing local beyond origin/main). Not ok:
     'reason' says why, one sentence for people."""
+    if appimage.image():                        # and not in_app()
+        return _no("Nexus can't write to the folder its AppImage is in.")
     root = Path(root or ROOT)
     if platform.PROFILE == 'dev':
         return _no("This is the dev copy (NEXUS_PROFILE=dev): update it with git yourself.")

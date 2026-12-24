@@ -111,7 +111,7 @@ class VersionTest(unittest.TestCase):
         release.read_app_name((ROOT / 'nexus' / 'platform' / 'windows.py').read_text(encoding='utf-8'))
 
     def test_asset_names_match_the_build_workflow(self):
-        setup, portable = release.asset_names('nexus-launcher', '0.3.0')
+        setup, portable, image = release.asset_names('nexus-launcher', '0.3.0')
         self.assertEqual(setup, 'nexus-launcher-Setup-0.3.0.exe')
         self.assertEqual(portable, 'nexus-launcher-0.3.0-portable.zip')
         wf = (ROOT / '.github' / 'workflows' / 'build-windows.yml').read_text(encoding='utf-8')
@@ -121,6 +121,13 @@ class VersionTest(unittest.TestCase):
         self.assertIn(f"name: {meta % 'name'}-{meta % 'version'}-installers", wf)
         self.assertEqual(release.artifact_name('nexus-launcher', '0.3.0'),
                          'nexus-launcher-0.3.0-installers')
+        wf = (ROOT / '.github' / 'workflows' / 'build-linux.yml').read_text(encoding='utf-8')
+        self.assertIn(f"file={image.replace('0.3.0', '$version')}", wf)
+        artifact = release.artifact_name('nexus-launcher', '0.3.0', 'build-linux')
+        self.assertIn(f"artifact={artifact.replace('0.3.0', '$version')}", wf)
+        for name in release.BUILD_WORKFLOWS:
+            wf = (ROOT / '.github' / 'workflows' / f'{name}.yml').read_text(encoding='utf-8')
+            self.assertIn(f'\nname: {name}\n', wf)
 
 
 def tests_run(conclusion='success', status='completed', sha=SHA, created='2026-10-23T10:00:00Z',
@@ -353,11 +360,11 @@ class NotesTest(unittest.TestCase):
     def test_template_explains_smartscreen_and_links_the_guide(self):
         text = release.render_notes(
             release.NOTES_TEMPLATE.read_text(encoding='utf-8'), version='0.3.0', tag='v0.3.0',
-            app='nexus-launcher', setup='S.exe', portable='P.zip', repo='o/r',
+            app='nexus-launcher', setup='S.exe', portable='P.zip', appimage='N.AppImage', repo='o/r',
             guide='https://github.com/o/r/blob/v0.3.0/docs/WINDOWS.md', checksums='    abc  S.exe',
             whats_new="## What's new\n\n- one\n")
         self.assertTrue(text.startswith("## What's new"))
-        for want in ('More info', 'Run anyway', 'code-signed', 'S.exe', 'P.zip',
+        for want in ('More info', 'Run anyway', 'code-signed', 'S.exe', 'P.zip', 'N.AppImage',
                      'nexus-launcher.exe', '(https://github.com/o/r/blob/v0.3.0/docs/WINDOWS.md)',
                      'abc  S.exe'):
             self.assertIn(want, text)
@@ -424,8 +431,8 @@ class FakeGh:
         if cmd[1:3] == ['run', 'list']:
             runs = [tests_run(sha=self.sha, conclusion=self.tests, id_=11)]
             if self.build:
-                runs.append(tests_run(sha=self.sha, workflow='build-windows', branch='v0.3.0',
-                                      id_=12))
+                runs += [tests_run(sha=self.sha, workflow=w, branch='v0.3.0', id_=12 + i)
+                         for i, w in enumerate(release.BUILD_WORKFLOWS)]
             out = json.dumps(runs)
         elif cmd[1:3] == ['run', 'view']:
             out = json.dumps({'jobs': GOOD_JOBS})
@@ -433,6 +440,8 @@ class FakeGh:
             dest = Path(cmd[cmd.index('-D') + 1])
             dest.mkdir(parents=True, exist_ok=True)
             for name in release.asset_names('nexus-launcher', '0.3.0'):
+                if ('appimage' in cmd[cmd.index('-n') + 1]) != name.endswith('.AppImage'):
+                    continue
                 (dest / name).write_bytes(b'MZ fake build of ' + name.encode())
         else:
             raise AssertionError(f"unexpected gh call {cmd}")

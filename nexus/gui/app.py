@@ -12,7 +12,7 @@ from PyQt6.QtGui import QFont, QIcon, QPainter, QPixmap
 from PyQt6.QtNetwork import QLocalServer, QLocalSocket
 from PyQt6.QtWidgets import QApplication
 
-from nexus import instance as instance_mod, net, paths as NX, platform
+from nexus import appimage, instance as instance_mod, net, paths as NX, platform
 from nexus.features import has
 from nexus.instance import INSTANCE, INSTANCE_MAX
 from nexus.platform import profile
@@ -77,10 +77,12 @@ def manager_exec() -> str:
     """Desktop-entry Exec for this app: `nexus` on PATH if there is one (e.g.
     the ~/.local/bin symlink), else the repo's bin/nexus — quoted per the
     Desktop Entry spec."""
-    path = shutil.which(NX.APP_ID) or str(_REPO / 'bin' / 'nexus')
+    on_path = None if appimage.image() else shutil.which(NX.APP_ID)
+    path = on_path or str(platform.gui_command(_REPO)[0] if appimage.image()
+                          else _REPO / 'bin' / 'nexus')
     for ch in ('\\', '"', '`', '$'):
         path = path.replace(ch, '\\' + ch)
-    env = '' if not platform.PROFILE or shutil.which(NX.APP_ID) else \
+    env = '' if not platform.PROFILE or on_path else \
         f'env NEXUS_PROFILE={platform.PROFILE} '     # bin/nexus alone would be the main copy
     return f'{env}"{path}"'.replace('\\', '\\\\').replace('%', '%%')
 

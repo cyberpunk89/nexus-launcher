@@ -23,8 +23,8 @@ Steps, all in a scratch directory (--workdir, kept afterwards):
   6. run the unit suite in the clone (Linux features);
   7. commit as the noreply identity;
   then check what publishing needs: the tests workflow passed for <rev> on
-  both OSes, the tag is free, and the Windows assets are at hand (from the
-  build-windows run for <rev>, or --assets).
+  both OSes, the tag is free, and the build assets are at hand (from the
+  build-windows and build-linux runs for <rev>, or --assets).
 
 A dry run stops there and prints what --publish would do. --publish goes on:
 
@@ -84,7 +84,7 @@ SITE_HOOK_DEFAULT = '~/.config/nexus-release/site_deploy_hook'
 SITE_HOOK_RE = re.compile(r'^https://api\.vercel\.com/v1/integrations/deploy/prj_\w+/[\w-]+$')
 
 TESTS_WORKFLOW = 'tests'            # the `name:` of .github/workflows/tests.yml
-BUILD_WORKFLOW = 'build-windows'    # ... and of build-windows.yml
+BUILD_WORKFLOWS = ('build-windows', 'build-linux')  # ... and of those two files
 REQUIRED_OSES = ('ubuntu', 'windows')   # job names start with the runner image
 SUITE_ENV = {'QT_QPA_PLATFORM': 'offscreen', 'NEXUS_NO_GAMEPAD': '1',
              'PYTHONDONTWRITEBYTECODE': '1'}    # leave the clone as it was
@@ -283,8 +283,9 @@ def check_version(version: str) -> str:
 
 
 def asset_names(app: str, version: str) -> tuple:
-    """What build-windows.yml produces: (installer, portable zip)."""
-    return f"{app}-Setup-{version}.exe", f"{app}-{version}-portable.zip"
+    """What the build workflows produce: (installer, portable zip, AppImage)."""
+    return (f"{app}-Setup-{version}.exe", f"{app}-{version}-portable.zip",
+            f"{app}-{version}-x86_64.AppImage")
 
 
 SUMS_NAME = 'SHA256SUMS'
@@ -296,9 +297,9 @@ def sha256sums(paths) -> str:
     return ''.join(f"{sha256(p)}  {Path(p).name}\n" for p in paths)
 
 
-def artifact_name(app: str, version: str) -> str:
-    """The workflow artifact holding both assets."""
-    return f"{app}-{version}-installers"
+def artifact_name(app: str, version: str, workflow: str = 'build-windows') -> str:
+    """The workflow artifact holding that build's assets."""
+    return f"{app}-{version}-{'installers' if workflow == 'build-windows' else 'appimage'}"
 
 
 def latest_run(runs, workflow: str, sha: str):
@@ -328,10 +329,10 @@ def ci_verdict(run, jobs) -> str:
     return ''
 
 
-def pick_build_run(runs, sha: str, tag: str):
-    """The successful build-windows run for `sha`: the tag build if there is
+def pick_build_run(runs, sha: str, tag: str, workflow: str = 'build-windows'):
+    """The successful run of a build workflow for `sha`: the tag build if there is
     one, else the newest (a push to packaging/ builds the same commit)."""
-    ok = [r for r in runs if r.get('workflowName') == BUILD_WORKFLOW and r.get('headSha') == sha
+    ok = [r for r in runs if r.get('workflowName') == workflow and r.get('headSha') == sha
           and r.get('status') == 'completed' and r.get('conclusion') == 'success']
     tagged = [r for r in ok if r.get('headBranch') == tag]
     return max(tagged or ok, key=lambda r: r.get('createdAt', ''), default=None)
@@ -650,22 +651,23 @@ class Release:
             paths = [Path(p).expanduser().resolve() for p in self.a.assets]
             self.say("    from --assets")
         else:
-            run = None
-            if self.a.build_run:
-                run = {'databaseId': self.a.build_run}
-            else:
-                run = pick_build_run(getattr(self, 'build_runs', []), self.rev, self.tag)
-            if run is None:
-                return self.block(f"no successful {BUILD_WORKFLOW} run for {self.rev[:12]}: "
-                                  f"push {self.tag} (or a packaging change), or pass --assets")
             dest = self.work / 'assets'
-            self.say(f"    gh run download {run['databaseId']} "
-                     f"(artifact {artifact_name(self.app, self.version)})")
-            try:
-                self.run('gh', 'run', 'download', str(run['databaseId']), '-R', self.a.source_repo,
-                         '-n', artifact_name(self.app, self.version), '-D', dest)
-            except ReleaseError as e:
-                return self.block(f"download failed: {e}")
+            for workflow in BUILD_WORKFLOWS:
+                if self.a.build_run and workflow == 'build-windows':
+                    run = {'databaseId': self.a.build_run}
+                else:
+                    run = pick_build_run(getattr(self, 'build_runs', []), self.rev, self.tag,
+                                         workflow)
+                if run is None:
+                    return self.block(f"no successful {workflow} run for {self.rev[:12]}: "
+                                      f"push {self.tag} (or a packaging change), or pass --assets")
+                artifact = artifact_name(self.app, self.version, workflow)
+                self.say(f"    gh run download {run['databaseId']} (artifact {artifact})")
+                try:
+                    self.run('gh', 'run', 'download', str(run['databaseId']), '-R',
+                             self.a.source_repo, '-n', artifact, '-D', dest)
+                except ReleaseError as e:
+                    return self.block(f"download failed: {e}")
             paths = [dest / n for n in want]
         names = [p.name for p in paths]
         if sorted(names) != sorted(want):
@@ -682,7 +684,7 @@ class Release:
         self.assets = builds + [sums]
 
     def notes(self):
-        setup, portable = asset_names(self.app, self.version)
+        setup, portable, image = asset_names(self.app, self.version)
         builds = [p for p in self.assets if p.name != SUMS_NAME]
         if builds:
             sums = '\n'.join(f"    {line}" for line in sha256sums(builds).splitlines())
@@ -690,7 +692,7 @@ class Release:
             sums = "    (no assets yet)"
         text = render_notes(
             NOTES_TEMPLATE.read_text(encoding='utf-8'), version=self.version, tag=self.tag,
-            app=self.app, setup=setup, portable=portable, repo=self.a.target,
+            app=self.app, setup=setup, portable=portable, appimage=image, repo=self.a.target,
             guide=f"https://github.com/{self.a.target}/blob/{self.tag}/docs/WINDOWS.md",
             checksums=sums,
             whats_new=whats_new_markdown(self.cards) if self.cards else '')
@@ -851,8 +853,8 @@ def parse_args(argv=None):
     p.add_argument('--last-exported', metavar='REV',
                    help="the commit nexus-launcher main was exported from (default: found by tree hash)")
     p.add_argument('--assets', nargs=2, metavar=('SETUP_EXE', 'PORTABLE_ZIP'),
-                   help="local Windows assets instead of the build-windows run's")
-    p.add_argument('--build-run', metavar='ID', help="take the assets from this workflow run")
+                   help="local assets (all three) instead of the build runs's")
+    p.add_argument('--build-run', metavar='ID', help="take the Windows assets from this workflow run")
     p.add_argument('--message', '-m', help="the export commit's message (default 'Nexus <version>')")
     p.add_argument('--workdir', help="scratch directory, must be empty (default: a new temp dir)")
     p.add_argument('--skip-suite', action='store_true',

@@ -1,0 +1,20 @@
+#!/bin/sh
+# The AppImage's entry point: the Nexus window, or nexus-cli when the first
+# argument is --nexus-cli (nexus/appimage.py writes the scripts that use it).
+# No LD_LIBRARY_PATH or PYTHONHOME: games and Proton are started from here.
+here=$(dirname "$(readlink -f "$0")")
+script=nexus
+if [ "$1" = --nexus-cli ]; then
+    shift
+    script=nexus-cli
+fi
+if [ -z "$SSL_CERT_FILE" ]; then        # the bundled Python doesn't know every distro's place
+    for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt \
+             /etc/ssl/cert.pem /etc/ssl/ca-bundle.pem; do
+        if [ -r "$f" ]; then
+            export SSL_CERT_FILE="$f"
+            break
+        fi
+    done
+fi
+exec "$here/usr/python/bin/python3" -I "$here/usr/nexus/bin/$script" "$@"

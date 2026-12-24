@@ -57,8 +57,7 @@ def _delete_later(self):
 QObject.deleteLater = _delete_later
 
 
-CLI_BIN = str(_REPO / 'bin' / 'nexus-cli')      # the Linux script itself (autostart, desktop files)
-CLI = NX.cli_command()                          # argv that runs the CLI: [*CLI, '--list']
+CLI = NX.cli_command(attached=True)             # argv that runs the CLI: [*CLI, '--list']
 DATA_DIR = NX.DATA_DIR
 CONFIG_PATH = NX.CONFIG_PATH
 APPLICATIONS_DIR = NX.APPLICATIONS_DIR

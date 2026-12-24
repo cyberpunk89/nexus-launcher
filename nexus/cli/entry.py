@@ -487,7 +487,7 @@ def build_parser() -> argparse.ArgumentParser:
                     help='Internal (used by the app): launch/open a steam:// or heroic:// URL (e.g. steam://rungameid/APPID)')
     g2.add_argument('--update-fetch', action='store_true', dest='update_fetch',
                     help="Internal (used by the app): download the newer Nexus installer and "
-                         "check it against the release's SHA256SUMS (Windows: Update)")
+                         "check it against the release's SHA256SUMS (Windows and AppImage: Update)")
     g2.add_argument('--update-prepare', action='store_true', dest='update_prepare',
                     help="Internal (used by the app): fetch the newer release into this git "
                          "clone and check it can run here; changes nothing (Linux: Update)")
@@ -1069,8 +1069,8 @@ def _cmd_orphans(args, install_base):
 
 
 def _cmd_update_fetch(args, install_base):
-    """The app's Update button (installed Windows edition): the newer
-    release's Setup exe into the cache, checked against its SHA256SUMS.
+    """The app's Update button (installed Windows edition, AppImage): the newer
+    release's Setup exe or AppImage into the cache, checked against its SHA256SUMS.
     Progress as `download` events, then `update-ready` {version, path,
     sha256} for "Restart to update". The release comes from the update
     check's daily cache, never from the command line."""

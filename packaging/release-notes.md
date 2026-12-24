@@ -1,5 +1,6 @@
 $whats_new
-**Linux:** take the source code below (zip or tar.gz) and follow the README (docs/LINUX.md has the full Linux guide).
+**Linux:** `$appimage` is one file with everything in it: make it executable and start it
+(docs/LINUX.md says what it needs). Or follow the README to run Nexus from its source.
 
 **Windows:** download one of these:
 

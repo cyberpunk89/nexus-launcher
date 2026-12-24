@@ -1,0 +1,7 @@
+# Exact versions for the AppImage (build_appimage.py). Keep PyQt6 and vdf the
+# same as packaging/windows/build-constraints.txt: both editions ship one Qt.
+PyQt6==6.11.0
+PyQt6-Qt6==6.11.2
+PyQt6-sip==13.13.0
+vdf==3.4
+pysdl2-dll==2.32.10

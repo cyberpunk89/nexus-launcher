@@ -81,9 +81,11 @@ console
                                             OEM code page (cp437...) on Windows
 
 running our own CLI
-    cli_command(repo, same_python)          argv for nexus-cli: bin/nexus-cli
-                                            (behind sys.executable when
-                                            same_python) on Linux; nexus-cli.exe
+    cli_command(repo, same_python,          argv for nexus-cli: bin/nexus-cli
+                attached=False)             (behind sys.executable when
+                                            same_python) on Linux, in an
+                                            AppImage its start script unless
+                                            attached (nexus/appimage.py); nexus-cli.exe
                                             frozen, or this Python on
                                             nexus/cli/__main__.py, on Windows
 

@@ -13,6 +13,8 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
+from nexus import appimage
+
 from .profile import SUFFIX
 
 APP_NAME = 'nexus' + SUFFIX     # nexus-dev under NEXUS_PROFILE=dev
@@ -388,7 +390,18 @@ def open_url(url: str) -> bool:
     return True
 
 
-def cli_command(repo: Path, same_python: bool) -> list[str]:
+def _start_script(repo: Path, name: str) -> str:
+    app = appimage.image()
+    if app is not None:
+        return appimage.start(name, app, data_dir(Path.home()) / 'bin')
+    return str(repo / 'bin' / name)
+
+
+def cli_command(repo: Path, same_python: bool, attached: bool = False) -> list[str]:
+    if appimage.image() is not None:
+        # In the mount only for a child that ends before we do.
+        return [sys.executable, '-I', str(repo / 'bin' / 'nexus-cli')] if attached \
+            else [_start_script(repo, 'nexus-cli')]
     script = str(repo / 'bin' / 'nexus-cli')
     return [sys.executable, script] if same_python else [script]
 
@@ -572,7 +585,9 @@ def focus_window(window_id: int) -> bool:
 
 
 def sdl_library_paths() -> list[str]:
-    return ['libSDL2-2.0.so.0']
+    app = appimage.image()
+    return ['libSDL2-2.0.so.0'] + (
+        [str(Path(os.environ['APPDIR']) / 'usr' / 'lib' / 'libSDL2-2.0.so.0')] if app else [])
 
 
 def sdl_hints() -> dict[bytes, bytes]:
@@ -603,7 +618,7 @@ def startup_dir(home: Path) -> None:
 
 def gui_command(repo: Path) -> list[str]:
     """argv that starts the Nexus window."""
-    return [str(repo / 'bin' / 'nexus')]
+    return [_start_script(repo, 'nexus')]
 
 
 def cancel_event() -> None:

@@ -24,7 +24,7 @@ tests/patching.py (each module imports what it uses).
 """
 
 from .common import (
-    _REPO, alive, APPLICATIONS_DIR, CLI, cli_args, CLI_BIN, COLLECTION_NAMES, CONFIG_PATH,
+    _REPO, alive, APPLICATIONS_DIR, CLI, cli_args, COLLECTION_NAMES, CONFIG_PATH,
     DATA_DIR, DESKTOP_PATH, HOME, ICON_PATH, INSTALL_BASE_DEFAULT, LEGACY_DESKTOP)  # noqa: F401
 from .common import COLLECTION_LOOK  # noqa: F401
 from .theme import (

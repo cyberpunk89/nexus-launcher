@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Nexus
+Comment=One launcher for all your PC games
+Exec=nexus
+Icon=nexus
+Categories=Game;
+Terminal=false

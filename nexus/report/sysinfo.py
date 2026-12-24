@@ -19,7 +19,7 @@ import sys
 import time
 from pathlib import Path
 
-from nexus import __version__, configfile, features, platform
+from nexus import __version__, appimage, configfile, features, platform
 from nexus.configfile import CONFIG_SECRETS, SECRET_ENV
 from . import scrub as S
 from .crash import LOG_LINES
@@ -80,7 +80,9 @@ def _git_commit(repo: Path) -> str | None:
 
 
 def install_kind() -> str:
-    """git (a checkout), source, win-installer, win-portable."""
+    """git (a checkout), source, appimage, win-installer, win-portable."""
+    if appimage.image():
+        return 'appimage'
     if getattr(sys, 'frozen', False):
         try:
             return 'win-installer' if any(Path(sys.executable).parent.glob('unins*.exe')) \

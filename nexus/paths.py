@@ -38,11 +38,13 @@ def find_steam_root(home: Path = HOME) -> Path:
     return platform.steam_root(home)
 
 
-def cli_command(same_python: bool = False) -> list[str]:
+def cli_command(same_python: bool = False, attached: bool = False) -> list[str]:
     """The argv that runs nexus-cli as a child process (see
     platform.cli_command). same_python: under this interpreter even on
-    Linux, where the script's shebang would otherwise pick one."""
-    return platform.cli_command(REPO, same_python)
+    Linux, where the script's shebang would otherwise pick one. attached: a
+    child that ends before this process (an AppImage runs it from its own
+    mount, which goes away with us; anything else starts the AppImage)."""
+    return platform.cli_command(REPO, same_python, attached)
 
 
 STEAM_ROOT = find_steam_root()
