@@ -21,6 +21,7 @@ After an update, the window shows that version's "What's new" once: a few
 short cards bundled in nexus/data/whats_new.json (the release writes them),
 so it needs no request and works offline."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -201,6 +202,15 @@ def expected_sum(text: str, name: str) -> str:
     return ''
 
 
+def _remove_downloads(keep: str = '') -> None:
+    """Remove the downloaded installers but `keep`. One that can't be
+    removed (Windows, still in use) is left for the next time."""
+    for old in DOWNLOADS.glob('*') if DOWNLOADS.is_dir() else ():
+        if old.name != keep and old.is_file():
+            with contextlib.suppress(OSError):
+                old.unlink(missing_ok=True)
+
+
 def fetch(rel: dict, progress=None) -> tuple[Path, str]:
     """Download the release's Setup exe into DOWNLOADS and check it against
     the release's SHA256SUMS: (path, sha256). A copy already there with the
@@ -220,9 +230,7 @@ def fetch(rel: dict, progress=None) -> tuple[Path, str]:
     if not want:
         raise UpdateError(f"The release's {SUMS} doesn't list {name}.")
     dest = DOWNLOADS / name
-    for old in DOWNLOADS.glob('*') if DOWNLOADS.is_dir() else ():
-        if old.name != name and old.is_file():
-            old.unlink(missing_ok=True)
+    _remove_downloads(keep=name)
     try:
         if dest.is_file() and sha256(dest) == want:
             return dest, want
@@ -241,9 +249,7 @@ def fetch(rel: dict, progress=None) -> tuple[Path, str]:
 
 def prune() -> None:
     """Remove downloaded installers (nothing newer is out, or it's installed)."""
-    for old in DOWNLOADS.glob('*') if DOWNLOADS.is_dir() else ():
-        if old.is_file():
-            old.unlink(missing_ok=True)
+    _remove_downloads()
 
 
 def install_argv(path) -> list[str]:

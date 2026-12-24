@@ -401,6 +401,19 @@ class InApp(unittest.TestCase):
         updates.prune()
         self.assertEqual(list(updates.DOWNLOADS.iterdir()), [])
 
+    def test_an_older_download_still_in_use_is_left_alone(self):
+        # Windows refuses to delete a file that is open; it goes next time.
+        updates.DOWNLOADS.mkdir()
+        old = updates.DOWNLOADS / 'nexus-launcher-Setup-9.0.0.exe'
+        old.write_bytes(b'old')
+        locked = PermissionError(13, "in use")
+        with mock.patch.object(net, 'get', return_value=GOOD_SUMS), \
+                mock.patch.object(net, 'download', side_effect=self.fake_download()), \
+                mock.patch.object(Path, 'unlink', side_effect=locked):
+            path, _ = updates.fetch(self.rel)
+            updates.prune()
+        self.assertTrue(path.exists() and old.exists())
+
     def test_only_the_installed_windows_edition_updates_in_place(self):
         app = self.tmp / 'app'
         app.mkdir()
