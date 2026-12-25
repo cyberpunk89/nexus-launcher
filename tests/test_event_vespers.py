@@ -555,7 +555,13 @@ class HomeCard(_RibbonWindow):
         self.assertTrue(self.item()['hidden'])
 
     def test_each_event_once_and_gone_when_it_ends(self):
+        from nexus.gui import home_feed
         w = self.win
+        # the doors are open until Christmas Eve only, whatever today is
+        w.dashboard.feed.data = None
+        day = mock.patch.object(home_feed, 'today', return_value=date(2026, 12, 9))
+        day.start()
+        self.addCleanup(day.stop)
         self.wear('festive')                                        # advent doors
         self.assertEqual(w.prefs.events['placed'], ['festive'])
         self.assertFalse(self.item()['hidden'])
